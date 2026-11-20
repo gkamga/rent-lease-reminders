@@ -1,0 +1,2 @@
+﻿landlord_id,display_name,business_name,contact_name,email,phone_e164,login_email,city,state,zip,time_zone,account_status,is_synthetic
+OWN-001,Piedmont Demo Rentals,Piedmont Demo Rentals LLC (FICTIONAL),Morgan Sample,landlord@rent-fixture.test,+14785550199,landlord@rent-fixture.test,Warner Robins,GA,31088,America/New_York,ACTIVE_TEST_ONLY,True

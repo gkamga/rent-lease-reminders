@@ -1,0 +1,5 @@
+# Patterns are relative to rootDir (src). Upload application files only.
+**/**
+!appsscript.json
+!**/*.gs
+!**/*.html

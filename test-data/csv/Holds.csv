@@ -1,0 +1,3 @@
+﻿hold_id,tenant_id,rent_period_or_lease_id,reason,active,created_at,cleared_at
+HLD-001,T-012,2026-11,"Payment dispute, November only",True,2026-11-12T10:00:00-05:00,
+HLD-002,T-026,2026-10,Resolved bank reference mismatch,False,2026-10-04T10:00:00-04:00,2026-10-07T10:00:00-04:00

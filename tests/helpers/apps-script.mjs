@@ -1,0 +1,36 @@
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import vm from 'node:vm';
+
+export const root = fileURLToPath(new URL('../../', import.meta.url));
+export const sourceFiles = ['src/config/Config.gs', 'src/security/Auth.gs', 'src/Code.gs'];
+export const owner = 'owner@foundation.test';
+
+export function runtime({ properties = {}, active = owner, effective = owner, identityError = false } = {}) {
+  const calls = { templates: [], evaluations: 0, privileged: [] };
+  const output = {
+    setTitle(title) { calls.title = title; return this; },
+    addMetaTag(name, value) { calls.meta = { name, value }; return this; },
+  };
+  const template = { evaluate() { calls.evaluations++; calls.health = this.health; return output; } };
+  const sandbox = {
+    PropertiesService: {
+      getScriptProperties: () => ({ getProperties: () => ({ APP_ENV: 'DEV', ADMIN_EMAIL: owner, ...properties }) }),
+    },
+    Session: {
+      getActiveUser: () => ({ getEmail() { if (identityError) { throw new Error('identity unavailable'); } return active; } }),
+      getEffectiveUser: () => ({ getEmail: () => effective }),
+    },
+    HtmlService: { createTemplateFromFile(name) { calls.templates.push(name); return template; } },
+  };
+  for (const service of ['MailApp', 'GmailApp', 'UrlFetchApp', 'SpreadsheetApp', 'ScriptApp', 'DriveApp']) {
+    sandbox[service] = new Proxy({}, { get() { calls.privileged.push(service); throw new Error(`Unexpected ${service} access`); } });
+  }
+  const context = vm.createContext(sandbox);
+  for (const path of sourceFiles) {
+    vm.runInContext(readFileSync(`${root}${path}`, 'utf8'), context, { filename: path });
+  }
+  return { context, calls, output };
+}
+
+export function plain(value) { return JSON.parse(JSON.stringify(value)); }

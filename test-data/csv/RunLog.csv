@@ -1,0 +1,4 @@
+﻿run_id,job_name,scheduled_for,started_at,ended_at,status,eligible_count,sent_count,held_count,failed_count,error_summary
+RUN-20261026-TEST,UPCOMING_RENT,2026-10-26,2026-10-26T09:00:00-04:00,2026-10-26T09:03:00-04:00,COMPLETED_TEST,47,2,0,0,"Synthetic sample log, not real sends"
+RUN-20261106-TEST,OVERDUE_RENT,2026-11-06,2026-11-06T09:00:00-05:00,2026-11-06T09:04:00-05:00,PARTIAL_TEST,3,1,1,1,Synthetic provider failure/unknown examples
+RUN-20261120-TEST,LEASE_RENEWAL,2026-11-20,2026-11-20T09:00:00-05:00,2026-11-20T09:06:00-05:00,PARTIAL_TEST,3,1,0,0,Synthetic preexisting accepted renewal SMS

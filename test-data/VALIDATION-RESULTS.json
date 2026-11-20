@@ -1,0 +1,36 @@
+{
+  "status": "PASS",
+  "tenant_count": 50,
+  "city_counts": {
+    "Warner Robins": 36,
+    "Atlanta": 8,
+    "Lithonia": 6
+  },
+  "active_tenants": 47,
+  "leases": 51,
+  "charges": 210,
+  "payments": 184,
+  "allocations": 184,
+  "expected_notifications": 300,
+  "run_expectations": [
+    {
+      "run_date": "2026-11-20",
+      "notice_type": "LEASE_RENEWAL",
+      "eligible_tenants": "3",
+      "total_sendable": "5"
+    },
+    {
+      "run_date": "2026-11-25",
+      "notice_type": "UPCOMING_RENT",
+      "eligible_tenants": "47",
+      "total_sendable": "85"
+    },
+    {
+      "run_date": "2026-12-06",
+      "notice_type": "OVERDUE_RENT",
+      "eligible_tenants": "32",
+      "total_sendable": "57"
+    }
+  ],
+  "safety_checks": "No live sends enabled; only reserved .test domains and 555-01xx numbers"
+}

@@ -1,0 +1,6 @@
+* text=auto
+*.gs text eol=lf
+*.mjs text eol=lf
+*.py text eol=lf
+test-data/csv/*.csv -text
+*.xlsx binary

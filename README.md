@@ -1,0 +1,106 @@
+# Rent & Lease Reminder Manager
+
+An owner-operated Google Apps Script web application backed by the landlord's existing Google Sheets workbook, designed for approximately 50 tenants. **INC-00 is implemented:** an owner-only landing page and authenticated health/version endpoint, development tooling, configuration examples, and readiness tracking. Live email, SMS, and automatic fee posting are disabled. Tenant management, schema/import, balances, and scheduling belong to later increments.
+
+The approved architecture remains Apps Script HTML Service + Google Sheets, with MailApp and Twilio planned for later increments. There is no application server, external database, AI agent, or additional application cloud infrastructure.
+
+## Documentation
+
+- [PRD](docs/01-PRD.md), [architecture](docs/02-ARCHITECTURE.md), and [implementation plan](docs/03-IMPLEMENTATION-PLAN.md)
+- [Fixture instructions](test-data/README.md), [data dictionary](test-data/DATA-DICTIONARY.md), and [scenarios](test-data/TestScenarios.json)
+- [Configuration and secret inventory](docs/CONFIGURATION.md)
+- [Deployment and access verification](docs/DEPLOYMENT.md)
+- [PRE-01–PRE-10 readiness checklist](docs/READINESS-CHECKLIST.md)
+- [INC-00 verification report](docs/INC-00-REPORT.md)
+
+## Repository layout
+
+```text
+src/
+  appsscript.json        # V8, owner-only deployment, identity scope only
+  Code.gs               # doGet and getHealth
+  config/               # Private configuration parser
+  security/             # Private owner authorization helper
+  ui/                   # HTML Service landing page
+  services/             # Reserved; no INC-01 implementation
+  notifications/        # Reserved
+  integrations/         # Reserved
+config/                 # DEV/PROD Script Property examples; placeholders only
+tests/                  # Node tests, Apps Script fakes, Python tool/security tests
+scripts/                # Syntax checks, commit guard, local hook installation
+test-data/csv/          # Existing validated canonical synthetic CSVs
+.githooks/              # Scan staged content before committing
+.github/workflows/     # Validation only; no deployment credentials
+docs/                   # Requirements, setup, readiness, verification evidence
+```
+
+## Local setup and checks
+
+Use Node.js 24 LTS (`.node-version`), npm, Python 3.10+ (standard library only), and Git. CI uses Python 3.13. Node.js 26 is also supported. All npm dependencies are development tools; Apps Script has no npm runtime dependencies.
+
+```bash
+npm ci --ignore-scripts
+npm run prepare
+npm run check
+```
+
+`prepare` installs the pre-commit guard through local Git configuration. For a source archive, initialize Git first, then run `prepare`. Global Git settings are unchanged. CI runs the scan explicitly without hooks.
+
+| Command | Purpose |
+|---|---|
+| `npm test` | Node foundation and Python fixture/security tests; no Google account or providers |
+| `npm run lint` | ESLint for JavaScript/Apps Script and Python AST syntax validation |
+| `npm run validate:data` | Existing independent synthetic-data validator |
+| `npm run security:scan` | Secrets, contact PII, private exports, and fixture integrity checks |
+| `python3 scripts/security_scan.py --staged` | Actual index blobs, including force-added ignored files |
+| `npm run check` | All local validation gates |
+| `npm audit --audit-level=high` | Current npm advisories; requires network |
+
+Tests use a fake Apps Script runtime and isolated temporary directories. They do not import into Google Sheets, contact providers, or implement all future PRD scenarios. GitHub Actions runs installation, `npm run check`, and the dependency audit on pushes and pull requests without deployment secrets.
+
+## Canonical fixtures
+
+**`test-data/csv/`** is canonical. Both Python tools resolve default paths relative to the script, independently of the working directory.
+
+```bash
+python3 test-data/validate_synthetic_data.py
+# Optional report outside the baseline:
+python3 test-data/validate_synthetic_data.py --report /tmp/rent-lease-validation.json
+# Generate an isolated copy, outside ordinary validation:
+python3 test-data/generate_synthetic_data.py --output-dir /tmp/rent-lease-fixture
+python3 test-data/validate_synthetic_data.py --data-dir /tmp/rent-lease-fixture
+```
+
+Validation is read-only by default. Without `--output-dir`, the generator intentionally rewrites colocated CSV/JSON baselines; use an isolated directory for experiments. It does not rebuild the distributed Excel workbook. Tests reproduce all 19 CSVs in temporary storage and compare their bytes with the approved originals. [Integrity hashes](test-data/fixture-integrity.json) also pin the original workbook and JSON evidence. Baseline changes require separate review; never refresh hashes to conceal a failing check.
+
+## DEV and PROD
+
+Use **two distinct Apps Script projects and two private workbooks**. DEV uses synthetic fixtures and mock integrations. Real PROD records stay in Google's private workbook. Populated project configs, Script Property exports, and credentials stay out of Git.
+
+```bash
+cp .clasp.json.example .clasp.dev.json
+cp .clasp.prod.json.example .clasp.prod.json
+# Replace placeholders locally with distinct project IDs.
+npm run clasp:dev -- show-file-status
+```
+
+Scripts explicitly choose a target via clasp's `--project` option; avoid a shared default `.clasp.json`. Set matching `APP_ENV` and owner `ADMIN_EMAIL` in each project's **Script Properties**, using the `config/` inventories. No `.env` loader or secret upload script exists. `SHEET_ID` is inventoried for INC-01; this foundation does not open a workbook.
+
+After checks, the owner can upload and create a versioned DEV deployment:
+
+```bash
+npm run clasp:dev -- push
+npm run clasp:dev -- create-deployment --description "INC-00 foundation"
+```
+
+First follow [deployment instructions](docs/DEPLOYMENT.md) for login, properties, **execute as owner / access only myself**, and signed-out/second-account checks. PROD targeting uses `npm run clasp:prod -- <command>` with its separate config; production deployment is deferred. No Google project or deployment was created during this implementation.
+
+## Security and operating constraints
+
+- The manifest requests only `userinfo.email`, with no Sheet, Drive, mail, URL Fetch, or trigger scopes. Authorization requires the admin to match both active caller and execution identity. Blank caller identity is denied; the effective user alone is insufficient. [Google Session reference](https://developers.google.com/apps-script/reference/base/session)
+- Only `doGet` and `getHealth` are public. Helpers end in `_`. Health returns version, environment, status, and disabled delivery flags; no identities, IDs, credentials, or tenant data.
+- `.gitignore`, staged-content scanning, pinned fixtures, and CI block credential caches, generated secrets, non-synthetic contact details, and unapproved exports. Keep real records outside the checkout. Automated matching cannot identify every possible personal name; review new prose/assets. Do not bypass hooks with `--no-verify`.
+- The skeleton rejects attempted live-delivery/automatic-fee enablement, including in PROD. No provider adapters or triggers exist.
+- Quotas vary by account and can change. Published limits include 100 email recipients/day for consumer accounts, 1,500/day for Workspace, and six minutes per execution. Overlapping workflows and alerts matter at 50 tenants; future delivery code must preflight quotas. [Current Google quota table](https://developers.google.com/apps-script/guides/services/quotas)
+
+Stop after INC-00 review. INC-01 requires a redacted sample of the current Sheet (PRE-01) for actual migration mapping; synthetic data supports isolated development only.

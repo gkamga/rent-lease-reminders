@@ -1,0 +1,4 @@
+﻿policy_id,lease_id_or_scope,type,amount_or_rate,base,effective_from,grace_rule,approved_by,active,notes
+FP-FIX50,ALL_LEASES_TEST,FIXED,5000,UNPAID_RENT,2026-01-01,"Assess on 6th, if unpaid after grace",OWN-001 / TEST FIXTURE ONLY,True,"TEST ONLY — $50 placeholder, not legal advice"
+FP-FIX75,ALL_LEASES_TEST,FIXED,7500,UNPAID_RENT,2026-01-01,"Assess on 6th, if unpaid after grace",OWN-001 / TEST FIXTURE ONLY,True,"TEST ONLY — $75 placeholder, not legal advice"
+FP-PCT5,ALL_LEASES_TEST,PERCENT,0.05,UNPAID_RENT,2026-01-01,"Assess on 6th, if unpaid after grace",OWN-001 / TEST FIXTURE ONLY,True,TEST ONLY — illustrative percentage; not necessarily lawful

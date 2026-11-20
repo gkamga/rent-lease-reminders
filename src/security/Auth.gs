@@ -1,0 +1,21 @@
+/** Trailing underscore keeps helpers private to Apps Script (not RPC callable). */
+function requireOwner_() {
+  let properties;
+  let activeEmail;
+  let effectiveEmail;
+  try {
+    properties = PropertiesService.getScriptProperties().getProperties();
+    activeEmail = Session.getActiveUser().getEmail().trim().toLowerCase();
+    effectiveEmail = Session.getEffectiveUser().getEmail().trim().toLowerCase();
+  } catch {
+    throw new Error('Access denied.');
+  }
+
+  const admin = String(properties.ADMIN_EMAIL || '').trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(admin)
+      || !activeEmail || activeEmail !== admin || effectiveEmail !== admin) {
+    throw new Error('Access denied.');
+  }
+  // The effective user alone never proves caller identity for execute-as-owner apps.
+  return parseFoundationConfig_(properties);
+}

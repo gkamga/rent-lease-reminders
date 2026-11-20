@@ -1,0 +1,51 @@
+﻿tenant_id,name,first_name,last_name,property,property_id,unit,email,phone_e164,city,state,zip,active,email_allowed,sms_consent,sms_opt_out,preferred_channel,updated_at
+T-001,Jordan Example,Jordan,Example,DEMO WR Property 01,PROP-WR-01,Unit-001,tenant001@rent-fixture.test,+14785550101,Warner Robins,GA,31088,True,True,True,False,BOTH,2026-11-19T18:00:00-05:00
+T-002,Taylor Sample,Taylor,Sample,DEMO WR Property 02,PROP-WR-02,Unit-002,tenant002@rent-fixture.test,+14785550102,Warner Robins,GA,31093,True,True,True,False,BOTH,2026-11-19T18:00:00-05:00
+T-003,Avery Tester,Avery,Tester,DEMO WR Property 03,PROP-WR-03,Unit-003,tenant003@rent-fixture.test,+14785550103,Warner Robins,GA,31088,True,True,True,False,BOTH,2026-11-19T18:00:00-05:00
+T-004,Casey Placeholder,Casey,Placeholder,DEMO WR Property 04,PROP-WR-04,Unit-004,tenant004@rent-fixture.test,+14785550104,Warner Robins,GA,31093,True,True,True,False,BOTH,2026-11-19T18:00:00-05:00
+T-005,Riley Demo,Riley,Demo,DEMO WR Property 05,PROP-WR-05,Unit-005,tenant005@rent-fixture.test,+14785550105,Warner Robins,GA,31088,True,True,True,False,BOTH,2026-11-19T18:00:00-05:00
+T-006,Drew Fiction,Drew,Fiction,DEMO WR Property 06,PROP-WR-06,Unit-006,tenant006@rent-fixture.test,+14785550106,Warner Robins,GA,31093,True,True,True,False,BOTH,2026-11-19T18:00:00-05:00
+T-007,Parker Casework,Parker,Casework,DEMO WR Property 07,PROP-WR-07,Unit-007,tenant007@rent-fixture.test,+14785550107,Warner Robins,GA,31088,True,True,True,False,BOTH,2026-11-19T18:00:00-05:00
+T-008,Sydney Mock,Sydney,Mock,DEMO WR Property 08,PROP-WR-08,Unit-008,tenant008@rent-fixture.test,+14785550108,Warner Robins,GA,31093,True,True,True,False,BOTH,2026-11-19T18:00:00-05:00
+T-009,Morgan Illustration,Morgan,Illustration,DEMO WR Property 01,PROP-WR-01,Unit-009,tenant009@rent-fixture.test,+14785550109,Warner Robins,GA,31088,True,True,False,False,EMAIL,2026-11-19T18:00:00-05:00
+T-010,Cameron Specimen,Cameron,Specimen,DEMO WR Property 02,PROP-WR-02,Unit-010,tenant010@rent-fixture.test,+14785550110,Warner Robins,GA,31093,True,True,True,False,BOTH,2026-11-19T18:00:00-05:00
+T-011,Skyler Scenario,Skyler,Scenario,DEMO WR Property 03,PROP-WR-03,Unit-011,tenant011@rent-fixture.test,+14785550111,Warner Robins,GA,31088,True,True,True,False,BOTH,2026-11-19T18:00:00-05:00
+T-012,Jamie Trial,Jamie,Trial,DEMO WR Property 04,PROP-WR-04,Unit-012,tenant012@rent-fixture.test,+14785550112,Warner Robins,GA,31093,True,True,True,False,BOTH,2026-11-19T18:00:00-05:00
+T-013,Devin Sandbox,Devin,Sandbox,DEMO WR Property 05,PROP-WR-05,Unit-013,tenant013@rent-fixture.test,+14785550113,Warner Robins,GA,31088,True,True,True,False,BOTH,2026-11-19T18:00:00-05:00
+T-014,Emerson Synthetic,Emerson,Synthetic,DEMO WR Property 06,PROP-WR-06,Unit-014,tenant014@rent-fixture.test,+14785550114,Warner Robins,GA,31093,True,True,True,False,BOTH,2026-11-19T18:00:00-05:00
+T-015,Blake Practice,Blake,Practice,DEMO WR Property 07,PROP-WR-07,Unit-015,,+14785550115,Warner Robins,GA,31088,True,True,True,False,BOTH,2026-11-19T18:00:00-05:00
+T-016,Kendall Model,Kendall,Model,DEMO WR Property 08,PROP-WR-08,Unit-016,tenant016@rent-fixture.test,+14785550116,Warner Robins,GA,31093,True,True,False,True,EMAIL,2026-11-19T18:00:00-05:00
+T-017,Harper Prototype,Harper,Prototype,DEMO WR Property 01,PROP-WR-01,Unit-017,tenant017@rent-fixture.test,+14785550117,Warner Robins,GA,31088,True,True,True,False,BOTH,2026-11-19T18:00:00-05:00
+T-018,Dakota Fixture,Dakota,Fixture,DEMO WR Property 02,PROP-WR-02,Unit-018,tenant018@rent-fixture.test,+14785550118,Warner Robins,GA,31093,True,True,True,False,BOTH,2026-11-19T18:00:00-05:00
+T-019,Quinn Simulated,Quinn,Simulated,DEMO WR Property 03,PROP-WR-03,Unit-019,tenant019@rent-fixture.test,+14785550119,Warner Robins,GA,31088,True,False,True,False,SMS,2026-11-19T18:00:00-05:00
+T-020,Reese Notreal,Reese,Notreal,DEMO WR Property 04,PROP-WR-04,Unit-020,tenant020@rent-fixture.test,+14785550120,Warner Robins,GA,31093,True,True,True,False,BOTH,2026-11-19T18:00:00-05:00
+T-021,Alex Check,Alex,Check,DEMO WR Property 05,PROP-WR-05,Unit-021,tenant021@rent-fixture.test,+14785550121,Warner Robins,GA,31088,True,True,True,False,BOTH,2026-11-19T18:00:00-05:00
+T-022,Robin Testwell,Robin,Testwell,DEMO WR Property 06,PROP-WR-06,Unit-022,tenant022@rent-fixture.test,+14785550122,Warner Robins,GA,31093,True,True,True,False,BOTH,2026-11-19T18:00:00-05:00
+T-023,Bailey Baseline,Bailey,Baseline,DEMO WR Property 07,PROP-WR-07,Unit-023,tenant023@rent-fixture.test,+14785550123,Warner Robins,GA,31088,True,True,True,False,BOTH,2026-11-19T18:00:00-05:00
+T-024,Rowan Validate,Rowan,Validate,DEMO WR Property 08,PROP-WR-08,Unit-024,tenant024@rent-fixture.test,+14785550124,Warner Robins,GA,31093,True,True,True,False,BOTH,2026-11-19T18:00:00-05:00
+T-025,Kennedy Dummy,Kennedy,Dummy,DEMO WR Property 01,PROP-WR-01,Unit-025,tenant025@rent-fixture.test,+14785550125,Warner Robins,GA,31088,True,True,True,False,BOTH,2026-11-19T18:00:00-05:00
+T-026,Charlie Assurance,Charlie,Assurance,DEMO WR Property 02,PROP-WR-02,Unit-026,tenant026@rent-fixture.test,+14785550126,Warner Robins,GA,31093,True,True,True,False,BOTH,2026-11-19T18:00:00-05:00
+T-027,Logan Harness,Logan,Harness,DEMO WR Property 03,PROP-WR-03,Unit-027,tenant027@rent-fixture.test,+14785550127,Warner Robins,GA,31088,True,True,True,False,BOTH,2026-11-19T18:00:00-05:00
+T-028,Milan Simpson-Test,Milan,Simpson-Test,DEMO WR Property 04,PROP-WR-04,Unit-028,tenant028@rent-fixture.test,+14785550128,Warner Robins,GA,31093,True,True,True,False,BOTH,2026-11-19T18:00:00-05:00
+T-029,Sam Proof,Sam,Proof,DEMO WR Property 05,PROP-WR-05,Unit-029,tenant029@rent-fixture.test,+14785550129,Warner Robins,GA,31088,True,True,True,False,BOTH,2026-11-19T18:00:00-05:00
+T-030,River Trialrun,River,Trialrun,DEMO WR Property 06,PROP-WR-06,Unit-030,tenant030@rent-fixture.test,+14785550130,Warner Robins,GA,31093,True,True,True,False,BOTH,2026-11-19T18:00:00-05:00
+T-031,Shawn Workcase,Shawn,Workcase,DEMO WR Property 07,PROP-WR-07,Unit-031,,+14785550131,Warner Robins,GA,31088,True,True,True,False,BOTH,2026-11-19T18:00:00-05:00
+T-032,Ellis Seed,Ellis,Seed,DEMO WR Property 08,PROP-WR-08,Unit-032,tenant032@rent-fixture.test,+14785550132,Warner Robins,GA,31093,True,True,True,False,BOTH,2026-11-19T18:00:00-05:00
+T-033,Arden Sampleton,Arden,Sampleton,DEMO WR Property 01,PROP-WR-01,Unit-033,tenant033@rent-fixture.test,+14785550133,Warner Robins,GA,31088,True,True,True,False,BOTH,2026-11-19T18:00:00-05:00
+T-034,Finley Bench,Finley,Bench,DEMO WR Property 02,PROP-WR-02,Unit-034,tenant034@rent-fixture.test,+14785550134,Warner Robins,GA,31093,True,True,True,False,BOTH,2026-11-19T18:00:00-05:00
+T-035,Eden Checklist,Eden,Checklist,DEMO WR Property 03,PROP-WR-03,Unit-035,tenant035@rent-fixture.test,+14785550135,Warner Robins,GA,31088,True,True,True,False,BOTH,2026-11-19T18:00:00-05:00
+T-036,Sage Dryrun,Sage,Dryrun,DEMO WR Property 04,PROP-WR-04,Unit-036,tenant036@rent-fixture.test,+14785550136,Warner Robins,GA,31093,True,True,True,False,BOTH,2026-11-19T18:00:00-05:00
+T-037,Marley Mockwell,Marley,Mockwell,DEMO ATL Property 01,PROP-ATL-01,Unit-037,tenant037@rent-fixture.test,+14045550137,Atlanta,GA,30315,True,True,True,False,BOTH,2026-11-19T18:00:00-05:00
+T-038,Hayden Testson,Hayden,Testson,DEMO ATL Property 02,PROP-ATL-02,Unit-038,tenant038@rent-fixture.test,+14045550138,Atlanta,GA,30310,True,True,False,False,EMAIL,2026-11-19T18:00:00-05:00
+T-039,Remy Fixtureton,Remy,Fixtureton,DEMO ATL Property 01,PROP-ATL-01,Unit-039,tenant039@rent-fixture.test,+14045550139,Atlanta,GA,30315,True,True,True,False,BOTH,2026-11-19T18:00:00-05:00
+T-040,Phoenix Staging,Phoenix,Staging,DEMO ATL Property 02,PROP-ATL-02,Unit-040,tenant040@rent-fixture.test,+14045550140,Atlanta,GA,30310,True,True,True,False,BOTH,2026-11-19T18:00:00-05:00
+T-041,Lane Pretend,Lane,Pretend,DEMO ATL Property 01,PROP-ATL-01,Unit-041,tenant041@rent-fixture.test,+14045550141,Atlanta,GA,30315,True,True,True,False,BOTH,2026-11-19T18:00:00-05:00
+T-042,Amari Makebelieve,Amari,Makebelieve,DEMO ATL Property 02,PROP-ATL-02,Unit-042,tenant042@rent-fixture.test,+14045550142,Atlanta,GA,30310,True,True,True,False,BOTH,2026-11-19T18:00:00-05:00
+T-043,Tatum NoContact,Tatum,NoContact,DEMO ATL Property 01,PROP-ATL-01,Unit-043,tenant043@rent-fixture.test,+14045550143,Atlanta,GA,30315,True,False,True,False,SMS,2026-11-19T18:00:00-05:00
+T-044,Micah ZeroSend,Micah,ZeroSend,DEMO ATL Property 02,PROP-ATL-02,Unit-044,tenant044@rent-fixture.test,,Atlanta,GA,30310,True,True,True,False,BOTH,2026-11-19T18:00:00-05:00
+T-045,Noel Simtest,Noel,Simtest,DEMO LIT Property 01,PROP-LIT-01,Unit-045,tenant045@rent-fixture.test,+17705550145,Lithonia,GA,30058,True,True,True,False,BOTH,2026-11-19T18:00:00-05:00
+T-046,Kit Dataset,Kit,Dataset,DEMO LIT Property 02,PROP-LIT-02,Unit-046,tenant046@rent-fixture.test,+17705550146,Lithonia,GA,30038,True,True,True,False,BOTH,2026-11-19T18:00:00-05:00
+T-047,Ashton Control,Ashton,Control,DEMO LIT Property 01,PROP-LIT-01,Unit-047,tenant047@rent-fixture.test,+17705550147,Lithonia,GA,30058,True,True,False,True,EMAIL,2026-11-19T18:00:00-05:00
+T-048,Frankie Record,Frankie,Record,DEMO LIT Property 02,PROP-LIT-02,Unit-048,tenant048@rent-fixture.test,+17705550148,Lithonia,GA,30038,False,True,True,False,BOTH,2026-11-19T18:00:00-05:00
+T-049,Ren Devtest,Ren,Devtest,DEMO LIT Property 01,PROP-LIT-01,Unit-049,tenant049@rent-fixture.test,+17705550149,Lithonia,GA,30058,False,True,True,False,BOTH,2026-11-19T18:00:00-05:00
+T-050,Corey Faux,Corey,Faux,DEMO LIT Property 02,PROP-LIT-02,Unit-050,tenant050@rent-fixture.test,+17705550150,Lithonia,GA,30038,False,True,True,False,BOTH,2026-11-19T18:00:00-05:00

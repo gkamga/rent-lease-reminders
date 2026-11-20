@@ -1,0 +1,5 @@
+﻿rent_period,status,ledger_revision,marked_ready_by,marked_ready_at,invalidated_at,note
+2026-09,READY,103,landlord@rent-fixture.test,2026-09-20T18:00:00-05:00,,Historical fixture
+2026-10,READY,92,landlord@rent-fixture.test,2026-10-20T18:00:00-05:00,,Historical fixture
+2026-11,READY,91,landlord@rent-fixture.test,2026-11-20T18:00:00-05:00,,Historical fixture
+2026-12,READY,108,landlord@rent-fixture.test,2026-12-06T08:00:00-05:00,,TEST SNAPSHOT: owner-approved reconciliation; simulated future state for December

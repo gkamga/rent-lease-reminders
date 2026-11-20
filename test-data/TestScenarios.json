@@ -1,0 +1,147 @@
+{
+  "data_set": "Rent & Lease Reminder Manager synthetic fixture",
+  "fixture_seed": 20261120,
+  "default_as_of_date": "2026-12-06",
+  "scenarios": [
+    {
+      "test_id": "AT-01",
+      "name": "Calendar month-end dates and leap year",
+      "base_run_date": "2026-11-25",
+      "mutation": "Test due-date algorithm for Feb 2027, Feb 2028, Apr 2027 and Dec 2026.",
+      "assertion": "last_day - 5 days; 2027-02-23, 2028-02-24, 2027-04-25, 2026-12-26"
+    },
+    {
+      "test_id": "AT-02",
+      "name": "Partial rent and fee arithmetic",
+      "base_run_date": "2026-12-06",
+      "mutation": "Use T-001: rent charge 150000; reconciled allocation 110000; fee charge 5000.",
+      "assertion": "unpaid_rent_cents=40000; unpaid_fee_cents=5000; current_due_cents=45000"
+    },
+    {
+      "test_id": "AT-03",
+      "name": "Two partial payments",
+      "base_run_date": "2026-12-06",
+      "mutation": "Inspect existing T-003 35% + 25% payment transactions.",
+      "assertion": "remaining rent = 40% of charge, allowing integer-cent rounding; two payment IDs preserved"
+    },
+    {
+      "test_id": "AT-04",
+      "name": "Unreconciled payment fail-closed",
+      "base_run_date": "2026-12-06",
+      "mutation": "Clone baseline; append PENDING payment T-001; invalidate Reconciliation 2026-12 to OPEN.",
+      "assertion": "No OVERDUE_RENT messages for December; owner alerted"
+    },
+    {
+      "test_id": "AT-05",
+      "name": "Paid in full suppressed",
+      "base_run_date": "2026-12-06",
+      "mutation": "Use T-010 (fully paid December rent).",
+      "assertion": "Neither channel sends overdue reminder"
+    },
+    {
+      "test_id": "AT-06",
+      "name": "Period not READY",
+      "base_run_date": "2026-12-06",
+      "mutation": "Clone baseline; set 2026-12 Reconciliation=OPEN.",
+      "assertion": "Zero automated overdue sends even if rent unpaid"
+    },
+    {
+      "test_id": "AT-07",
+      "name": "Fee waiver and no duplicate posting",
+      "base_run_date": "2026-12-06",
+      "mutation": "Use existing T-009 fee charge plus reversing adjustment; attempt posting same policy key again.",
+      "assertion": "Fee balance zero for T-009; second duplicate policy fee rejected"
+    },
+    {
+      "test_id": "AT-08",
+      "name": "Prior balance separated from current month",
+      "base_run_date": "2026-12-06",
+      "mutation": "Use T-026 December prepaid but October historical shortfall remains.",
+      "assertion": "No overdue claim for December rent; older debt shown separately in UI"
+    },
+    {
+      "test_id": "AT-09",
+      "name": "Renewal clamp and suppression",
+      "base_run_date": "2026-11-20",
+      "mutation": "Use T-001 end Jan 20; T-005 end Jan 31; T-006 renewed; T-009 Aug 31; T-010 Jun 30.",
+      "assertion": "Correct renewal dates Nov 20, Nov 30, Jun 30, Apr 30; renewed lease excluded"
+    },
+    {
+      "test_id": "AT-10",
+      "name": "Double trigger and unknown outcome",
+      "base_run_date": "2026-11-20",
+      "mutation": "Try duplicate already-accepted T-007 renewal SMS and old T-004 unknown result.",
+      "assertion": "No duplicate SMS; UNKNOWN_REVIEW does not auto-retry"
+    },
+    {
+      "test_id": "AT-11",
+      "name": "Channel suppression and consent",
+      "base_run_date": "2026-11-25",
+      "mutation": "Use T-015 missing email, T-016 SMS opt-out, T-019 disabled email, T-044 missing phone.",
+      "assertion": "Ineligible channel never called; eligible other channel handled independently"
+    },
+    {
+      "test_id": "AT-12",
+      "name": "Mock delivery exception",
+      "base_run_date": "2026-11-25",
+      "mutation": "Inject provider error and timeout into mock adapter without network calls.",
+      "assertion": "FAILED/UNKNOWN_REVIEW status logged, owner alert, no blind retry"
+    },
+    {
+      "test_id": "AT-13",
+      "name": "Audit and import totals",
+      "base_run_date": "2026-12-06",
+      "mutation": "Import all CSVs into isolated workbook and recompute all expected balances.",
+      "assertion": "Exact cent-for-cent reconciliation, unique IDs and event keys"
+    },
+    {
+      "test_id": "AT-14",
+      "name": "Unauthorized application caller",
+      "base_run_date": "2026-11-25",
+      "mutation": "Mock caller as outside login email.",
+      "assertion": "Every protected Apps Script endpoint denies access"
+    },
+    {
+      "test_id": "AT-15",
+      "name": "Dry-run mode cannot send",
+      "base_run_date": "2026-11-25",
+      "mutation": "Use seeded Settings LIVE_SEND_ENABLED=false, EMAIL_ENABLED=false, SMS_ENABLED=false.",
+      "assertion": "No external provider requests or real emails; preview/logging allowed"
+    },
+    {
+      "test_id": "EX-01",
+      "name": "Payment after READY invalidates reconciliation",
+      "base_run_date": "2026-12-06",
+      "mutation": "Record a new reconciled payment against a December charge after the READY marker.",
+      "assertion": "December READY invalidated; overdue blocked pending new approval"
+    },
+    {
+      "test_id": "EX-02",
+      "name": "Fee-only account suppresses overdue rent",
+      "base_run_date": "2026-12-06",
+      "mutation": "Use T-018: December rent paid fully, fee remains; fee-only notices disabled.",
+      "assertion": "No OVERDUE_RENT notice; fee remains on balance dashboard"
+    },
+    {
+      "test_id": "EX-03",
+      "name": "Tenant period hold",
+      "base_run_date": "2026-12-06",
+      "mutation": "Add active December hold for T-011 and re-mark READY after reviewed exception.",
+      "assertion": "T-011 suppressed; other ready and eligible tenants unaffected"
+    },
+    {
+      "test_id": "EX-04",
+      "name": "Three tenants inactive",
+      "base_run_date": "2026-11-25",
+      "mutation": "Use T-048,T-049,T-050.",
+      "assertion": "Excluded from all three production workflows"
+    },
+    {
+      "test_id": "EX-05",
+      "name": "Prepaid future rent receives upcoming reminder",
+      "base_run_date": "2026-11-25",
+      "mutation": "Use T-016 December rent prepaid Nov 15, but upcoming reminder default sends to active tenants.",
+      "assertion": "Upcoming reminder may send; no overdue Dec rent notice"
+    }
+  ]
+}

@@ -1,0 +1,93 @@
+{
+  "fixture_name": "rent-lease-synthetic-data",
+  "schema_version": "1.0",
+  "generator_seed": 20261120,
+  "created_for": "one landlord, approximately fifty Georgia tenants",
+  "as_of": "2026-12-06T08:30:00-05:00 (SIMULATED future test snapshot)",
+  "safe_for_live_sending": false,
+  "cities": {
+    "Warner Robins": 36,
+    "Atlanta": 8,
+    "Lithonia": 6
+  },
+  "tenant_statuses": {
+    "ACTIVE": 47,
+    "INACTIVE": 3
+  },
+  "file_rows": {
+    "Landlords": 1,
+    "Properties": 12,
+    "Tenants": 50,
+    "Leases": 51,
+    "Charges": 210,
+    "Payments": 184,
+    "Allocations": 184,
+    "FeePolicies": 3,
+    "Reconciliation": 4,
+    "Holds": 2,
+    "Templates": 6,
+    "SendLog": 6,
+    "RunLog": 3,
+    "AuditLog": 197,
+    "Settings": 21,
+    "Unpaid Rent": 47,
+    "ExpectedBalances": 194,
+    "ExpectedNotifications": 300,
+    "ExpectedRuns": 3
+  },
+  "workflow_run_examples": [
+    {
+      "run_date": "2026-11-20",
+      "notice_type": "LEASE_RENEWAL",
+      "eligible_tenants": 3,
+      "email_sendable": 3,
+      "sms_sendable": 2,
+      "total_sendable": 5,
+      "expected_suppressed_channel_rows": 95,
+      "requires_ready": false
+    },
+    {
+      "run_date": "2026-11-25",
+      "notice_type": "UPCOMING_RENT",
+      "eligible_tenants": 47,
+      "email_sendable": 43,
+      "sms_sendable": 42,
+      "total_sendable": 85,
+      "expected_suppressed_channel_rows": 15,
+      "requires_ready": false
+    },
+    {
+      "run_date": "2026-12-06",
+      "notice_type": "OVERDUE_RENT",
+      "eligible_tenants": 32,
+      "email_sendable": 28,
+      "sms_sendable": 29,
+      "total_sendable": 57,
+      "expected_suppressed_channel_rows": 43,
+      "requires_ready": true
+    }
+  ],
+  "data_files": [
+    "Landlords.csv",
+    "Properties.csv",
+    "Tenants.csv",
+    "Leases.csv",
+    "Charges.csv",
+    "Payments.csv",
+    "Allocations.csv",
+    "FeePolicies.csv",
+    "Reconciliation.csv",
+    "Holds.csv",
+    "Templates.csv",
+    "SendLog.csv",
+    "RunLog.csv",
+    "AuditLog.csv",
+    "Settings.csv",
+    "Unpaid_Rent.csv",
+    "ExpectedBalances.csv",
+    "ExpectedNotifications.csv",
+    "ExpectedRuns.csv"
+  ],
+  "contains_real_personal_information": false,
+  "all_contact_destinations": "reserved .test email domains and US 555-01xx numbers"
+}

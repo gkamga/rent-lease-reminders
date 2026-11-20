@@ -1,0 +1,28 @@
+{
+  "algorithm": "sha256",
+  "files": {
+    "test-data/csv/Allocations.csv": "315adc62fceb0d5f27ffa83aa022f772d03a32b298bb4b79451d1529bda9fb8a",
+    "test-data/csv/AuditLog.csv": "cfd221145e63b9a10998578959e53f3a27dd57963fa9c0805e093dfe6c9f044f",
+    "test-data/csv/Charges.csv": "a88fe88d916be70c596e247aba67d0f9064fa8014709dacb0725b6b453358a91",
+    "test-data/csv/ExpectedBalances.csv": "183ad4868c7179f6b587dc886b2a743eefb754303de26fc9a33ecc23e94db16f",
+    "test-data/csv/ExpectedNotifications.csv": "795230f4216232220cab836dd84f23e3b49c0ae1a47cf275cfedf2b644d980d6",
+    "test-data/csv/ExpectedRuns.csv": "c13b1b4531be73e2b8236c979969a98e885982f320791e9d75b2ed7109e11762",
+    "test-data/csv/FeePolicies.csv": "8e60ecc0424bff1fd0826e92271ba82efc672fa70839b898be831481d79d2254",
+    "test-data/csv/Holds.csv": "19e6b750c4f77cc664ab8b855b9ed6ef26bb40e816be67852b80cf4b2aa12822",
+    "test-data/csv/Landlords.csv": "027201e17c4ccf90f0adc620f796366aeb60b866b30327216ee03c1bbffeaedd",
+    "test-data/csv/Leases.csv": "62ecc5c68b64d0c8ac95124d5aa191d6200cc26b64ed799fcf771a4f7b25b91c",
+    "test-data/csv/Payments.csv": "2528bc223be5b136f24510fadd1f940b409bc1e2a88d5a80d55d8fac1c5096d8",
+    "test-data/csv/Properties.csv": "f45ea61d7614f2e1b2aa19f84f40484697db1017927e6d34697a39f8700de0cb",
+    "test-data/csv/Reconciliation.csv": "991671fe47e90c23677bf151d0f4e59545cd37d778f04876f12cdc4d8feacfb8",
+    "test-data/csv/RunLog.csv": "e7eb467a50ecca6046af565b727a687e5e814ff20287d063d6dc9548caecbe96",
+    "test-data/csv/SendLog.csv": "6d46f53a614aaf3b3f5e94f0837f5c8b292e82811ed80263660da060cd0f1974",
+    "test-data/csv/Settings.csv": "30309297785403732cb3acec290f3618a927e684934aea390c6dcf5d06da79ea",
+    "test-data/csv/Templates.csv": "09a84482d54a513c14667f5621af110429bb55281763987ce189c7472c4d2362",
+    "test-data/csv/Tenants.csv": "244c4b6a9a3ad38e7d6e026df8d7884c35aeb15ddf5b2f290f3edae78cb5de16",
+    "test-data/csv/Unpaid_Rent.csv": "01d393e63922aaaf0845adf2c72bbb1465e9e0b1e911077c8878e22764dff95f",
+    "test-data/manifest.json": "3e83ad1b9b0acb44c3dc339856529ddcddf5df91622e3dd5c0c454ee5b36e5b9",
+    "test-data/TestScenarios.json": "56c6bbce1b3afa54699645ba42621efa86426e63697bbd6e7ac27b66263a7042",
+    "test-data/VALIDATION-RESULTS.json": "0f46001da9515d63185ca5ce2428f4cec092c8df960df7f12d8c6f21091e624f",
+    "test-data/Rent_Lease_Synthetic_Data.xlsx": "0f976e67a11b767e4ae2aec3d9941e6e2b8873ebcab28449cf5ed57dee9a6b1b"
+  }
+}

@@ -1,0 +1,4 @@
+﻿run_date,notice_type,eligible_tenants,email_sendable,sms_sendable,total_sendable,expected_suppressed_channel_rows,requires_ready
+2026-11-20,LEASE_RENEWAL,3,3,2,5,95,False
+2026-11-25,UPCOMING_RENT,47,43,42,85,15,False
+2026-12-06,OVERDUE_RENT,32,28,29,57,43,True
