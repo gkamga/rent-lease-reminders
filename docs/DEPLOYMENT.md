@@ -8,13 +8,13 @@ These are owner procedures. Automated tests run locally without Google credentia
 2. If required by clasp, enable the Apps Script API in the owner's [Apps Script user settings](https://script.google.com/home/usersettings). Install locked dependencies using `npm ci --ignore-scripts`; run `npm run prepare` in the Git checkout.
 3. Run `node_modules/.bin/clasp login` as that owner. The OAuth cache stays out of Git; do not paste it into reports. Developer-tooling login scopes are separate from web-app runtime scopes.
 4. Copy `.clasp.json.example` to `.clasp.dev.json`, and `.clasp.prod.json.example` to `.clasp.prod.json`. Substitute the corresponding **distinct** script IDs. Leave `rootDir=src`; avoid a shared default `.clasp.json`.
-5. Set DEV Script Properties using `config/dev.script-properties.json.example`: `APP_ENV=DEV`, actual owner `ADMIN_EMAIL`, exact strings `LIVE_SEND_ENABLED=false`, `EMAIL_ENABLED=false`, `SMS_ENABLED=false`, `FEE_AUTO_POST_ENABLED=false`, `DRY_RUN_DEFAULT=true`. No Twilio credentials are needed. INC-00 does not use `SHEET_ID`.
+5. Set DEV Script Properties using `config/dev.script-properties.json.example`: `APP_ENV=DEV`, actual owner `ADMIN_EMAIL`, `SHEET_ID` set to the private DEV workbook ID (required for a standalone script; ignored when the script is container-bound), exact strings `LIVE_SEND_ENABLED=false`, `EMAIL_ENABLED=false`, `SMS_ENABLED=false`, `FEE_AUTO_POST_ENABLED=false`, `DRY_RUN_DEFAULT=true`. No Twilio credentials are needed. Verify the synthetic workbook's headers with `verifyTabs()` before testing reads/writes.
 6. Run `npm run check` and `npm audit --audit-level=high`. Inspect `npm run clasp:dev -- show-file-status`: only `appsscript.json`, `.gs`, and `.html` application files from `src` may upload. No fixtures, tests, examples, or credentials. Paths are relative to `src`; the template name is `ui/Index`.
 7. Run `npm run clasp:dev -- push` after checking the target. clasp push replaces that DEV project's source.
 
 ## Versioned DEV web app
 
-The manifest sets `webapp.access=MYSELF` and `executeAs=USER_DEPLOYING`. Also verify the actual deployment dialog: **Execute as: Me** (configured landlord owner), **Who has access: Only myself**. Never broaden access to work around an identity error. Runtime requests only `userinfo.email`; no Sheet, Drive, messaging, external-request, or trigger scopes. [Google manifest reference](https://developers.google.com/apps-script/manifest/web-app-api-executable)
+The manifest sets `webapp.access=MYSELF` and `executeAs=USER_DEPLOYING`. Also verify the actual deployment dialog: **Execute as: Me** (configured landlord owner), **Who has access: Only myself**. Never broaden access to work around an identity error. Runtime requests `userinfo.email`, `spreadsheets`, `drive.file`, and `script.locale`; no mail, SMS, external-request, or trigger scopes. The application does not widen iframe framing (`XFrameOptionsMode.ALLOWALL` was removed; Apps Script's default applies). [Google manifest reference](https://developers.google.com/apps-script/manifest/web-app-api-executable)
 
 ```bash
 npm run clasp:dev -- create-deployment --description "INC-00 foundation"

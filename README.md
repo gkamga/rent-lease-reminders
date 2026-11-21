@@ -1,8 +1,10 @@
 # Rent & Lease Reminder Manager
 
-An owner-operated Google Apps Script web application backed by the landlord's existing Google Sheets workbook, designed for approximately 50 tenants. **INC-00 is implemented:** an owner-only landing page and authenticated health/version endpoint, development tooling, configuration examples, and readiness tracking. Live email, SMS, and automatic fee posting are disabled. Tenant management, schema/import, balances, and scheduling belong to later increments.
+An owner-operated Google Apps Script web application backed by the landlord's existing Google Sheets workbook, designed for approximately 50 tenants. **INC-00 through INC-02 are implemented:** owner-only web dashboard, tenant and lease management interface with search/filter/create/edit/deactivate, E.164 phone validation, lease conflict detection, audit logging, and responsive mobile-friendly UI. Also includes versioned Google Sheets schema, lock-protected storage, synthetic-data import/reconciliation, backup/restore, and audit foundations. Live email, SMS, and automatic fee posting are disabled. Ledger (INC-03+), payment entry, notification scheduling, and delivery channels belong to later increments.
 
 The approved architecture remains Apps Script HTML Service + Google Sheets, with MailApp and Twilio planned for later increments. There is no application server, external database, AI agent, or additional application cloud infrastructure.
+
+**PRE-01 restriction:** The original landlord spreadsheet remains unavailable. All schema/import/backup development targets the validated synthetic schema only. No original-sheet mapping is invented, and production migration readiness is not claimed.
 
 ## Documentation
 
@@ -12,17 +14,18 @@ The approved architecture remains Apps Script HTML Service + Google Sheets, with
 - [Deployment and access verification](docs/DEPLOYMENT.md)
 - [PRE-01–PRE-10 readiness checklist](docs/READINESS-CHECKLIST.md)
 - [INC-00 verification report](docs/INC-00-REPORT.md)
+- [INC-01 verification report](docs/INC-01-REPORT.md)
 
 ## Repository layout
 
 ```text
 src/
-  appsscript.json        # V8, owner-only deployment, identity scope only
-  Code.gs               # doGet and getHealth
+  appsscript.json        # V8, owner-only deployment, workbook + identity scopes
+  Code.gs               # doGet and owner-gated RPC endpoints
   config/               # Private configuration parser
   security/             # Private owner authorization helper
-  ui/                   # HTML Service landing page
-  services/             # Reserved; no INC-01 implementation
+  ui/                   # HTML Service single-page interface
+  services/             # Schema, storage, import/backup, validation, tenant/lease CRUD
   notifications/        # Reserved
   integrations/         # Reserved
 config/                 # DEV/PROD Script Property examples; placeholders only
@@ -97,10 +100,10 @@ First follow [deployment instructions](docs/DEPLOYMENT.md) for login, properties
 
 ## Security and operating constraints
 
-- The manifest requests only `userinfo.email`, with no Sheet, Drive, mail, URL Fetch, or trigger scopes. Authorization requires the admin to match both active caller and execution identity. Blank caller identity is denied; the effective user alone is insufficient. [Google Session reference](https://developers.google.com/apps-script/reference/base/session)
-- Only `doGet` and `getHealth` are public. Helpers end in `_`. Health returns version, environment, status, and disabled delivery flags; no identities, IDs, credentials, or tenant data.
+- The manifest requests `userinfo.email`, `spreadsheets`, `drive.file`, and `script.locale`; there are no mail, SMS, URL Fetch, or trigger scopes. Authorization requires the admin to match both active caller and execution identity. Blank caller identity is denied; the effective user alone is insufficient. [Google Session reference](https://developers.google.com/apps-script/reference/base/session)
+- Every public RPC entry point calls `requireOwner_()` directly or through its private service function. Helpers end in `_`. Health returns version, environment, status, and disabled delivery flags; no identities, IDs, credentials, or tenant data.
 - `.gitignore`, staged-content scanning, pinned fixtures, and CI block credential caches, generated secrets, non-synthetic contact details, and unapproved exports. Keep real records outside the checkout. Automated matching cannot identify every possible personal name; review new prose/assets. Do not bypass hooks with `--no-verify`.
 - The skeleton rejects attempted live-delivery/automatic-fee enablement, including in PROD. No provider adapters or triggers exist.
 - Quotas vary by account and can change. Published limits include 100 email recipients/day for consumer accounts, 1,500/day for Workspace, and six minutes per execution. Overlapping workflows and alerts matter at 50 tenants; future delivery code must preflight quotas. [Current Google quota table](https://developers.google.com/apps-script/guides/services/quotas)
 
-Stop after INC-00 review. INC-01 requires a redacted sample of the current Sheet (PRE-01) for actual migration mapping; synthetic data supports isolated development only.
+INC-02 deployment verification is **blocked pending owner Google authorization**; see the [INC-02 report](docs/INC-02-REPORT.md). INC-03 has not started. INC-01 migration mapping still requires a redacted sample of the current Sheet (PRE-01); synthetic data supports isolated development only.

@@ -1,0 +1,363 @@
+/**
+ * Synthetic-data import, preview, reconciliation, and migration-report engine.
+ * INC-01: All read-model logic — writes happen through Storage.gs under lock.
+ *
+ * PRE-01 restriction: This implementation runs against the synthetic schema only.
+ * No original-sheet mapping is invented. Production migration is not declared ready.
+ */
+
+// ---- Preview: dry-run validation of tab rows before import ----
+
+function buildImportPreview_(importRows) {
+  var errors = [];
+  var warnings = [];
+  var summary = {};
+
+  for (var tabName in importRows) {
+    if (!isValidTabName_(tabName)) {
+      // Known non-canonical tab (oracle tabs, Unpaid Rent, etc.)
+      summary[tabName] = { status: 'SKIPPED', reason: 'Non-canonical tab; not imported' };
+      continue;
+    }
+
+    if (PROTECTED_TABS_.indexOf(tabName) !== -1) {
+      summary[tabName] = { status: 'SKIPPED', reason: 'Protected tab; not overwritten' };
+      continue;
+    }
+
+    var rows = importRows[tabName];
+    if (!rows || rows.length === 0) {
+      summary[tabName] = { status: 'EMPTY', rowCount: 0 };
+      continue;
+    }
+
+    // Validate required fields are present in the first row
+    var expectedCols = getAllTabColumns_(tabName);
+    if (expectedCols && rows.length > 0) {
+      var firstRowKeys = Object.keys(rows[0]);
+      var missingRequired = [];
+      var required = getRequiredFields_(tabName);
+      for (var r = 0; r < required.length; r++) {
+        if (firstRowKeys.indexOf(required[r]) === -1) {
+          missingRequired.push(required[r]);
+        }
+      }
+      if (missingRequired.length > 0) {
+        errors.push({
+          tab: tabName,
+          type: 'header_mismatch',
+          details: ['Missing required columns: ' + missingRequired.join(', ')],
+        });
+        summary[tabName] = { status: 'ERROR', reason: 'Missing required columns', missing: missingRequired };
+        continue;
+      }
+    }
+
+    // Validate required fields
+    var fieldErrors = validateRows_(tabName, rows);
+    if (fieldErrors.length > 0) {
+      errors.push({ tab: tabName, type: 'missing_fields', details: fieldErrors });
+      summary[tabName] = { status: 'ERROR', reason: 'Missing required fields', errorCount: fieldErrors.length };
+      continue;
+    }
+
+    // Detect duplicate primary keys
+    var pk = getPrimaryKey_(tabName);
+    var dups = pk ? findDuplicateIds_(rows, pk) : [];
+    if (dups.length > 0) {
+      errors.push({
+        tab: tabName, type: 'duplicate_ids',
+        details: dups.map(function (d) { return d.id + ' at rows ' + d.firstRow + ', ' + d.secondRow; }),
+      });
+      summary[tabName] = { status: 'ERROR', reason: 'Duplicate IDs', count: dups.length };
+      continue;
+    }
+
+    // Detect duplicate unique keys for Charges tab
+    if (tabName === 'Charges') {
+      var uniqueKeyDups = findDuplicateUniqueKeys_(rows);
+      if (uniqueKeyDups.length > 0) {
+        errors.push({
+          tab: tabName, type: 'duplicate_unique_keys',
+          details: uniqueKeyDups.map(function (d) { return d.key + ' at rows ' + d.firstRow + ', ' + d.secondRow; }),
+        });
+        summary[tabName] = { status: 'ERROR', reason: 'Duplicate unique keys', count: uniqueKeyDups.length };
+        continue;
+      }
+    }
+
+    summary[tabName] = { status: 'READY', rowCount: rows.length };
+  }
+
+  // Cross-tab reference checks (only on READY tabs)
+  var readyTabs = {};
+  for (var name in summary) {
+    if (summary[name].status === 'READY') {
+      readyTabs[name] = importRows[name];
+    }
+  }
+
+  if (readyTabs.Tenants && readyTabs.Leases) {
+    var leaseOrphans = validateLeaseTenantRefs_(readyTabs.Leases, readyTabs.Tenants);
+    leaseOrphans.forEach(function (o) {
+      warnings.push({ tab: 'Leases', type: 'orphan_ref', detail: o.referenceValue + ' on ' + o.id });
+    });
+  }
+
+  if (readyTabs.Leases && readyTabs.Charges) {
+    var chargeOrphans = validateChargeLeaseRefs_(readyTabs.Charges, readyTabs.Leases);
+    chargeOrphans.forEach(function (o) {
+      warnings.push({ tab: 'Charges', type: 'orphan_ref', detail: o.referenceValue + ' on ' + o.id });
+    });
+  }
+
+  if (readyTabs.Tenants && readyTabs.Payments) {
+    var pmtOrphans = validatePaymentTenantRefs_(readyTabs.Payments, readyTabs.Tenants);
+    pmtOrphans.forEach(function (o) {
+      warnings.push({ tab: 'Payments', type: 'orphan_ref', detail: o.referenceValue + ' on ' + o.id });
+    });
+  }
+
+  if (readyTabs.Payments && readyTabs.Allocations) {
+    var allocIssues = validateAllocationTotals_(readyTabs.Payments, readyTabs.Allocations);
+    allocIssues.forEach(function (issue) {
+      errors.push({ tab: 'Allocations', type: 'allocation_exceeds_payment', details: [issue] });
+    });
+  }
+
+  if (readyTabs.Allocations && readyTabs.Charges) {
+    var allocChargeIssues = validateAllocationChargeRefs_(readyTabs.Allocations, readyTabs.Charges);
+    allocChargeIssues.forEach(function (issue) {
+      warnings.push({ tab: 'Allocations', type: 'orphan_charge_ref', detail: issue });
+    });
+  }
+
+  // Recalculate expected balances from imported data for reconciliation
+  var reconciliationData = null;
+  if (readyTabs.Charges && readyTabs.Payments && readyTabs.Allocations) {
+    // Pass the full importRows (including ExpectedBalances if present) for reconciliation
+    reconciliationData = computeReconciliationReport_(importRows);
+  }
+
+  return {
+    summary: summary,
+    errors: errors,
+    warnings: warnings,
+    reconciliation: reconciliationData,
+    totalTabs: Object.keys(importRows).length,
+    readyTabs: Object.keys(summary).filter(function (n) { return summary[n].status === 'READY'; }).length,
+    errorTabs: Object.keys(summary).filter(function (n) { return summary[n].status === 'ERROR'; }).length,
+  };
+}
+
+// ---- Reconciliation report ----
+
+function computeReconciliationReport_(allData) {
+  var charges = allData.Charges || [];
+  var payments = allData.Payments || [];
+  var allocations = allData.Allocations || [];
+  var expectedBalances = allData.ExpectedBalances;
+  var tenants = allData.Tenants || [];
+  var leases = allData.Leases || [];
+
+  var balances = computePeriodBalances_(charges, payments, allocations);
+
+  // If we have ExpectedBalances, compare
+  var discrepancies = [];
+  var matchedCount = 0;
+  // var unmatchedCount = 0; -- removed, not currently used
+
+  if (expectedBalances && expectedBalances.length > 0) {
+    var expectedMap = {};
+    for (var e = 0; e < expectedBalances.length; e++) {
+      var eb = expectedBalances[e];
+      var key = eb.tenant_id + '|' + eb.rent_period;
+      expectedMap[key] = eb;
+    }
+
+    for (var bKey in balances) {
+      var computed = balances[bKey];
+      var expected = expectedMap[bKey];
+
+      if (expected) {
+        var expUnpaidRent = parseInt(expected.unpaid_rent_cents, 10) || 0;
+        var expUnpaidFee = parseInt(expected.unpaid_fee_cents, 10) || 0;
+
+        if (computed.unpaid_rent_cents !== expUnpaidRent || computed.unpaid_fee_cents !== expUnpaidFee) {
+          discrepancies.push({
+            key: bKey,
+            computed_rent: computed.unpaid_rent_cents,
+            expected_rent: expUnpaidRent,
+            computed_fee: computed.unpaid_fee_cents,
+            expected_fee: expUnpaidFee,
+          });
+        } else {
+          matchedCount++;
+        }
+        delete expectedMap[bKey];
+      } else {
+        discrepancies.push({
+          key: bKey,
+          computed_rent: computed.unpaid_rent_cents,
+          computed_fee: computed.unpaid_fee_cents,
+          issue: 'No expected balance reference',
+        });
+      }
+    }
+
+    // Remaining expected balances not found in computed
+    for (var leftover in expectedMap) {
+      discrepancies.push({
+        key: leftover,
+        issue: 'Expected balance not found in computed data',
+        expected_rent: expectedMap[leftover].unpaid_rent_cents,
+        expected_fee: expectedMap[leftover].unpaid_fee_cents,
+      });
+    }
+  }
+
+  // Prior period balances (relative to the latest rent period in data)
+  var allPeriods = Object.keys(balances).map(function (k) { return balances[k].rent_period; }).sort();
+  var latestPeriod = allPeriods[allPeriods.length - 1] || '2026-12';
+  var priorBalances = computePriorBalances_(balances, latestPeriod);
+
+  // Tenant counts
+  var activeTenantCount = tenants.filter(function (t) { return t.active === true || t.active === 'True' || t.active === 'TRUE'; }).length;
+
+  return {
+    periodCount: Object.keys(balances).length,
+    matchedBalances: matchedCount,
+    balanceDiscrepancies: discrepancies.length,
+    discrepancies: discrepancies,
+    discrepancyFree: discrepancies.length === 0,
+    priorTenantBalances: Object.keys(priorBalances).length,
+    activeTenantCount: activeTenantCount,
+    chargesTotal: charges.length,
+    paymentsTotal: payments.length,
+    allocationsTotal: allocations.length,
+    leasesTotal: leases.length,
+    latestPeriod: latestPeriod,
+  };
+}
+
+// ---- Import execution ----
+
+/**
+ * Import rows into workbook tabs under lock.
+ * Returns { imported: number, errors: string[] }.
+ */
+function executeImport_(importRows) {
+  return withLock_(function () {
+    var imported = [];
+    var errors = [];
+
+    for (var tabName in importRows) {
+      if (PROTECTED_TABS_.indexOf(tabName) !== -1) {
+        continue;
+      }
+      if (!isValidTabName_(tabName)) {
+        continue;
+      }
+
+      try {
+        setRows_(tabName, importRows[tabName]);
+        imported.push(tabName);
+      } catch (e) {
+        errors.push('Failed to import ' + tabName + ': ' + e.message);
+      }
+    }
+
+    return { imported: imported, errors: errors };
+  });
+}
+
+/**
+ * Full import pipeline: preview, reconcile, execute.
+ * Returns a detailed report.
+ */
+function fullImport_(importRows) {
+  // Step 1: Preview and validate
+  var preview = buildImportPreview_(importRows);
+
+  if (preview.errors.length > 0) {
+    // Report errors but still return what we can
+    return {
+      phase: 'preview',
+      outcome: 'REJECTED',
+      preview: preview,
+      imported: [],
+      reconciliation: preview.reconciliation,
+      message: 'Import blocked by validation errors. See preview.errors.',
+    };
+  }
+
+  // Step 2: Execute
+  var result = executeImport_(importRows);
+
+  // Step 3: Final reconciliation report
+  var allData = {};
+  for (var i = 0; i < result.imported.length; i++) {
+    allData[result.imported[i]] = getRows_(result.imported[i]);
+  }
+  var reconciliation = computeReconciliationReport_(allData);
+
+  return {
+    phase: 'complete',
+    outcome: result.errors.length === 0 ? 'COMMITTED' : 'PARTIAL',
+    preview: preview,
+    imported: result.imported,
+    importErrors: result.errors,
+    reconciliation: reconciliation,
+  };
+}
+
+// ---- CSV parsing (for server-side reads, not browser) ----
+
+function parseCsvText_(text) {
+  var lines = text.split('\n').filter(function (l) { return l.trim().length > 0; });
+  if (lines.length < 1) {return { headers: [], rows: [] };}
+
+  var headers = parseCsvLine_(lines[0]);
+  var rows = [];
+  for (var i = 1; i < lines.length; i++) {
+    var values = parseCsvLine_(lines[i]);
+    var obj = {};
+    for (var c = 0; c < headers.length && c < values.length; c++) {
+      obj[headers[c]] = values[c];
+    }
+    rows.push(obj);
+  }
+  return { headers: headers, rows: rows };
+}
+
+function parseCsvLine_(line) {
+  var result = [];
+  var current = '';
+  var inQuotes = false;
+  for (var i = 0; i < line.length; i++) {
+    var ch = line[i];
+    if (inQuotes) {
+      if (ch === '"') {
+        if (i + 1 < line.length && line[i + 1] === '"') {
+          current += '"';
+          i++;
+        } else {
+          inQuotes = false;
+        }
+      } else {
+        current += ch;
+      }
+    } else {
+      if (ch === '"') {
+        inQuotes = true;
+      } else if (ch === ',') {
+        result.push(current.trim());
+        current = '';
+      } else {
+        current += ch;
+      }
+    }
+  }
+  result.push(current.trim());
+  return result;
+}

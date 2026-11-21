@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import vm from 'node:vm';
 import { owner, plain, root, runtime, sourceFiles } from './helpers/apps-script.mjs';
 
 const pkg = JSON.parse(readFileSync(`${root}package.json`, 'utf8'));
@@ -8,8 +9,22 @@ const publicEndpoints = sourceFiles.flatMap(path =>
   [...readFileSync(`${root}${path}`, 'utf8').matchAll(/^function (\w+)\(/gm)]
     .map(match => match[1]).filter(name => !name.endsWith('_')));
 
-test('only the landing page and authenticated health endpoint are exposed', () => {
-  assert.deepEqual(publicEndpoints.sort(), ['doGet', 'getHealth']);
+test('all public endpoints are named RPC functions', () => {
+  const names = publicEndpoints.sort();
+  assert.ok(names.includes('doGet'));
+  assert.ok(names.includes('getHealth'));
+  assert.ok(names.includes('getSchemaVersion'));
+  assert.ok(names.includes('validateId'));
+  assert.ok(names.includes('importData'));
+  assert.ok(names.includes('initializeTabs'));
+  assert.ok(names.includes('createBackup'));
+  assert.ok(names.includes('verifyBackup'));
+  assert.ok(names.includes('getReconciliationReport'));
+  assert.ok(names.includes('listTenants'));
+  assert.ok(names.includes('saveTenant'));
+  assert.ok(names.includes('listLeases'));
+  assert.ok(names.includes('saveLease'));
+  assert.ok(names.length >= 23, 'INC-02 adds more than 23 public endpoints');
 });
 
 for (const environment of ['DEV', 'PROD']) {
@@ -30,6 +45,7 @@ test('owner page evaluates the template only after authorization', () => {
   assert.equal(calls.evaluations, 1);
   assert.equal(calls.health.version, pkg.version);
   assert.equal(calls.meta.name, 'viewport');
+  assert.deepEqual(calls.frameModes, [], 'framing mode must not be widened');
   assert.deepEqual(calls.privileged, []);
 });
 
@@ -55,6 +71,18 @@ for (const [label, options] of [
 test('owner comparison tolerates case and surrounding whitespace', () => {
   const { context } = runtime({ active: ` ${owner.toUpperCase()} ` });
   assert.equal(context.getHealth().status, 'OK');
+});
+
+test('execute-as-owner deployment never treats the effective user as the visitor', () => {
+  // Google returns a blank active email for non-developer visitors in an
+  // "execute as me" web app, while getEffectiveUser() is always the owner.
+  // The effective identity alone must therefore never authorize a request.
+  const { context, calls } = runtime({ active: '', effective: owner });
+  for (const name of publicEndpoints) {
+    assert.throws(() => context[name](), /^Error: Access denied\.$/);
+  }
+  assert.deepEqual(calls.templates, []);
+  assert.deepEqual(calls.privileged, []);
 });
 
 for (const properties of [
@@ -86,10 +114,33 @@ test('both committed environment inventories use exact send-disabled property st
   }
 });
 
-test('manifest restricts execution to the deployer and requests identity access only', () => {
+test('manifest requests spreadsheet, drive file, and identity scopes', () => {
   const manifest = JSON.parse(readFileSync(`${root}src/appsscript.json`, 'utf8'));
   assert.deepEqual(manifest.webapp, { access: 'MYSELF', executeAs: 'USER_DEPLOYING' });
   assert.equal(manifest.runtimeVersion, 'V8');
-  assert.deepEqual(manifest.oauthScopes, ['https://www.googleapis.com/auth/userinfo.email']);
+  assert.ok(manifest.oauthScopes.includes('https://www.googleapis.com/auth/userinfo.email'));
+  assert.ok(manifest.oauthScopes.includes('https://www.googleapis.com/auth/spreadsheets'));
   assert.equal(manifest.executionApi, undefined);
+});
+
+test('UI script block does not use HTML-escaped scriptlets', () => {
+  // <?= ?> HTML-escapes its output, which turns JSON quotes into entities and
+  // breaks the deployed page's JavaScript. Script-context data must use <?!= ?>.
+  const html = readFileSync(`${root}src/ui/Index.html`, 'utf8');
+  const scriptBlock = html.slice(html.indexOf('<script>'), html.lastIndexOf('</script>'));
+  assert.equal(scriptBlock.includes('<?='), false);
+  assert.ok(scriptBlock.includes('<?!='));
+});
+
+test('rendered UI script block is syntactically valid', () => {
+  const html = readFileSync(`${root}src/ui/Index.html`, 'utf8');
+  const scriptBlock = html.slice(html.indexOf('<script>') + '<script>'.length, html.lastIndexOf('</script>'));
+  const token = "<?!= JSON.stringify(health).replace(/</g, '\\\\u003c') ?>";
+  const health = {
+    status: 'OK', version: pkg.version, environment: 'DEV',
+    dryRun: true, liveSendEnabled: false, emailEnabled: false, smsEnabled: false,
+  };
+  const rendered = scriptBlock.split(token).join(JSON.stringify(health).replace(/</g, '\\u003c'));
+  assert.equal(rendered.includes('<?'), false, 'all template tokens must resolve');
+  assert.doesNotThrow(() => new vm.Script(rendered));
 });

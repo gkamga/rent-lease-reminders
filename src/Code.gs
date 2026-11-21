@@ -1,4 +1,4 @@
-const APP_VERSION_ = '0.0.0-inc00';
+const APP_VERSION_ = '0.0.0-inc02';
 
 /** Owner-only foundation page. Request parameters confer no authority. */
 function doGet() {
@@ -10,7 +10,7 @@ function doGet() {
     .addMetaTag('viewport', 'width=device-width, initial-scale=1');
 }
 
-/** The only RPC endpoint. Never returns identity, project IDs, or properties. */
+/** Health endpoint. Safe for owner-only access. */
 function getHealth() {
   const config = requireOwner_();
   return {
@@ -22,4 +22,361 @@ function getHealth() {
     emailEnabled: false,
     smsEnabled: false,
   };
+}
+
+// =========================================================================
+// INC-01: Schema, Import Preview, Backup and Audit Foundation
+// =========================================================================
+
+/**
+ * Return the schema version and all tab definitions.
+ */
+function getSchemaVersion() {
+  requireOwner_();
+  return {
+    schemaVersion: SCHEMA_VERSION_,
+    tabs: Object.keys(TAB_SCHEMAS_).sort(),
+    tabDetails: (function () {
+      var details = {};
+      var names = Object.keys(TAB_SCHEMAS_).sort();
+      for (var i = 0; i < names.length; i++) {
+        var n = names[i];
+        details[n] = {
+          columns: TAB_SCHEMAS_[n].columns,
+          required: TAB_SCHEMAS_[n].required,
+          primaryKey: TAB_SCHEMAS_[n].primaryKey,
+          rowCount: TAB_SCHEMAS_[n].rowCount || 0,
+        };
+      }
+      return details;
+    })(),
+    idPatterns: (function () {
+      var patterns = {};
+      for (var key in ID_PATTERNS_) {
+        patterns[key] = ID_PATTERNS_[key].description;
+      }
+      return patterns;
+    })(),
+  };
+}
+
+/**
+ * Validate an ID against known patterns.
+ */
+function validateId(idType, value) {
+  requireOwner_();
+  var valid = isValidId_(idType, value);
+  return { valid: valid, type: idType, description: ID_PATTERNS_[idType] ? ID_PATTERNS_[idType].description : null };
+}
+
+/**
+ * Validate an event key format.
+ */
+function validateEventKey(value) {
+  requireOwner_();
+  return { valid: isValidEventKey_(value), value: value };
+}
+
+/**
+ * Import synthetic data rows organized by tab name.
+ * Returns preview with validation errors/warnings and reconciliation report.
+ * This is a **preview only** — does not write to the sheet unless execute=true.
+ * @param {Object} importRows - Object mapping tabName -> array of row objects.
+ * @param {boolean} execute - If true, writes validated rows to the sheet under lock.
+ */
+function importData(importRows, execute) {
+  requireOwner_();
+
+  if (!importRows || typeof importRows !== 'object') {
+    throw new Error('importRows must be a non-null object mapping tab names to row arrays.');
+  }
+
+  // Preview/validation pass
+  var preview = buildImportPreview_(importRows);
+
+  if (!execute) {
+    // Return preview only
+    var result = {
+      phase: 'preview',
+      outcome: preview.errors.length === 0 ? 'PASS' : 'VALIDATION_ERRORS',
+      summary: preview.summary,
+      errors: preview.errors,
+      warnings: preview.warnings,
+      reconciliation: preview.reconciliation,
+      readyTabCount: preview.readyTabs,
+      errorTabCount: preview.errorTabs,
+    };
+    return result;
+  }
+
+  // Execute import
+  if (preview.errors.length > 0) {
+    // If non-fatal, we still try but report
+  }
+
+  var importResult = executeImport_(importRows);
+
+  // Re-read and reconcile
+  var allData = {};
+  for (var i = 0; i < importResult.imported.length; i++) {
+    allData[importResult.imported[i]] = getRows_(importResult.imported[i]);
+  }
+  var reconciliation = computeReconciliationReport_(allData);
+
+  return {
+    phase: 'complete',
+    outcome: importResult.errors.length === 0 ? 'COMMITTED' : 'PARTIAL',
+    summary: preview.summary,
+    errors: preview.errors.concat(importResult.errors),
+    warnings: preview.warnings,
+    reconciliation: reconciliation,
+    imported: importResult.imported,
+    safeToProceed: importResult.errors.length === 0 && preview.errors.length === 0,
+  };
+}
+
+/**
+ * Create structured tabs as defined by the schema.
+ * Preserves the existing "Unpaid Rent" tab and any other non-canonical tabs.
+ */
+function initializeTabs() {
+  requireOwner_();
+  return createStructuredTabs_();
+}
+
+/**
+ * Get tab existence and header verification for all canonical tabs.
+ */
+function verifyTabs() {
+  requireOwner_();
+  var results = {};
+  var names = getAllTabNames_();
+  for (var i = 0; i < names.length; i++) {
+    results[names[i]] = verifyTabHeaders_(names[i]);
+  }
+  return results;
+}
+
+/**
+ * Compute a reconciliation report from the current workbook data.
+ * Compared against ExpectedBalances if present.
+ */
+function getReconciliationReport(period) {
+  requireOwner_();
+  var allData = exportAllTabRows_();
+  var report = computeReconciliationReport_(allData);
+
+  if (period) {
+    // Filter to a specific period
+    var filteredDiscrepancies = [];
+    for (var d = 0; d < (report.discrepancies || []).length; d++) {
+      if (report.discrepancies[d].key.indexOf('|' + period) !== -1) {
+        filteredDiscrepancies.push(report.discrepancies[d]);
+      }
+    }
+    report.discrepancies = filteredDiscrepancies;
+    report.periodFilter = period;
+  }
+
+  return report;
+}
+
+/**
+ * Create a backup of the current workbook.
+ * Returns backup metadata (file ID, name, sheet count).
+ */
+function createBackup() {
+  requireOwner_();
+  var baseFolder = PropertiesService.getScriptProperties().getProperty('BACKUP_FOLDER_ID');
+  var result;
+  if (baseFolder) {
+    result = createWorkbookBackupToFolder_(baseFolder);
+  } else {
+    result = createWorkbookBackup_();
+  }
+
+  // Record in audit log (write path deferred to later INC)
+  var _actor = getHealth().version;
+  recordBackupInAuditLog_(result, _actor);
+
+  return result;
+}
+
+/**
+ * Verify a backup file is restorable.
+ */
+function verifyBackup(backupFileId) {
+  requireOwner_();
+  if (!backupFileId || typeof backupFileId !== 'string') {
+    throw new Error('backupFileId is required.');
+  }
+  var expectedTabs = getAllTabNames_();
+  return verifyBackup_(backupFileId, expectedTabs);
+}
+
+/**
+ * Export all tab data as arrays of objects.
+ */
+function exportAllData() {
+  requireOwner_();
+  return exportAllTabRows_();
+}
+
+/**
+ * Compute balances from existing sheet data for a given tenant and period.
+ */
+function getTenantBalance(tenantId, rentPeriod) {
+  requireOwner_();
+  var allData = exportAllTabRows_();
+  var charges = allData.Charges || [];
+  var payments = allData.Payments || [];
+  var allocations = allData.Allocations || [];
+
+  var balances = computePeriodBalances_(charges, payments, allocations);
+  var periodKey = tenantId + '|' + (rentPeriod || '2026-12');
+  var balance = balances[periodKey];
+
+  if (!balance) {
+    // Compute prior balance if period not found
+    var prior = computePriorBalances_(balances, rentPeriod || '2026-12');
+    return {
+      tenant_id: tenantId,
+      rent_period: rentPeriod,
+      prior_balance_cents: prior[tenantId] || 0,
+      found: false,
+    };
+  }
+
+  var priorBalances = computePriorBalances_(balances, balance.rent_period);
+
+  return {
+    tenant_id: balance.tenant_id,
+    rent_period: balance.rent_period,
+    rent_charged_cents: balance.rent_charged_cents,
+    rent_allocated_cents: balance.rent_allocated_cents,
+    unpaid_rent_cents: balance.unpaid_rent_cents,
+    fee_charged_cents: balance.fee_charged_cents,
+    fee_allocated_cents: balance.fee_allocated_cents,
+    fee_credits_cents: balance.fee_credits_cents,
+    unpaid_fee_cents: balance.unpaid_fee_cents,
+    prior_balance_cents: priorBalances[balance.tenant_id] || 0,
+    total_due_cents: balance.unpaid_rent_cents + balance.unpaid_fee_cents + (priorBalances[balance.tenant_id] || 0),
+    found: true,
+  };
+}
+
+/**
+ * Audit log: retrieve entries filtered by optional parameters.
+ */
+function getAuditLog(filters) {
+  requireOwner_();
+  var allData = exportAllTabRows_();
+  var entries = allData.AuditLog || [];
+
+  if (filters) {
+    if (filters.action) {
+      entries = entries.filter(function (e) { return e.action === filters.action; });
+    }
+    if (filters.entityType) {
+      entries = entries.filter(function (e) { return e.entity_type === filters.entityType; });
+    }
+    if (filters.limit) {
+      entries = entries.slice(-filters.limit);
+    }
+  }
+
+  // Format for display only. The sheet is not rewritten, and each entry is
+  // copied so callers never receive a mutated historical record.
+  var timeZone = getConfiguredTimeZone_();
+  return entries.map(function (entry) {
+    var display = {};
+    for (var key in entry) {
+      if (Object.prototype.hasOwnProperty.call(entry, key)) {
+        display[key] = entry[key];
+      }
+    }
+    display.at = formatAuditTimestamp_(entry.at, timeZone);
+    return display;
+  });
+}
+
+/**
+ * Lock test: acquire and release a script lock.
+ */
+function testLock() {
+  requireOwner_();
+  var acquired = false;
+  try {
+    var lock = LockService.getScriptLock();
+    acquired = lock.tryLock(5000);
+    if (acquired) {
+      return { lockAcquired: true };
+    } else {
+      return { lockAcquired: false, reason: 'Could not acquire lock within 5s' };
+    }
+  } finally {
+    if (acquired) {
+      LockService.getScriptLock().releaseLock();
+    }
+  }
+}
+
+// =========================================================================
+// INC-02: Tenant and Lease Management
+// =========================================================================
+
+/**
+ * List tenants with search and filters.
+ */
+function listTenants(filters) {
+  return listTenants_(filters);
+}
+
+/**
+ * Get a single tenant by ID.
+ */
+function getTenant(tenantId) {
+  return getTenant_(tenantId);
+}
+
+/**
+ * List properties for dropdown selection.
+ */
+function listProperties() {
+  return listProperties_();
+}
+
+/**
+ * Save (create or update) a tenant record.
+ */
+function saveTenant(data) {
+  return saveTenant_(data);
+}
+
+/**
+ * Deactivate a tenant.
+ */
+function deactivateTenant(tenantId, reason) {
+  return deactivateTenant_(tenantId, reason);
+}
+
+/**
+ * List leases with optional filters.
+ */
+function listLeases(filters) {
+  return listLeases_(filters);
+}
+
+/**
+ * Get a single lease by ID.
+ */
+function getLease(leaseId) {
+  return getLease_(leaseId);
+}
+
+/**
+ * Save (create or update) a lease record.
+ */
+function saveLease(data) {
+  return saveLease_(data);
 }

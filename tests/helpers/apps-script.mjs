@@ -3,14 +3,17 @@ import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
 
 export const root = fileURLToPath(new URL('../../', import.meta.url));
-export const sourceFiles = ['src/config/Config.gs', 'src/security/Auth.gs', 'src/Code.gs'];
+export const sourceFiles = ['src/config/Config.gs', 'src/security/Auth.gs', 'src/Code.gs',
+  'src/services/Schema.gs', 'src/services/Storage.gs', 'src/services/Import.gs', 'src/services/Backup.gs',
+  'src/services/DateTime.gs', 'src/services/Validation.gs', 'src/services/TenantLease.gs'];
 export const owner = 'owner@foundation.test';
 
 export function runtime({ properties = {}, active = owner, effective = owner, identityError = false } = {}) {
-  const calls = { templates: [], evaluations: 0, privileged: [] };
+  const calls = { templates: [], evaluations: 0, privileged: [], frameModes: [] };
   const output = {
     setTitle(title) { calls.title = title; return this; },
     addMetaTag(name, value) { calls.meta = { name, value }; return this; },
+    setXFrameOptionsMode(mode) { calls.frameModes.push(mode); return this; },
   };
   const template = { evaluate() { calls.evaluations++; calls.health = this.health; return output; } };
   const sandbox = {

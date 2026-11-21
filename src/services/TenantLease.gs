@@ -1,0 +1,694 @@
+/**
+ * Tenant and Lease management service (INC-02).
+ * CRUD operations, validation, auditing, and conflict detection.
+ * All functions here are private (_ suffix); Code.gs provides the RPC endpoints.
+ */
+
+/**
+ * List tenants with optional search and filter.
+ * @param {Object} filters - {
+ *   search: string,
+ *   activeStatus: 'all'|'active'|'inactive',
+ *   activeOnly: boolean (legacy; false means no active filter, so it cannot
+ *               express "inactive only"),
+ *   inactiveOnly: boolean (legacy convenience),
+ *   propertyId: string
+ * }
+ * @returns {Object} { tenants: Array, totalCount: number, activeStatus: string }
+ */
+function listTenants_(filters) {
+  requireOwner_();
+  filters = filters || {};
+
+  var allData = exportAllTabRows_();
+  var tenants = allData.Tenants || [];
+  var properties = allData.Properties || [];
+  var leases = allData.Leases || [];
+  var holds = allData.Holds || [];
+
+  // Build property lookup
+  var propMap = {};
+  for (var i = 0; i < properties.length; i++) {
+    propMap[properties[i].property_id] = properties[i];
+  }
+
+  // Build lease lookup per tenant
+  var leaseMap = {};
+  for (var i = 0; i < leases.length; i++) {
+    var tid = leases[i].tenant_id;
+    if (!leaseMap[tid]) {leaseMap[tid] = [];}
+    leaseMap[tid].push(leases[i]);
+  }
+
+  // Build active holds lookup per tenant
+  var holdMap = {};
+  for (var i = 0; i < holds.length; i++) {
+    if (holds[i].active === 'True' || holds[i].active === true) {
+      var hid = holds[i].tenant_id;
+      if (!holdMap[hid]) {holdMap[hid] = [];}
+      holdMap[hid].push(holds[i]);
+    }
+  }
+
+  // Apply filters and decorate
+  var results = [];
+  var search = (filters.search || '').toLowerCase().trim();
+  var activeStatus = resolveActiveStatus_(filters);
+  var propertyId = filters.propertyId || '';
+
+  for (var i = 0; i < tenants.length; i++) {
+    var t = tenants[i];
+    var incl = true;
+
+    // Active/inactive/all filter. Previously only activeOnly existed, so
+    // "inactive only" was indistinguishable from "all".
+    if (activeStatus !== 'all') {
+      var isActive = (t.active === 'True' || t.active === true);
+      if (activeStatus === 'active' && !isActive) {incl = false;}
+      if (activeStatus === 'inactive' && isActive) {incl = false;}
+    }
+
+    // Property filter
+    if (propertyId && propertyId !== '' && t.property_id !== propertyId) {
+      incl = false;
+    }
+
+    // Search filter
+    if (search !== '' && incl) {
+      var matchSearch =
+        (t.name && t.name.toLowerCase().indexOf(search) !== -1) ||
+        (t.tenant_id && t.tenant_id.toLowerCase().indexOf(search) !== -1) ||
+        (t.email && t.email.toLowerCase().indexOf(search) !== -1) ||
+        (t.unit && t.unit.toLowerCase().indexOf(search) !== -1) ||
+        (t.property && t.property.toLowerCase().indexOf(search) !== -1);
+      if (!matchSearch) {incl = false;}
+    }
+
+    if (incl) {
+      // Decorate with derived fields
+      var prop = propMap[t.property_id] || null;
+      var tenantLeases = leaseMap[t.tenant_id] || [];
+      var activeLease = findActiveLease_(tenantLeases);
+      var tenantHolds = holdMap[t.tenant_id] || [];
+
+      results.push({
+        tenant_id: t.tenant_id,
+        name: t.name,
+        first_name: t.first_name || '',
+        last_name: t.last_name || '',
+        property: t.property || (prop ? prop.property_label : ''),
+        property_id: t.property_id,
+        unit: t.unit || '',
+        email: t.email || '',
+        phone_e164: t.phone_e164 || '',
+        city: t.city || '',
+        state: t.state || '',
+        zip: t.zip || '',
+        active: t.active === 'True' || t.active === true,
+        email_allowed: t.email_allowed === 'True' || t.email_allowed === true,
+        sms_consent: t.sms_consent === 'True' || t.sms_consent === true,
+        sms_opt_out: t.sms_opt_out === 'True' || t.sms_opt_out === true,
+        preferred_channel: t.preferred_channel || '',
+        updated_at: t.updated_at || '',
+        leaseCount: tenantLeases.length,
+        activeLease: activeLease ? {
+          lease_id: activeLease.lease_id,
+          start_date: activeLease.start_date,
+          end_date: activeLease.end_date,
+          rent_cents: activeLease.rent_cents,
+          due_day: activeLease.due_day,
+          status: activeLease.status,
+          renewal_status: activeLease.renewal_status || '',
+        } : null,
+        holdCount: tenantHolds.length,
+      });
+    }
+  }
+
+  return {
+    tenants: results,
+    totalCount: results.length,
+    allCount: tenants.length,
+    activeStatus: activeStatus,
+    hasActiveOnly: activeStatus === 'active',
+  };
+}
+
+/**
+ * Normalize the status filter. activeStatus is authoritative; the older
+ * boolean flags remain supported for callers that have not migrated.
+ */
+function resolveActiveStatus_(filters) {
+  if (filters.activeStatus === 'active' || filters.activeStatus === 'inactive' ||
+      filters.activeStatus === 'all') {
+    return filters.activeStatus;
+  }
+  if (filters.inactiveOnly === true) {return 'inactive';}
+  if (filters.activeOnly === true) {return 'active';}
+  return 'all';
+}
+
+/**
+ * Get a single tenant by ID with full details.
+ * @param {string} tenantId
+ * @returns {Object|null}
+ */
+function getTenant_(tenantId) {
+  requireOwner_();
+  if (!isValidId_('tenant_id', tenantId)) {
+    throw new Error('Invalid tenant_id format: ' + tenantId);
+  }
+
+  var allData = exportAllTabRows_();
+  var tenants = allData.Tenants || [];
+
+  for (var i = 0; i < tenants.length; i++) {
+    if (tenants[i].tenant_id === tenantId) {
+      return decorateTenant_(tenants[i], allData);
+    }
+  }
+  return null;
+}
+
+/**
+ * Get all properties for dropdown/selection.
+ * @returns {Object[]}
+ */
+function listProperties_() {
+  requireOwner_();
+  var allData = exportAllTabRows_();
+  var props = allData.Properties || [];
+  return props.map(function (p) {
+    return {
+      property_id: p.property_id,
+      property_label: p.property_label,
+      city: p.city || '',
+      state: p.state || '',
+    };
+  });
+}
+
+/**
+ * Save (create or update) a tenant record.
+ * @param {Object} data - Tenant data (includes tenant_id for updates, excludes for creation)
+ * @returns {Object} { success: boolean, tenant_id: string, errors: string[], warnings: string[] }
+ */
+function saveTenant_(data) {
+  requireOwner_();
+
+  if (!data || typeof data !== 'object') {
+    throw new Error('Tenant data is required.');
+  }
+
+  var allData = exportAllTabRows_();
+  var tenants = allData.Tenants || [];
+
+  // Validate
+  var validation = validateTenantData_(data, tenants);
+  if (!validation.valid) {
+    return { success: false, errors: validation.errors, warnings: validation.warnings, tenant_id: null };
+  }
+
+  var existingIndex = -1;
+  var isNew = false;
+  var tenantId = data.tenant_id;
+
+  if (tenantId && isValidId_('tenant_id', tenantId)) {
+    // Update existing
+    for (var i = 0; i < tenants.length; i++) {
+      if (tenants[i].tenant_id === tenantId) {
+        existingIndex = i;
+        break;
+      }
+    }
+  }
+
+  if (existingIndex === -1) {
+    // Create new
+    isNew = true;
+    var existingIds = [];
+    for (var i = 0; i < tenants.length; i++) {
+      existingIds.push(tenants[i].tenant_id);
+    }
+    tenantId = generateNextId_('tenant_id', existingIds);
+  }
+
+  // Build row from schema columns
+  var cols = TAB_SCHEMAS_.Tenants.columns;
+  var row = buildRowFromColumns_(cols, data, tenantId);
+
+  // Audit before/after snapshot
+  var before = isNew ? null : tenants[existingIndex];
+  var after = {};
+
+  for (var i = 0; i < cols.length; i++) {
+    after[cols[i]] = row[cols[i]];
+  }
+
+  if (isNew) {
+    tenants.push(after);
+  } else {
+    tenants[existingIndex] = after;
+  }
+
+  // Write under lock
+  withLock_(function () {
+    setRows_('Tenants', tenants);
+    // Record audit
+    recordAudit_(
+      isNew ? 'TENANT_CREATED' : 'TENANT_UPDATED',
+      'TENANT', tenantId,
+      before ? JSON.stringify(before) : null,
+      JSON.stringify(after),
+      'Tenant ' + (isNew ? 'created' : 'updated') + ': ' + (data.name || '')
+    );
+  });
+
+  return {
+    success: true,
+    tenant_id: tenantId,
+    isNew: isNew,
+    errors: [],
+    warnings: validation.warnings,
+  };
+}
+
+/**
+ * Deactivate a tenant (set active = False).
+ * @param {string} tenantId
+ * @param {string} reason - Optional reason
+ * @returns {Object} { success: boolean, errors: string[] }
+ */
+function deactivateTenant_(tenantId, reason) {
+  requireOwner_();
+  if (!isValidId_('tenant_id', tenantId)) {
+    throw new Error('Invalid tenant_id format: ' + tenantId);
+  }
+
+  var allData = exportAllTabRows_();
+  var tenants = allData.Tenants || [];
+  var found = false;
+
+  for (var i = 0; i < tenants.length; i++) {
+    if (tenants[i].tenant_id === tenantId) {
+      var before = JSON.stringify(tenants[i]);
+      tenants[i].active = 'False';
+      var after = JSON.stringify(tenants[i]);
+
+      withLock_(function () {
+        setRows_('Tenants', tenants);
+        recordAudit_('TENANT_DEACTIVATED', 'TENANT', tenantId, before, after,
+          reason || 'Tenant deactivated');
+      });
+
+      found = true;
+      break;
+    }
+  }
+
+  if (!found) {
+    return { success: false, errors: ['Tenant ' + tenantId + ' not found.'] };
+  }
+
+  return { success: true, errors: [] };
+}
+
+// =====================================================================
+// Lease operations
+// =====================================================================
+
+/**
+ * List leases with optional filters, decorated with tenant names.
+ * @param {Object} filters - { tenantId: string, status: string, renewalFilter: string }
+ * @returns {Object[]}
+ */
+function listLeases_(filters) {
+  requireOwner_();
+  filters = filters || {};
+
+  var allData = exportAllTabRows_();
+  var leases = allData.Leases || [];
+  var tenants = allData.Tenants || [];
+
+  // Tenant name lookup
+  var tenantNameMap = {};
+  for (var i = 0; i < tenants.length; i++) {
+    tenantNameMap[tenants[i].tenant_id] = tenants[i].name;
+  }
+
+  // Apply filters
+  var results = [];
+  for (var i = 0; i < leases.length; i++) {
+    var l = leases[i];
+    var include = true;
+
+    if (filters.tenantId && l.tenant_id !== filters.tenantId) {include = false;}
+    if (filters.status && l.status !== filters.status) {include = false;}
+
+    if (!include) {continue;}
+
+    results.push({
+      lease_id: l.lease_id,
+      tenant_id: l.tenant_id,
+      tenant_name: tenantNameMap[l.tenant_id] || '',
+      start_date: l.start_date,
+      end_date: l.end_date,
+      rent_cents: parseInt(l.rent_cents, 10) || 0,
+      rent_dollars: formatCents_(l.rent_cents),
+      due_day: parseInt(l.due_day, 10) || 1,
+      status: l.status,
+      renewal_status: l.renewal_status || '',
+      superseded_by_lease_id: l.superseded_by_lease_id || '',
+      late_fee_policy_id: l.late_fee_policy_id || '',
+      updated_at: l.updated_at || '',
+    });
+  }
+
+  // Sort by start_date descending
+  results.sort(function (a, b) {
+    return (b.start_date || '').localeCompare(a.start_date || '');
+  });
+
+  return results;
+}
+
+/**
+ * Get a single lease by ID.
+ * @param {string} leaseId
+ * @returns {Object|null}
+ */
+function getLease_(leaseId) {
+  requireOwner_();
+  if (!isValidId_('lease_id', leaseId)) {
+    throw new Error('Invalid lease_id format: ' + leaseId);
+  }
+
+  var allData = exportAllTabRows_();
+  var leases = allData.Leases || [];
+
+  for (var i = 0; i < leases.length; i++) {
+    if (leases[i].lease_id === leaseId) {
+      var l = leases[i];
+      var tenantName = '';
+      var tenants = allData.Tenants || [];
+      for (var t = 0; t < tenants.length; t++) {
+        if (tenants[t].tenant_id === l.tenant_id) {
+          tenantName = tenants[t].name;
+          break;
+        }
+      }
+
+      return {
+        lease_id: l.lease_id,
+        tenant_id: l.tenant_id,
+        tenant_name: tenantName,
+        start_date: l.start_date,
+        end_date: l.end_date,
+        rent_cents: parseInt(l.rent_cents, 10) || 0,
+        rent_dollars: formatCents_(l.rent_cents),
+        due_day: parseInt(l.due_day, 10) || 1,
+        status: l.status,
+        renewal_status: l.renewal_status || '',
+        superseded_by_lease_id: l.superseded_by_lease_id || '',
+        late_fee_policy_id: l.late_fee_policy_id || '',
+        updated_at: l.updated_at || '',
+      };
+    }
+  }
+  return null;
+}
+
+/**
+ * Save (create or update) a lease record.
+ * @param {Object} data - Lease data
+ * @returns {Object} { success: boolean, lease_id: string, errors: string[], warnings: string[] }
+ */
+function saveLease_(data) {
+  requireOwner_();
+
+  if (!data || typeof data !== 'object') {
+    throw new Error('Lease data is required.');
+  }
+
+  var allData = exportAllTabRows_();
+  var leases = allData.Leases || [];
+  var tenants = allData.Tenants || [];
+
+  // Validate
+  var validation = validateLeaseData_(data, leases, tenants);
+  if (!validation.valid) {
+    return { success: false, errors: validation.errors, warnings: validation.warnings, lease_id: null };
+  }
+
+  var existingIndex = -1;
+  var isNew = false;
+  var leaseId = data.lease_id;
+
+  if (leaseId && isValidId_('lease_id', leaseId)) {
+    for (var i = 0; i < leases.length; i++) {
+      if (leases[i].lease_id === leaseId) {
+        existingIndex = i;
+        break;
+      }
+    }
+  }
+
+  if (existingIndex === -1) {
+    // Create new
+    isNew = true;
+    var existingIds = [];
+    for (var i = 0; i < leases.length; i++) {
+      existingIds.push(leases[i].lease_id);
+    }
+    leaseId = generateNextId_('lease_id', existingIds);
+  }
+
+  // Build row from schema columns
+  var cols = TAB_SCHEMAS_.Leases.columns;
+  var row = buildLeaseRowFromColumns_(cols, data, leaseId);
+
+  // Audit before/after
+  var before = isNew ? null : leases[existingIndex];
+  var after = {};
+  for (var i = 0; i < cols.length; i++) {
+    after[cols[i]] = row[cols[i]];
+  }
+
+  if (isNew) {
+    leases.push(after);
+  } else {
+    leases[existingIndex] = after;
+  }
+
+  // Write under lock
+  withLock_(function () {
+    setRows_('Leases', leases);
+    recordAudit_(
+      isNew ? 'LEASE_CREATED' : 'LEASE_UPDATED',
+      'LEASE', leaseId,
+      before ? JSON.stringify(before) : null,
+      JSON.stringify(after),
+      'Lease ' + (isNew ? 'created' : 'updated') + ' for tenant ' + data.tenant_id
+    );
+  });
+
+  return {
+    success: true,
+    lease_id: leaseId,
+    isNew: isNew,
+    errors: [],
+    warnings: validation.warnings,
+  };
+}
+
+// =====================================================================
+// Private helpers
+// =====================================================================
+
+/**
+ * Find the most recent active lease for a tenant from lease array.
+ */
+function findActiveLease_(leases) {
+  var best = null;
+  for (var i = 0; i < leases.length; i++) {
+    var l = leases[i];
+    if (l.status === 'ACTIVE' || l.status === 'FUTURE') {
+      if (!best || l.start_date > best.start_date) {
+        best = l;
+      }
+    }
+  }
+  return best;
+}
+
+/**
+ * Decorate a tenant with computed fields.
+ */
+function decorateTenant_(tenant, allData) {
+  var props = allData.Properties || [];
+  var leases = allData.Leases || [];
+  var holds = allData.Holds || [];
+
+  var propMap = {};
+  for (var i = 0; i < props.length; i++) {
+    propMap[props[i].property_id] = props[i];
+  }
+
+  var tenantLeases = [];
+  for (var i = 0; i < leases.length; i++) {
+    if (leases[i].tenant_id === tenant.tenant_id) {
+      tenantLeases.push(leases[i]);
+    }
+  }
+
+  var activeLease = findActiveLease_(tenantLeases);
+
+  var activeHolds = [];
+  for (var i = 0; i < holds.length; i++) {
+    if (holds[i].tenant_id === tenant.tenant_id &&
+        (holds[i].active === 'True' || holds[i].active === true)) {
+      activeHolds.push(holds[i]);
+    }
+  }
+
+  var prop = propMap[tenant.property_id] || null;
+
+  return {
+    tenant_id: tenant.tenant_id,
+    name: tenant.name,
+    first_name: tenant.first_name || '',
+    last_name: tenant.last_name || '',
+    property: tenant.property || (prop ? prop.property_label : ''),
+    property_id: tenant.property_id,
+    unit: tenant.unit || '',
+    email: tenant.email || '',
+    phone_e164: tenant.phone_e164 || '',
+    city: tenant.city || '',
+    state: tenant.state || '',
+    zip: tenant.zip || '',
+    active: tenant.active === 'True' || tenant.active === true,
+    email_allowed: tenant.email_allowed === 'True' || tenant.email_allowed === true,
+    sms_consent: tenant.sms_consent === 'True' || tenant.sms_consent === true,
+    sms_opt_out: tenant.sms_opt_out === 'True' || tenant.sms_opt_out === true,
+    preferred_channel: tenant.preferred_channel || '',
+    updated_at: tenant.updated_at || '',
+    leases: tenantLeases.map(function (l) { return {
+      lease_id: l.lease_id,
+      start_date: l.start_date,
+      end_date: l.end_date,
+      rent_cents: parseInt(l.rent_cents, 10) || 0,
+      rent_dollars: formatCents_(l.rent_cents),
+      due_day: parseInt(l.due_day, 10) || 1,
+      status: l.status,
+      renewal_status: l.renewal_status || '',
+      superseded_by_lease_id: l.superseded_by_lease_id || '',
+    }; }),
+    activeLease: activeLease ? {
+      lease_id: activeLease.lease_id,
+      start_date: activeLease.start_date,
+      end_date: activeLease.end_date,
+      rent_cents: parseInt(activeLease.rent_cents, 10) || 0,
+      rent_dollars: formatCents_(activeLease.rent_cents),
+      due_day: parseInt(activeLease.due_day, 10) || 1,
+      status: activeLease.status,
+      renewal_status: activeLease.renewal_status || '',
+      superseded_by_lease_id: activeLease.superseded_by_lease_id || '',
+    } : null,
+    activeHolds: activeHolds.map(function (h) { return {
+      hold_id: h.hold_id,
+      reason: h.reason,
+      rent_period_or_lease_id: h.rent_period_or_lease_id || '',
+      created_at: h.created_at || '',
+    }; }),
+    propertyLabel: prop ? prop.property_label : (tenant.property || ''),
+  };
+}
+
+/**
+ * Build a row object from columns and input data.
+ */
+function buildRowFromColumns_(cols, data, tenantId) {
+  var row = {};
+  for (var i = 0; i < cols.length; i++) {
+    var col = cols[i];
+    if (col === 'tenant_id') {
+      row[col] = tenantId;
+    } else if (col === 'updated_at') {
+      row[col] = new Date().toISOString();
+    } else if (data[col] !== undefined) {
+      row[col] = data[col];
+    } else {
+      row[col] = '';
+    }
+  }
+  return row;
+}
+
+/**
+ * Build a lease row from columns and input data.
+ */
+function buildLeaseRowFromColumns_(cols, data, leaseId) {
+  var row = {};
+  for (var i = 0; i < cols.length; i++) {
+    var col = cols[i];
+    if (col === 'lease_id') {
+      row[col] = leaseId;
+    } else if (col === 'updated_at') {
+      row[col] = new Date().toISOString();
+    } else if (data[col] !== undefined) {
+      row[col] = data[col];
+    } else {
+      row[col] = '';
+    }
+  }
+  return row;
+}
+
+/**
+ * Write an audit log entry.
+ */
+function recordAudit_(action, entityType, entityId, before, after, reason) {
+  var allData = exportAllTabRows_();
+  var audits = allData.AuditLog || [];
+
+  var existingIds = [];
+  for (var i = 0; i < audits.length; i++) {
+    existingIds.push(audits[i].audit_id);
+  }
+
+  var auditId = generateNextId_('audit_id', existingIds);
+
+  var entry = {};
+  var cols = TAB_SCHEMAS_.AuditLog.columns;
+  for (var i = 0; i < cols.length; i++) {
+    var col = cols[i];
+    if (col === 'audit_id') {
+      entry[col] = auditId;
+    } else if (col === 'at') {
+      entry[col] = new Date().toISOString();
+    } else if (col === 'actor') {
+      entry[col] = 'webapp';
+    } else if (col === 'action') {
+      entry[col] = action;
+    } else if (col === 'entity_type') {
+      entry[col] = entityType;
+    } else if (col === 'entity_id') {
+      entry[col] = entityId;
+    } else if (col === 'reason') {
+      entry[col] = reason || '';
+    } else if (col === 'before_redacted') {
+      entry[col] = before || '';
+    } else if (col === 'after_redacted') {
+      entry[col] = after || '';
+    } else {
+      entry[col] = '';
+    }
+  }
+
+  audits.push(entry);
+
+  // Append under lock
+  withLock_(function () {
+    setRows_('AuditLog', audits);
+  });
+}

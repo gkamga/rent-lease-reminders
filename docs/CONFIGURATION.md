@@ -24,12 +24,13 @@ PropertiesService values are strings. Feature-flag matching is exact. Missing fl
 |---|---|---|---|
 | `APP_ENV` | `DEV` | `PROD` | Yes; allowlisted |
 | `ADMIN_EMAIL` | `REPLACE_WITH_DEV_OWNER_EMAIL` | `REPLACE_WITH_PROD_OWNER_EMAIL` | Yes; required server-side identity check |
-| `SHEET_ID` | `REPLACE_WITH_PRIVATE_SYNTHETIC_WORKBOOK_ID` | `REPLACE_WITH_PRIVATE_PRODUCTION_WORKBOOK_ID` | No; inventoried for INC-01 |
+| `SHEET_ID` | `REPLACE_WITH_PRIVATE_SYNTHETIC_WORKBOOK_ID` | `REPLACE_WITH_PRIVATE_PRODUCTION_WORKBOOK_ID` | Yes (INC-02); required for standalone scripts, ignored when container-bound |
 | `LIVE_SEND_ENABLED` | `false` | `false` | Yes; other supplied values rejected |
 | `EMAIL_ENABLED` | `false` | `false` | Yes; other supplied values rejected |
 | `SMS_ENABLED` | `false` | `false` | Yes; other supplied values rejected |
 | `FEE_AUTO_POST_ENABLED` | `false` | `false` | Yes; other supplied values rejected |
 | `DRY_RUN_DEFAULT` | `true` | `true` | Yes; other supplied values rejected |
+| `APP_TIME_ZONE` | *(optional, e.g. `America/New_York`)* | *(optional)* | INC-02 display only; overrides the script/workbook timezone for Audit Log dates |
 
 Owner placeholders intentionally cannot authorize a request. Substitute the actual owner only in Google project settings. The fixture landlord's `.test` address is not a Google login.
 
@@ -49,6 +50,8 @@ Do not create provider credentials for INC-00.
 | Schema version/policies/templates | `REPLACE_WITH_REVIEWED_SETTINGS` | Future structured tabs; no credentials |
 
 The manifest's `America/New_York` matches the fixtures; production timezone remains provisional until PRE-08. No schedule is installed. No workbook `Settings` tab is read or written. Fixture safety flags remain unchanged.
+
+Audit Log timestamps are displayed in the application's configured timezone: `APP_TIME_ZONE` when supplied (validated IANA name), otherwise the script timezone from `appsscript.json`, otherwise the workbook timezone. `getAuditLog()` formats only its response; stored `AuditLog.at` values are never rewritten.
 
 Restrict project editors to the owner: trusted editors can access Script Properties. Never place secrets in Sheets, HTML, logs, fixtures, screenshots, or reports. Rotate a disclosed credential and remove it from history before sharing a repository.
 

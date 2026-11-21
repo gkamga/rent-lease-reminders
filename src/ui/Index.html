@@ -3,26 +3,1233 @@
   <head>
     <meta charset="utf-8">
     <title>Rent &amp; Lease Reminder Manager</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1">
     <style>
-      :root { color-scheme: light; font: 100%/1.6 system-ui, sans-serif; color: #172c3c; background: #f3f6f8; }
-      body { margin: 0; padding: 2rem 1rem; }
-      main { max-width: 40rem; margin: 5vh auto; padding: 2rem; background: white; border: 1px solid #cbd5df; border-radius: .75rem; }
-      h1 { font-size: 1.75rem; line-height: 1.3; }
-      .status { color: #175c3b; font-weight: 600; }
-      dl { display: grid; grid-template-columns: 1fr 1fr; gap: .75rem; }
-      dd { margin: 0; overflow-wrap: anywhere; }
+      :root {
+        --bg: #f3f6f8;
+        --surface: #ffffff;
+        --text: #172c3c;
+        --text-muted: #59748c;
+        --border: #cbd5df;
+        --primary: #1c6b9e;
+        --primary-hover: #155580;
+        --danger: #b53b3b;
+        --danger-hover: #912e2e;
+        --success: #175c3b;
+        --warning: #946800;
+        --warning-bg: #fff8e1;
+        --radius: .5rem;
+        --shadow: 0 1px 3px rgba(0,0,0,.08);
+      }
+      *, *::before, *::after { box-sizing: border-box; }
+      body {
+        margin: 0;
+        font: 100%/1.5 system-ui, -apple-system, sans-serif;
+        color: var(--text);
+        background: var(--bg);
+        padding: 1rem;
+      }
+      .app-header {
+        max-width: 80rem;
+        margin: 0 auto 1.5rem;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: .75rem;
+      }
+      .app-header h1 { margin: 0; font-size: 1.3rem; line-height: 1.3; }
+      .app-header .status { font-size: .85rem; color: var(--text-muted); }
+      nav { max-width: 80rem; margin: 0 auto 1.5rem; }
+      nav ul { list-style: none; padding: 0; margin: 0; display: flex; gap: .25rem; flex-wrap: wrap; }
+      nav a {
+        display: block;
+        padding: .6rem 1.2rem;
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        background: var(--surface);
+        color: var(--text);
+        text-decoration: none;
+        font-size: .9rem;
+        cursor: pointer;
+      }
+      nav a:hover { background: #e8edf1; }
+      nav a.active { background: var(--primary); color: white; border-color: var(--primary); }
+      main { max-width: 80rem; margin: 0 auto; }
+      .page { display: none; }
+      .page.active { display: block; }
+
+      /* Cards */
+      .card {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        padding: 1.25rem;
+        margin-bottom: 1rem;
+        box-shadow: var(--shadow);
+      }
+      .card-header {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: .5rem;
+        margin-bottom: 1rem;
+      }
+      .card-header h2 { margin: 0; font-size: 1.1rem; }
+
+      /* Table */
+      .table-wrap { overflow-x: auto; }
+      table { width: 100%; border-collapse: collapse; font-size: .85rem; }
+      th, td { padding: .6rem .5rem; text-align: left; border-bottom: 1px solid var(--border); }
+      th { font-weight: 600; color: var(--text-muted); white-space: nowrap; }
+      tr:hover td { background: #f8fafb; }
+      .clickable { cursor: pointer; }
+      .clickable:hover { color: var(--primary); }
+
+      /* Buttons */
+      .btn {
+        display: inline-flex;
+        align-items: center;
+        gap: .35rem;
+        padding: .5rem 1rem;
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        background: var(--surface);
+        color: var(--text);
+        font-size: .85rem;
+        cursor: pointer;
+        white-space: nowrap;
+        text-decoration: none;
+      }
+      .btn:hover { background: #e8edf1; }
+      .btn-primary { background: var(--primary); color: white; border-color: var(--primary); }
+      .btn-primary:hover { background: var(--primary-hover); }
+      .btn-danger { background: var(--danger); color: white; border-color: var(--danger); }
+      .btn-danger:hover { background: var(--danger-hover); }
+      .btn-sm { padding: .3rem .6rem; font-size: .8rem; }
+      .btn:disabled { opacity: .5; cursor: default; }
+
+      /* Forms */
+      .form-grid {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: .75rem;
+      }
+      .form-group { display: flex; flex-direction: column; gap: .25rem; }
+      .form-group.full { grid-column: 1 / -1; }
+      .form-group label { font-size: .82rem; font-weight: 500; color: var(--text-muted); }
+      .form-group input, .form-group select {
+        padding: .5rem .6rem;
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        font-size: .85rem;
+        background: var(--surface);
+      }
+      .form-group input:focus, .form-group select:focus {
+        outline: 2px solid var(--primary);
+        outline-offset: -1px;
+      }
+      .form-actions {
+        grid-column: 1 / -1;
+        display: flex;
+        gap: .5rem;
+        margin-top: .5rem;
+      }
+      .error-text { color: var(--danger); font-size: .8rem; }
+      .warn-text { color: var(--warning); font-size: .8rem; }
+      .badge {
+        display: inline-block;
+        padding: .15rem .5rem;
+        border-radius: 999px;
+        font-size: .75rem;
+        font-weight: 500;
+      }
+      .badge-active { background: #dff0d8; color: var(--success); }
+      .badge-inactive { background: #f2dede; color: var(--danger); }
+      .badge-status { background: #e8edf1; color: var(--text); }
+
+      /* Search */
+      .search-bar {
+        display: flex;
+        gap: .5rem;
+        flex-wrap: wrap;
+        margin-bottom: 1rem;
+      }
+      .search-bar input, .search-bar select {
+        padding: .5rem .6rem;
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        font-size: .85rem;
+        flex: 1 1 200px;
+        min-width: 0;
+      }
+
+      /* States */
+      .empty-state { text-align: center; padding: 3rem 1rem; color: var(--text-muted); }
+      .loading { text-align: center; padding: 2rem; color: var(--text-muted); }
+      .error-state { padding: 1rem; background: #fef2f2; border: 1px solid #fecaca; border-radius: var(--radius); color: var(--danger); }
+      .success-msg { padding: .75rem; background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: var(--radius); color: var(--success); }
+
+      /* Modal */
+      .modal-overlay {
+        position: fixed;
+        inset: 0;
+        background: rgba(0,0,0,.3);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        z-index: 100;
+        padding: 1rem;
+      }
+      .modal {
+        background: var(--surface);
+        border-radius: var(--radius);
+        max-width: 42rem;
+        width: 100%;
+        max-height: 90vh;
+        overflow-y: auto;
+        padding: 1.5rem;
+        box-shadow: 0 4px 20px rgba(0,0,0,.15);
+      }
+      .modal h3 { margin: 0 0 1rem; }
+
+      /* Detail sections */
+      .detail-grid { display: grid; grid-template-columns: 1fr 1fr; gap: .5rem; }
+      .detail-item { padding: .4rem 0; }
+      .detail-label { font-size: .75rem; color: var(--text-muted); text-transform: uppercase; letter-spacing: .03em; }
+      .detail-value { font-weight: 500; word-break: break-word; }
+
+      @media (max-width: 640px) {
+        .form-grid, .detail-grid { grid-template-columns: 1fr; }
+        .app-header { flex-direction: column; align-items: flex-start; }
+        nav ul { gap: .15rem; }
+        nav a { padding: .5rem .8rem; font-size: .82rem; }
+      }
     </style>
   </head>
   <body>
-    <main aria-labelledby="app-title">
-      <h1 id="app-title">Rent &amp; Lease Reminder Manager</h1>
-      <p class="status">Application available</p>
-      <p>Live email and SMS delivery are disabled.</p>
-      <dl aria-label="Application information">
-        <dt>Version</dt><dd><?= health.version ?></dd>
-        <dt>Environment</dt><dd><?= health.environment ?></dd>
-        <dt>Mode</dt><dd>Dry run</dd>
-      </dl>
+    <header class="app-header">
+      <h1>Rent &amp; Lease Manager</h1>
+      <span class="status">Version <?= health.version ?> · <?= health.environment ?> · Dry run</span>
+    </header>
+
+    <nav>
+      <ul>
+        <li><a href="#" data-page="tenants" class="active" onclick="showPage('tenants')">Tenants</a></li>
+        <li><a href="#" data-page="leases" onclick="showPage('leases')">Leases</a></li>
+        <li><a href="#" data-page="health" onclick="showPage('health')">System</a></li>
+      </ul>
+    </nav>
+
+    <main>
+      <!-- ======== Tenants Page ======== -->
+      <div id="page-tenants" class="page active">
+        <div class="card">
+          <div class="card-header">
+            <h2>Tenants</h2>
+            <button class="btn btn-primary" onclick="openTenantForm()">+ Add Tenant</button>
+          </div>
+          <div class="search-bar">
+            <input type="text" id="tenant-search" placeholder="Search name, ID, email, unit…" oninput="debounceSearch('tenants')">
+            <select id="tenant-active-filter" onchange="loadTenants()">
+              <option value="all">All tenants</option>
+              <option value="active" selected>Active only</option>
+              <option value="inactive">Inactive only</option>
+            </select>
+            <select id="tenant-property-filter" onchange="loadTenants()">
+              <option value="">All properties</option>
+            </select>
+          </div>
+          <div id="tenant-loading" class="loading">Loading tenants…</div>
+          <div id="tenant-empty" class="empty-state" style="display:none">No tenants found.</div>
+          <div id="tenant-error" class="error-state" style="display:none"></div>
+          <div class="table-wrap" id="tenant-table-wrap" style="display:none">
+            <table>
+              <thead>
+                <tr>
+                  <th>Name</th>
+                  <th>ID</th>
+                  <th>Property / Unit</th>
+                  <th>Email / Phone</th>
+                  <th>Leases</th>
+                  <th>Status</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody id="tenant-table-body"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- ======== Leases Page ======== -->
+      <div id="page-leases" class="page">
+        <div class="card">
+          <div class="card-header">
+            <h2>Leases</h2>
+            <button class="btn btn-primary" onclick="openLeaseForm()">+ Add Lease</button>
+          </div>
+          <div class="search-bar">
+            <select id="lease-status-filter" onchange="loadLeases()">
+              <option value="">All statuses</option>
+              <option value="ACTIVE">Active</option>
+              <option value="FUTURE">Future</option>
+              <option value="EXPIRED">Expired</option>
+            </select>
+            <select id="lease-tenant-filter" onchange="loadLeases()">
+              <option value="">All tenants</option>
+            </select>
+          </div>
+          <div id="lease-loading" class="loading">Loading leases…</div>
+          <div id="lease-empty" class="empty-state" style="display:none">No leases found.</div>
+          <div id="lease-error" class="error-state" style="display:none"></div>
+          <div class="table-wrap" id="lease-table-wrap" style="display:none">
+            <table>
+              <thead>
+                <tr>
+                  <th>ID</th>
+                  <th>Tenant</th>
+                  <th>Start</th>
+                  <th>End</th>
+                  <th>Rent</th>
+                  <th>Due</th>
+                  <th>Status</th>
+                  <th>Renewal</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody id="lease-table-body"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- ======== System Page ======== -->
+      <div id="page-health" class="page">
+        <div class="card">
+          <div class="card-header"><h2>System Information</h2></div>
+          <div class="detail-grid">
+            <div class="detail-item"><div class="detail-label">Version</div><div class="detail-value" id="sys-version"></div></div>
+            <div class="detail-item"><div class="detail-label">Environment</div><div class="detail-value" id="sys-env"></div></div>
+            <div class="detail-item"><div class="detail-label">Status</div><div class="detail-value" id="sys-status"></div></div>
+            <div class="detail-item"><div class="detail-label">Mode</div><div class="detail-value" id="sys-mode"></div></div>
+            <div class="detail-item"><div class="detail-label">Email</div><div class="detail-value" id="sys-email"></div></div>
+            <div class="detail-item"><div class="detail-label">SMS</div><div class="detail-value" id="sys-sms"></div></div>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-header"><h2>Audit Log</h2></div>
+          <div id="audit-table-wrap">
+            <div id="audit-loading" class="loading">Loading audit log…</div>
+            <div class="table-wrap" id="audit-table-contents" style="display:none">
+              <table>
+                <thead><tr><th>Time</th><th>Action</th><th>Entity</th><th>Details</th></tr></thead>
+                <tbody id="audit-body"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
     </main>
+
+    <!-- ======== Tenant Form Modal ======== -->
+    <div id="tenant-modal" class="modal-overlay" style="display:none">
+      <div class="modal">
+        <h3 id="tenant-modal-title">Add Tenant</h3>
+        <div id="tenant-form-msg"></div>
+        <div class="form-grid">
+          <div class="form-group">
+            <label for="tf-name">Full Name *</label>
+            <input id="tf-name" required>
+          </div>
+          <div class="form-group">
+            <label for="tf-email">Email</label>
+            <input id="tf-email" type="email">
+          </div>
+          <div class="form-group">
+            <label for="tf-phone">Phone (E.164, e.g. +12025550123)</label>
+            <input id="tf-phone" type="tel" placeholder="+1">
+          </div>
+          <div class="form-group">
+            <label for="tf-property">Property *</label>
+            <select id="tf-property"></select>
+          </div>
+          <div class="form-group">
+            <label for="tf-unit">Unit</label>
+            <input id="tf-unit">
+          </div>
+          <div class="form-group">
+            <label for="tf-city">City</label>
+            <input id="tf-city">
+          </div>
+          <div class="form-group">
+            <label for="tf-state">State</label>
+            <input id="tf-state" maxlength="2" placeholder="GA">
+          </div>
+          <div class="form-group">
+            <label for="tf-zip">Zip</label>
+            <input id="tf-zip">
+          </div>
+          <div class="form-group">
+            <label for="tf-active">Active</label>
+            <select id="tf-active">
+              <option value="True">Active</option>
+              <option value="False">Inactive</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="tf-channel">Preferred Channel</label>
+            <select id="tf-channel">
+              <option value="">—</option>
+              <option value="EMAIL">Email</option>
+              <option value="SMS">SMS</option>
+              <option value="BOTH">Both</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label><input type="checkbox" id="tf-email-allowed" checked> Email allowed</label>
+          </div>
+          <div class="form-group">
+            <label><input type="checkbox" id="tf-sms-consent" checked> SMS consent</label>
+          </div>
+          <div class="form-group full">
+            <label><input type="checkbox" id="tf-sms-optout"> SMS opt-out</label>
+          </div>
+        </div>
+        <div id="tenant-form-errors" class="error-text" style="margin-top:.75rem"></div>
+        <div class="form-actions">
+          <button class="btn btn-primary" onclick="saveTenantForm()" id="tenant-save-btn">Save</button>
+          <button class="btn" onclick="closeModal('tenant-modal')">Cancel</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ======== Lease Form Modal ======== -->
+    <div id="lease-modal" class="modal-overlay" style="display:none">
+      <div class="modal">
+        <h3 id="lease-modal-title">Add Lease</h3>
+        <div id="lease-form-msg"></div>
+        <div class="form-grid">
+          <div class="form-group full">
+            <label for="lf-tenant">Tenant *</label>
+            <select id="lf-tenant"></select>
+          </div>
+          <div class="form-group">
+            <label for="lf-start">Start Date *</label>
+            <input id="lf-start" type="date">
+          </div>
+          <div class="form-group">
+            <label for="lf-end">End Date *</label>
+            <input id="lf-end" type="date">
+          </div>
+          <div class="form-group">
+            <label for="lf-rent">Monthly Rent (cents) *</label>
+            <input id="lf-rent" type="number" min="0" step="1" placeholder="e.g. 150000 = $1,500">
+          </div>
+          <div class="form-group">
+            <label for="lf-dueday">Due Day (1-31) *</label>
+            <input id="lf-dueday" type="number" min="1" max="31" value="1">
+          </div>
+          <div class="form-group">
+            <label for="lf-status">Status *</label>
+            <select id="lf-status">
+              <option value="ACTIVE">Active</option>
+              <option value="FUTURE">Future</option>
+              <option value="EXPIRED">Expired</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="lf-renewal">Renewal Status</label>
+            <select id="lf-renewal">
+              <option value="">—</option>
+              <option value="PENDING">Pending</option>
+              <option value="INTERESTED">Interested</option>
+              <option value="RENEWED">Renewed</option>
+              <option value="DECLINED">Declined</option>
+              <option value="SIGNED">Signed</option>
+              <option value="NOT_APPLICABLE">N/A</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="lf-fee-policy">Late Fee Policy</label>
+            <input id="lf-fee-policy" placeholder="e.g. FP-FIX50">
+          </div>
+        </div>
+        <div id="lease-form-errors" class="error-text" style="margin-top:.75rem"></div>
+        <div class="form-actions">
+          <button class="btn btn-primary" onclick="saveLeaseForm()" id="lease-save-btn">Save</button>
+          <button class="btn" onclick="closeModal('lease-modal')">Cancel</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ======== Tenant Detail Modal ======== -->
+    <div id="tenant-detail-modal" class="modal-overlay" style="display:none">
+      <div class="modal">
+        <h3 id="detail-tenant-name"></h3>
+        <div id="detail-tenant-content"></div>
+        <div class="form-actions">
+          <button class="btn btn-primary btn-sm" onclick="editTenantFromDetail()">Edit</button>
+          <button class="btn btn-danger btn-sm" onclick="deactivateTenantFromDetail()" id="detail-deactivate-btn">Deactivate</button>
+          <button class="btn btn-sm" onclick="closeModal('tenant-detail-modal')">Close</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ======== Lease Detail Modal ======== -->
+    <div id="lease-detail-modal" class="modal-overlay" style="display:none">
+      <div class="modal">
+        <h3 id="detail-lease-id"></h3>
+        <div id="detail-lease-content"></div>
+        <div class="form-actions">
+          <button class="btn btn-primary btn-sm" onclick="editLeaseFromDetail()">Edit</button>
+          <button class="btn btn-sm" onclick="closeModal('lease-detail-modal')">Close</button>
+        </div>
+      </div>
+    </div>
+
+    <script>
+      // ============================================================
+      // State
+      // ============================================================
+      var state = {
+        tenants: [],
+        leases: [],
+        properties: [],
+        tenantFilter: { search: '', activeStatus: 'active', propertyId: '' },
+        currentTenantId: null,
+        currentLeaseId: null,
+        editingTenantId: null,
+        editingLeaseId: null,
+        searchTimers: {},
+        health: <?!= JSON.stringify(health).replace(/</g, '\\u003c') ?>,
+      };
+
+      // ============================================================
+      // Navigation
+      // ============================================================
+      function showPage(name) {
+        document.querySelectorAll('.page').forEach(function (p) { p.classList.remove('active'); });
+        document.getElementById('page-' + name).classList.add('active');
+        document.querySelectorAll('nav a').forEach(function (a) { a.classList.remove('active'); });
+        document.querySelector('nav a[data-page="' + name + '"]').classList.add('active');
+
+        if (name === 'tenants') loadTenants();
+        else if (name === 'leases') loadLeases();
+        else if (name === 'health') loadSystemInfo();
+      }
+
+      // ============================================================
+      // Server call helper
+      // ============================================================
+      function serverCall(method, args, callbacks) {
+        callbacks = callbacks || {};
+        if (callbacks.start) callbacks.start();
+        var runner = google.script.run
+          .withSuccessHandler(function (result) {
+            if (callbacks.success) callbacks.success(result);
+          })
+          .withFailureHandler(function (error) {
+            if (callbacks.failure) callbacks.failure(error.message || error);
+            else showError(error.message || 'Server error');
+          });
+        runner[method].apply(runner, args || []);
+      }
+
+      function showError(msg) {
+        console.error(msg);
+      }
+
+      // ============================================================
+      // Tenant CRUD
+      // ============================================================
+      function loadTenants() {
+        var search = document.getElementById('tenant-search').value;
+        var activeFilter = document.getElementById('tenant-active-filter').value;
+        var propertyFilter = document.getElementById('tenant-property-filter').value;
+
+        if (activeFilter !== 'all' && activeFilter !== 'active' && activeFilter !== 'inactive') {
+          activeFilter = 'all';
+        }
+        state.tenantFilter.search = search;
+        state.tenantFilter.activeStatus = activeFilter;
+        state.tenantFilter.propertyId = propertyFilter;
+
+        document.getElementById('tenant-loading').style.display = 'block';
+        document.getElementById('tenant-table-wrap').style.display = 'none';
+        document.getElementById('tenant-empty').style.display = 'none';
+        document.getElementById('tenant-error').style.display = 'none';
+
+        serverCall('listTenants', [{
+          search: search,
+          // Send the explicit status so "inactive" is not collapsed into
+          // "all" (activeOnly: false previously did exactly that).
+          activeStatus: activeFilter,
+          activeOnly: activeFilter === 'active',
+          propertyId: propertyFilter,
+        }], {
+          success: function (result) {
+            document.getElementById('tenant-loading').style.display = 'none';
+            state.tenants = result.tenants || [];
+            renderTenantTable(state.tenants);
+          },
+          failure: function (err) {
+            document.getElementById('tenant-loading').style.display = 'none';
+            document.getElementById('tenant-error').style.display = 'block';
+            document.getElementById('tenant-error').textContent = 'Error loading tenants: ' + err;
+          }
+        });
+      }
+
+      function renderTenantTable(tenants) {
+        var tbody = document.getElementById('tenant-table-body');
+        tbody.innerHTML = '';
+
+        if (tenants.length === 0) {
+          document.getElementById('tenant-table-wrap').style.display = 'none';
+          document.getElementById('tenant-empty').style.display = 'block';
+          return;
+        }
+
+        document.getElementById('tenant-table-wrap').style.display = 'block';
+        document.getElementById('tenant-empty').style.display = 'none';
+
+        for (var i = 0; i < tenants.length; i++) {
+          var t = tenants[i];
+          var tr = document.createElement('tr');
+          var activeBadge = t.active
+            ? '<span class="badge badge-active">Active</span>'
+            : '<span class="badge badge-inactive">Inactive</span>';
+
+          tr.innerHTML =
+            '<td class="clickable" onclick="showTenantDetail(\'' + t.tenant_id + '\')">' + escapeHtml(t.name) +
+              (t.tenant_id ? '<br><small style="color:var(--text-muted)">' + escapeHtml(t.tenant_id) + '</small>' : '') +
+            '</td>' +
+            '<td><small>' + escapeHtml(t.tenant_id) + '</small></td>' +
+            '<td>' + escapeHtml(t.property) +
+              (t.unit ? '<br><small>' + escapeHtml(t.unit) + '</small>' : '') +
+            '</td>' +
+            '<td><small>' + escapeHtml(t.email) + '<br>' + escapeHtml(t.phone_e164) + '</small></td>' +
+            '<td>' + (t.leaseCount || 0) + '</td>' +
+            '<td>' + activeBadge + '</td>' +
+            '<td><button class="btn btn-sm" onclick="showTenantDetail(\'' + t.tenant_id + '\')">View</button></td>';
+
+          tbody.appendChild(tr);
+        }
+      }
+
+      function loadProperties(callback) {
+        serverCall('listProperties', [], {
+          success: function (props) {
+            state.properties = props || [];
+            populatePropertySelectors();
+            if (callback) callback();
+          },
+          failure: function (err) {
+            console.error('Failed to load properties:', err);
+            if (callback) callback();
+          }
+        });
+      }
+
+      function populatePropertySelectors() {
+        // Tenant form selector
+        var sel = document.getElementById('tf-property');
+        sel.innerHTML = '<option value="">Select property…</option>';
+        for (var i = 0; i < state.properties.length; i++) {
+          var opt = document.createElement('option');
+          opt.value = state.properties[i].property_id;
+          opt.textContent = state.properties[i].property_label + (state.properties[i].city ? ' (' + state.properties[i].city + ')' : '');
+          sel.appendChild(opt);
+        }
+
+        // Tenant filter selector
+        var filterSel = document.getElementById('tenant-property-filter');
+        filterSel.innerHTML = '<option value="">All properties</option>';
+        for (var i = 0; i < state.properties.length; i++) {
+          var opt = document.createElement('option');
+          opt.value = state.properties[i].property_id;
+          opt.textContent = state.properties[i].property_label;
+          filterSel.appendChild(opt);
+        }
+
+        // Lease tenant selector
+        loadTenantSelectors();
+      }
+
+      function loadTenantSelectors() {
+        var sel = document.getElementById('lf-tenant');
+        sel.innerHTML = '<option value="">Select tenant…</option>';
+        var leaseFilter = document.getElementById('lease-tenant-filter');
+        leaseFilter.innerHTML = '<option value="">All tenants</option>';
+
+        var tenants = state.tenants || [];
+        for (var i = 0; i < tenants.length; i++) {
+          var opt = document.createElement('option');
+          opt.value = tenants[i].tenant_id;
+          opt.textContent = tenants[i].name + ' (' + tenants[i].tenant_id + ')';
+          sel.appendChild(opt);
+
+          var opt2 = document.createElement('option');
+          opt2.value = tenants[i].tenant_id;
+          opt2.textContent = tenants[i].name + ' (' + tenants[i].tenant_id + ')';
+          leaseFilter.appendChild(opt2);
+        }
+      }
+
+      // ============================================================
+      // Tenant Form (Create/Edit)
+      // ============================================================
+      function openTenantForm(tenantId) {
+        state.editingTenantId = tenantId || null;
+        document.getElementById('tenant-form-errors').textContent = '';
+        document.getElementById('tenant-form-msg').innerHTML = '';
+        document.getElementById('tenant-save-btn').disabled = false;
+
+        if (tenantId) {
+          document.getElementById('tenant-modal-title').textContent = 'Edit Tenant';
+          // Load tenant data into form
+          serverCall('getTenant', [tenantId], {
+            success: function (t) {
+              if (!t) { alert('Tenant not found'); return; }
+              document.getElementById('tf-name').value = t.name || '';
+              document.getElementById('tf-email').value = t.email || '';
+              document.getElementById('tf-phone').value = t.phone_e164 || '';
+              document.getElementById('tf-unit').value = t.unit || '';
+              document.getElementById('tf-city').value = t.city || '';
+              document.getElementById('tf-state').value = t.state || '';
+              document.getElementById('tf-zip').value = t.zip || '';
+              document.getElementById('tf-active').value = t.active ? 'True' : 'False';
+              document.getElementById('tf-channel').value = t.preferred_channel || '';
+              document.getElementById('tf-email-allowed').checked = t.email_allowed;
+              document.getElementById('tf-sms-consent').checked = t.sms_consent;
+              document.getElementById('tf-sms-optout').checked = t.sms_opt_out;
+
+              // Set property dropdown
+              var sel = document.getElementById('tf-property');
+              for (var i = 0; i < sel.options.length; i++) {
+                if (sel.options[i].value === t.property_id) {
+                  sel.value = t.property_id;
+                  break;
+                }
+              }
+              showModal('tenant-modal');
+            },
+            failure: function (err) {
+              alert('Error loading tenant: ' + err);
+            }
+          });
+        } else {
+          document.getElementById('tenant-modal-title').textContent = 'Add Tenant';
+          document.getElementById('tf-name').value = '';
+          document.getElementById('tf-email').value = '';
+          document.getElementById('tf-phone').value = '';
+          document.getElementById('tf-unit').value = '';
+          document.getElementById('tf-city').value = '';
+          document.getElementById('tf-state').value = '';
+          document.getElementById('tf-zip').value = '';
+          document.getElementById('tf-active').value = 'True';
+          document.getElementById('tf-channel').value = '';
+          document.getElementById('tf-email-allowed').checked = true;
+          document.getElementById('tf-sms-consent').checked = true;
+          document.getElementById('tf-sms-optout').checked = false;
+          document.getElementById('tf-property').value = '';
+          showModal('tenant-modal');
+        }
+      }
+
+      function saveTenantForm() {
+        var name = document.getElementById('tf-name').value.trim();
+        if (!name) {
+          document.getElementById('tenant-form-errors').textContent = 'Name is required.';
+          return;
+        }
+        var propertyId = document.getElementById('tf-property').value;
+        if (!propertyId) {
+          document.getElementById('tenant-form-errors').textContent = 'Property is required.';
+          return;
+        }
+
+        var data = {
+          tenant_id: state.editingTenantId,
+          name: name,
+          first_name: name.split(' ')[0] || '',
+          last_name: name.split(' ').slice(1).join(' ') || '',
+          property_id: propertyId,
+          unit: document.getElementById('tf-unit').value.trim(),
+          email: document.getElementById('tf-email').value.trim(),
+          phone_e164: document.getElementById('tf-phone').value.trim(),
+          city: document.getElementById('tf-city').value.trim(),
+          state: document.getElementById('tf-state').value.trim(),
+          zip: document.getElementById('tf-zip').value.trim(),
+          active: document.getElementById('tf-active').value,
+          email_allowed: document.getElementById('tf-email-allowed').checked ? 'True' : 'False',
+          sms_consent: document.getElementById('tf-sms-consent').checked ? 'True' : 'False',
+          sms_opt_out: document.getElementById('tf-sms-optout').checked ? 'True' : 'False',
+          preferred_channel: document.getElementById('tf-channel').value,
+          property: '',  // will be set server-side
+        };
+
+        document.getElementById('tenant-save-btn').disabled = true;
+        document.getElementById('tenant-form-errors').textContent = '';
+        document.getElementById('tenant-form-msg').innerHTML = '<div class="loading">Saving…</div>';
+
+        serverCall('saveTenant', [data], {
+          success: function (result) {
+            document.getElementById('tenant-save-btn').disabled = false;
+            if (result.success) {
+              document.getElementById('tenant-form-msg').innerHTML = '<div class="success-msg">' +
+                (result.isNew ? 'Tenant created' : 'Tenant updated') +
+                ': ' + result.tenant_id + '</div>';
+              closeModal('tenant-modal');
+              loadTenants();
+            } else {
+              document.getElementById('tenant-form-errors').textContent =
+                (result.errors || []).join('\n') || 'Save failed.';
+              document.getElementById('tenant-form-msg').innerHTML = '';
+            }
+          },
+          failure: function (err) {
+            document.getElementById('tenant-save-btn').disabled = false;
+            document.getElementById('tenant-form-errors').textContent = err;
+            document.getElementById('tenant-form-msg').innerHTML = '';
+          }
+        });
+      }
+
+      // ============================================================
+      // Tenant Detail View
+      // ============================================================
+      var detailTenantId = null;
+
+      function showTenantDetail(tenantId) {
+        detailTenantId = tenantId;
+        document.getElementById('detail-tenant-content').innerHTML = '<div class="loading">Loading…</div>';
+        showModal('tenant-detail-modal');
+
+        serverCall('getTenant', [tenantId], {
+          success: function (t) {
+            if (!t) {
+              document.getElementById('detail-tenant-content').innerHTML = '<div class="error-state">Tenant not found.</div>';
+              return;
+            }
+
+            document.getElementById('detail-tenant-name').textContent = t.name;
+
+            var deactivateBtn = document.getElementById('detail-deactivate-btn');
+            deactivateBtn.style.display = t.active ? '' : 'none';
+            deactivateBtn.textContent = t.active ? 'Deactivate' : 'Inactive';
+
+            var html = '<div class="detail-grid">' +
+              '<div class="detail-item"><div class="detail-label">ID</div><div class="detail-value">' + escapeHtml(t.tenant_id) + '</div></div>' +
+              '<div class="detail-item"><div class="detail-label">Status</div><div class="detail-value">' + (t.active ? '<span class="badge badge-active">Active</span>' : '<span class="badge badge-inactive">Inactive</span>') + '</div></div>' +
+              '<div class="detail-item"><div class="detail-label">Property</div><div class="detail-value">' + escapeHtml(t.property) + '</div></div>' +
+              (t.unit ? '<div class="detail-item"><div class="detail-label">Unit</div><div class="detail-value">' + escapeHtml(t.unit) + '</div></div>' : '') +
+              (t.email ? '<div class="detail-item"><div class="detail-label">Email</div><div class="detail-value">' + escapeHtml(t.email) + '</div></div>' : '') +
+              (t.phone_e164 ? '<div class="detail-item"><div class="detail-label">Phone</div><div class="detail-value">' + escapeHtml(t.phone_e164) + '</div></div>' : '') +
+              '<div class="detail-item"><div class="detail-label">Email Allowed</div><div class="detail-value">' + (t.email_allowed ? 'Yes' : 'No') + '</div></div>' +
+              '<div class="detail-item"><div class="detail-label">SMS Consent</div><div class="detail-value">' + (t.sms_consent ? 'Yes' : 'No') + '</div></div>' +
+              '<div class="detail-item"><div class="detail-label">SMS Opt-Out</div><div class="detail-value">' + (t.sms_opt_out ? 'Yes' : 'No') + '</div></div>' +
+              (t.preferred_channel ? '<div class="detail-item"><div class="detail-label">Preferred Channel</div><div class="detail-value">' + escapeHtml(t.preferred_channel) + '</div></div>' : '') +
+              '</div>';
+
+            // Active lease info
+            if (t.activeLease) {
+              html += '<h4 style="margin:1rem 0 .5rem">Active Lease</h4><div class="detail-grid">' +
+                '<div class="detail-item"><div class="detail-label">Lease</div><div class="detail-value">' + escapeHtml(t.activeLease.lease_id) + '</div></div>' +
+                '<div class="detail-item"><div class="detail-label">Period</div><div class="detail-value">' + escapeHtml(t.activeLease.start_date) + ' — ' + escapeHtml(t.activeLease.end_date) + '</div></div>' +
+                '<div class="detail-item"><div class="detail-label">Rent</div><div class="detail-value">' + t.activeLease.rent_dollars + '/month</div></div>' +
+                '<div class="detail-item"><div class="detail-label">Due Day</div><div class="detail-value">' + (t.activeLease.due_day || '1') + '</div></div>' +
+                '<div class="detail-item"><div class="detail-label">Status</div><div class="detail-value">' + escapeHtml(t.activeLease.status) + '</div></div>' +
+                (t.activeLease.renewal_status ? '<div class="detail-item"><div class="detail-label">Renewal</div><div class="detail-value">' + escapeHtml(t.activeLease.renewal_status) + '</div></div>' : '') +
+                '</div>';
+            } else {
+              html += '<p style="color:var(--text-muted);margin-top:1rem">No active lease.</p>';
+            }
+
+            // All leases
+            if (t.leases && t.leases.length > 0) {
+              html += '<h4 style="margin:1rem 0 .5rem">All Leases (' + t.leases.length + ')</h4><div class="table-wrap"><table>';
+              html += '<thead><tr><th>ID</th><th>Period</th><th>Rent</th><th>Status</th><th>Renewal</th></tr></thead><tbody>';
+              for (var i = 0; i < t.leases.length; i++) {
+                var l = t.leases[i];
+                html += '<tr>' +
+                  '<td>' + escapeHtml(l.lease_id) + '</td>' +
+                  '<td>' + escapeHtml(l.start_date) + ' — ' + escapeHtml(l.end_date) + '</td>' +
+                  '<td>' + l.rent_dollars + '</td>' +
+                  '<td>' + escapeHtml(l.status) + '</td>' +
+                  '<td>' + escapeHtml(l.renewal_status || '') + '</td>' +
+                  '</tr>';
+              }
+              html += '</tbody></table></div>';
+            }
+
+            if (t.activeHolds && t.activeHolds.length > 0) {
+              html += '<h4 style="margin:1rem 0 .5rem;color:var(--warning)">Active Holds</h4>';
+              for (var i = 0; i < t.activeHolds.length; i++) {
+                html += '<div class="warn-text">' + escapeHtml(t.activeHolds[i].reason || 'Hold') + '</div>';
+              }
+            }
+
+            document.getElementById('detail-tenant-content').innerHTML = html;
+          },
+          failure: function (err) {
+            document.getElementById('detail-tenant-content').innerHTML = '<div class="error-state">' + escapeHtml(err) + '</div>';
+          }
+        });
+      }
+
+      function editTenantFromDetail() {
+        closeModal('tenant-detail-modal');
+        openTenantForm(detailTenantId);
+      }
+
+      function deactivateTenantFromDetail() {
+        if (!confirm('Deactivate this tenant? They will no longer receive automated notices.')) return;
+
+        serverCall('deactivateTenant', [detailTenantId, 'Deactivated from web UI'], {
+          success: function (result) {
+            if (result.success) {
+              closeModal('tenant-detail-modal');
+              loadTenants();
+            } else {
+              alert((result.errors || []).join('\n'));
+            }
+          },
+          failure: function (err) {
+            alert('Error: ' + err);
+          }
+        });
+      }
+
+      // ============================================================
+      // Lease CRUD
+      // ============================================================
+      function loadLeases() {
+        var statusFilter = document.getElementById('lease-status-filter').value;
+        var tenantFilter = document.getElementById('lease-tenant-filter').value;
+
+        document.getElementById('lease-loading').style.display = 'block';
+        document.getElementById('lease-table-wrap').style.display = 'none';
+        document.getElementById('lease-empty').style.display = 'none';
+        document.getElementById('lease-error').style.display = 'none';
+
+        serverCall('listLeases', [{ status: statusFilter, tenantId: tenantFilter }], {
+          success: function (leases) {
+            document.getElementById('lease-loading').style.display = 'none';
+            state.leases = leases || [];
+            renderLeaseTable(state.leases);
+          },
+          failure: function (err) {
+            document.getElementById('lease-loading').style.display = 'none';
+            document.getElementById('lease-error').style.display = 'block';
+            document.getElementById('lease-error').textContent = 'Error loading leases: ' + err;
+          }
+        });
+      }
+
+      function renderLeaseTable(leases) {
+        var tbody = document.getElementById('lease-table-body');
+        tbody.innerHTML = '';
+
+        if (leases.length === 0) {
+          document.getElementById('lease-table-wrap').style.display = 'none';
+          document.getElementById('lease-empty').style.display = 'block';
+          return;
+        }
+
+        document.getElementById('lease-table-wrap').style.display = 'block';
+        document.getElementById('lease-empty').style.display = 'none';
+
+        for (var i = 0; i < leases.length; i++) {
+          var l = leases[i];
+          var tr = document.createElement('tr');
+
+          var statusBadge = '';
+          if (l.status === 'ACTIVE') statusBadge = '<span class="badge badge-active">Active</span>';
+          else if (l.status === 'FUTURE') statusBadge = '<span class="badge badge-status">Future</span>';
+          else statusBadge = '<span class="badge badge-inactive">Expired</span>';
+
+          var renewalBadge = l.renewal_status ? '<span class="badge badge-status">' + escapeHtml(l.renewal_status) + '</span>' : '';
+
+          tr.innerHTML =
+            '<td><small>' + escapeHtml(l.lease_id) + '</small></td>' +
+            '<td class="clickable" onclick="showLeaseDetail(\'' + l.lease_id + '\')">' + escapeHtml(l.tenant_name || '') + '</td>' +
+            '<td>' + escapeHtml(l.start_date) + '</td>' +
+            '<td>' + escapeHtml(l.end_date) + '</td>' +
+            '<td>' + l.rent_dollars + '</td>' +
+            '<td>' + (l.due_day ? 'Day ' + l.due_day : '') + '</td>' +
+            '<td>' + statusBadge + '</td>' +
+            '<td>' + renewalBadge + '</td>' +
+            '<td><button class="btn btn-sm" onclick="showLeaseDetail(\'' + l.lease_id + '\')">View</button></td>';
+
+          tbody.appendChild(tr);
+        }
+      }
+
+      // ============================================================
+      // Lease Form (Create/Edit)
+      // ============================================================
+      function openLeaseForm(leaseId) {
+        state.editingLeaseId = leaseId || null;
+        document.getElementById('lease-form-errors').textContent = '';
+        document.getElementById('lease-form-msg').innerHTML = '';
+        document.getElementById('lease-save-btn').disabled = false;
+
+        if (leaseId) {
+          document.getElementById('lease-modal-title').textContent = 'Edit Lease';
+          serverCall('getLease', [leaseId], {
+            success: function (l) {
+              if (!l) { alert('Lease not found'); return; }
+
+              var tenantSel = document.getElementById('lf-tenant');
+              for (var i = 0; i < tenantSel.options.length; i++) {
+                if (tenantSel.options[i].value === l.tenant_id) {
+                  tenantSel.value = l.tenant_id;
+                  break;
+                }
+              }
+
+              document.getElementById('lf-start').value = l.start_date;
+              document.getElementById('lf-end').value = l.end_date;
+              document.getElementById('lf-rent').value = l.rent_cents;
+              document.getElementById('lf-dueday').value = l.due_day;
+              document.getElementById('lf-status').value = l.status;
+              document.getElementById('lf-renewal').value = l.renewal_status || '';
+              document.getElementById('lf-fee-policy').value = l.late_fee_policy_id || '';
+              showModal('lease-modal');
+            },
+            failure: function (err) {
+              alert('Error loading lease: ' + err);
+            }
+          });
+        } else {
+          document.getElementById('lease-modal-title').textContent = 'Add Lease';
+          document.getElementById('lf-tenant').value = '';
+          document.getElementById('lf-start').value = '';
+          document.getElementById('lf-end').value = '';
+          document.getElementById('lf-rent').value = '';
+          document.getElementById('lf-dueday').value = '1';
+          document.getElementById('lf-status').value = 'ACTIVE';
+          document.getElementById('lf-renewal').value = '';
+          document.getElementById('lf-fee-policy').value = '';
+          showModal('lease-modal');
+        }
+      }
+
+      function saveLeaseForm() {
+        var tenantId = document.getElementById('lf-tenant').value;
+        if (!tenantId) {
+          document.getElementById('lease-form-errors').textContent = 'Tenant is required.';
+          return;
+        }
+        var startDate = document.getElementById('lf-start').value;
+        if (!startDate) {
+          document.getElementById('lease-form-errors').textContent = 'Start date is required.';
+          return;
+        }
+        var endDate = document.getElementById('lf-end').value;
+        if (!endDate) {
+          document.getElementById('lease-form-errors').textContent = 'End date is required.';
+          return;
+        }
+        var rent = document.getElementById('lf-rent').value;
+        if (!rent || parseInt(rent, 10) <= 0) {
+          document.getElementById('lease-form-errors').textContent = 'Rent must be a positive number (in cents).';
+          return;
+        }
+
+        var data = {
+          lease_id: state.editingLeaseId,
+          tenant_id: tenantId,
+          start_date: startDate,
+          end_date: endDate,
+          rent_cents: String(parseInt(rent, 10)),
+          due_day: document.getElementById('lf-dueday').value || '1',
+          status: document.getElementById('lf-status').value,
+          renewal_status: document.getElementById('lf-renewal').value || '',
+          late_fee_policy_id: document.getElementById('lf-fee-policy').value.trim() || '',
+          superseded_by_lease_id: '',
+        };
+
+        document.getElementById('lease-save-btn').disabled = true;
+        document.getElementById('lease-form-errors').textContent = '';
+        document.getElementById('lease-form-msg').innerHTML = '<div class="loading">Saving…</div>';
+
+        serverCall('saveLease', [data], {
+          success: function (result) {
+            document.getElementById('lease-save-btn').disabled = false;
+            if (result.success) {
+              document.getElementById('lease-form-msg').innerHTML = '<div class="success-msg">' +
+                (result.isNew ? 'Lease created' : 'Lease updated') +
+                ': ' + result.lease_id + '</div>';
+              closeModal('lease-modal');
+              loadLeases();
+            } else {
+              document.getElementById('lease-form-errors').textContent =
+                (result.errors || []).join('\n') || 'Save failed.';
+              document.getElementById('lease-form-msg').innerHTML = '';
+            }
+          },
+          failure: function (err) {
+            document.getElementById('lease-save-btn').disabled = false;
+            document.getElementById('lease-form-errors').textContent = err;
+            document.getElementById('lease-form-msg').innerHTML = '';
+          }
+        });
+      }
+
+      // ============================================================
+      // Lease Detail View
+      // ============================================================
+      var detailLeaseId = null;
+
+      function showLeaseDetail(leaseId) {
+        detailLeaseId = leaseId;
+        document.getElementById('detail-lease-content').innerHTML = '<div class="loading">Loading…</div>';
+        showModal('lease-detail-modal');
+
+        serverCall('getLease', [leaseId], {
+          success: function (l) {
+            if (!l) {
+              document.getElementById('detail-lease-content').innerHTML = '<div class="error-state">Lease not found.</div>';
+              return;
+            }
+
+            document.getElementById('detail-lease-id').textContent = 'Lease ' + l.lease_id;
+
+            var statusBadge = '';
+            if (l.status === 'ACTIVE') statusBadge = '<span class="badge badge-active">Active</span>';
+            else if (l.status === 'FUTURE') statusBadge = '<span class="badge badge-status">Future</span>';
+            else statusBadge = '<span class="badge badge-inactive">Expired</span>';
+
+            var html = '<div class="detail-grid">' +
+              '<div class="detail-item"><div class="detail-label">Lease ID</div><div class="detail-value">' + escapeHtml(l.lease_id) + '</div></div>' +
+              '<div class="detail-item"><div class="detail-label">Tenant</div><div class="detail-value">' + escapeHtml(l.tenant_name || l.tenant_id) + '</div></div>' +
+              '<div class="detail-item"><div class="detail-label">Start Date</div><div class="detail-value">' + escapeHtml(l.start_date) + '</div></div>' +
+              '<div class="detail-item"><div class="detail-label">End Date</div><div class="detail-value">' + escapeHtml(l.end_date) + '</div></div>' +
+              '<div class="detail-item"><div class="detail-label">Monthly Rent</div><div class="detail-value">' + l.rent_dollars + '</div></div>' +
+              '<div class="detail-item"><div class="detail-label">Due Day</div><div class="detail-value">' + (l.due_day ? 'Day ' + l.due_day : '—') + '</div></div>' +
+              '<div class="detail-item"><div class="detail-label">Status</div><div class="detail-value">' + statusBadge + '</div></div>' +
+              (l.renewal_status ? '<div class="detail-item"><div class="detail-label">Renewal Status</div><div class="detail-value">' + escapeHtml(l.renewal_status) + '</div></div>' : '') +
+              (l.superseded_by_lease_id ? '<div class="detail-item"><div class="detail-label">Superseded By</div><div class="detail-value">' + escapeHtml(l.superseded_by_lease_id) + '</div></div>' : '') +
+              (l.late_fee_policy_id ? '<div class="detail-item"><div class="detail-label">Fee Policy</div><div class="detail-value">' + escapeHtml(l.late_fee_policy_id) + '</div></div>' : '') +
+              '</div>';
+
+            document.getElementById('detail-lease-content').innerHTML = html;
+          },
+          failure: function (err) {
+            document.getElementById('detail-lease-content').innerHTML = '<div class="error-state">' + escapeHtml(err) + '</div>';
+          }
+        });
+      }
+
+      function editLeaseFromDetail() {
+        closeModal('lease-detail-modal');
+        openLeaseForm(detailLeaseId);
+      }
+
+      // ============================================================
+      // System Page
+      // ============================================================
+      function loadSystemInfo() {
+        document.getElementById('sys-version').textContent = state.health.version;
+        document.getElementById('sys-env').textContent = state.health.environment;
+        document.getElementById('sys-status').textContent = state.health.status;
+        document.getElementById('sys-mode').textContent = state.health.dryRun ? 'Dry run' : 'Live';
+        document.getElementById('sys-email').textContent = state.health.emailEnabled ? 'Enabled' : 'Disabled';
+        document.getElementById('sys-sms').textContent = state.health.smsEnabled ? 'Enabled' : 'Disabled';
+
+        // Load audit log
+        serverCall('getAuditLog', [{ limit: 25 }], {
+          success: function (entries) {
+            document.getElementById('audit-loading').style.display = 'none';
+            if (!entries || entries.length === 0) {
+              document.getElementById('audit-table-contents').style.display = 'none';
+              return;
+            }
+            document.getElementById('audit-table-contents').style.display = 'block';
+            var tbody = document.getElementById('audit-body');
+            tbody.innerHTML = '';
+            for (var i = entries.length - 1; i >= 0; i--) {
+              var e = entries[i];
+              var tr = document.createElement('tr');
+              tr.innerHTML =
+                '<td><small>' + escapeHtml(formatAuditTime(e.at)) + '</small></td>' +
+                '<td>' + escapeHtml(e.action || '') + '</td>' +
+                '<td>' + escapeHtml((e.entity_type || '') + ' ' + (e.entity_id || '')) + '</td>' +
+                '<td><small>' + escapeHtml(e.reason || '') + '</small></td>';
+              tbody.appendChild(tr);
+            }
+          },
+          failure: function (err) {
+            document.getElementById('audit-loading').textContent = 'Failed to load audit log.';
+          }
+        });
+      }
+
+      // ============================================================
+      // Utility
+      // ============================================================
+      // The server formats AuditLog.at for the configured timezone. This guard
+      // only renders a recognized display value; anything else (a raw serial,
+      // a failed conversion, missing data) becomes a safe placeholder instead
+      // of a misleading date.
+      function formatAuditTime(value) {
+        if (value === null || value === undefined) return '—';
+        var text = String(value).trim();
+        if (text === '' || text === '—') return '—';
+        if (/^\d{1,2}\/\d{1,2}\/\d{4}(?:,\s+\d{1,2}:\d{2}\s*(?:AM|PM))?$/i.test(text)) {
+          return text;
+        }
+        return '—';
+      }
+
+      function escapeHtml(str) {
+        if (str === null || str === undefined) return '';
+        return String(str)
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;')
+          .replace(/'/g, '&#39;');
+      }
+
+      function showModal(id) {
+        document.getElementById(id).style.display = 'flex';
+      }
+
+      function closeModal(id) {
+        document.getElementById(id).style.display = 'none';
+      }
+
+      // Close modal on overlay click
+      document.addEventListener('click', function (e) {
+        if (e.target.classList.contains('modal-overlay')) {
+          e.target.style.display = 'none';
+        }
+      });
+
+      var debounceTimers = {};
+      function debounceSearch(type) {
+        if (debounceTimers[type]) clearTimeout(debounceTimers[type]);
+        debounceTimers[type] = setTimeout(function () {
+          if (type === 'tenants') loadTenants();
+        }, 300);
+      }
+
+      // ============================================================
+      // Init
+      // ============================================================
+      function init() {
+        loadProperties(function () {
+          loadTenants();
+        });
+      }
+
+      // Start loading when page loads
+      init();
+    </script>
   </body>
 </html>

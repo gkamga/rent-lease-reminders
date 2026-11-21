@@ -1,0 +1,1233 @@
+import assert from 'node:assert/strict';
+import { readFileSync, existsSync } from 'node:fs';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import vm from 'node:vm';
+import test from 'node:test';
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const root = join(__dirname, '..');
+
+// ---- Sheet mock (same as other test files) ----
+class MockSheet {
+  constructor(name, headers) {
+    this.name = name;
+    this.headers = headers || [];
+    this.rows = [];
+    this.lastRow_ = 1;
+    this.lastCol_ = headers ? headers.length : 0;
+  }
+
+  getName() { return this.name; }
+  getLastRow() { return this.lastRow_; }
+  getLastColumn() { return this.lastCol_; }
+
+  getRange(row, col, numRows, numCols) {
+    return new MockRange(this, row, col, numRows || 1, numCols || 1);
+  }
+
+  getDataRange() {
+    return new MockRange(this, 1, 1, Math.max(this.lastRow_, 1), Math.max(this.lastCol_, 1));
+  }
+
+  clearData() { this.rows = []; this.lastRow_ = 1; }
+
+  appendRowValues(values) {
+    this.rows.push(values);
+    this.lastRow_ = this.rows.length + 1;
+    this.lastCol_ = Math.max(this.lastCol_, values.length);
+  }
+
+  setValuesAt(row, col, data) {
+    for (let r = 0; r < data.length; r++) {
+      const rowIndex = row + r - 1;
+      while (this.rows.length <= rowIndex) { this.rows.push([]); }
+      for (let c = 0; c < data[r].length; c++) {
+        this.rows[rowIndex][col + c - 1] = data[r][c];
+      }
+    }
+    this.lastRow_ = Math.max(this.lastRow_, row + data.length - 1);
+    this.lastCol_ = Math.max(this.lastCol_, col + (data[0] ? data[0].length : 0) - 1);
+  }
+
+  copyTo(targetSs) { targetSs.addSheet(this.name + '_copy', this); }
+  deleteSheet() {}
+}
+
+class MockRange {
+  constructor(sheet, row, col, numRows, numCols) {
+    this.sheet = sheet; this.row = row; this.col = col;
+    this.numRows = numRows; this.numCols = numCols;
+  }
+
+  getValues() {
+    const result = [];
+    for (let r = 0; r < this.numRows; r++) {
+      const rowArr = [];
+      for (let c = 0; c < this.numCols; c++) {
+        const rowIdx = this.row + r - 1;
+        const colIdx = this.col + c - 1;
+        rowArr.push(
+          this.sheet.rows[rowIdx] !== undefined && this.sheet.rows[rowIdx][colIdx] !== undefined
+            ? this.sheet.rows[rowIdx][colIdx] : ''
+        );
+      }
+      result.push(rowArr);
+    }
+    return result;
+  }
+
+  setValues(data) { this.sheet.setValuesAt(this.row, this.col, data); }
+  clearContent() {}
+  setFontWeight(_w) {}
+}
+
+class MockSpreadsheet {
+  constructor(name) {
+    this.name = name;
+    this.id = 'mock-' + Date.now() + '-' + Math.random().toString(36).slice(2);
+    this.sheets = {};
+    this.sheetList = [];
+  }
+
+  getId() { return this.id; }
+  getName() { return this.name; }
+
+  getSheetByName(name) { return this.sheets[name] || null; }
+
+  insertSheet(name) {
+    const sheet = new MockSheet(name);
+    this.sheets[name] = sheet;
+    this.sheetList.push(sheet);
+    return sheet;
+  }
+
+  addSheet(name, copyFrom) {
+    const sheet = new MockSheet(name, copyFrom ? copyFrom.headers.slice() : []);
+    if (copyFrom) {
+      for (const row of copyFrom.rows) { sheet.rows.push([...row]); }
+      sheet.lastRow_ = copyFrom.lastRow_;
+      sheet.lastCol_ = copyFrom.lastCol_;
+    }
+    this.sheets[name] = sheet;
+    this.sheetList.push(sheet);
+    return sheet;
+  }
+
+  deleteSheet(sheet) {
+    if (sheet && sheet.name) { delete this.sheets[sheet.name]; this.sheetList = this.sheetList.filter(s => s.name !== sheet.name); }
+  }
+
+  getSheets() { return this.sheetList; }
+}
+
+// ---- CSV loader ----
+function parseLine(line) {
+  const result = [];
+  let current = '';
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (inQuotes) {
+      if (ch === '"') {
+        if (i + 1 < line.length && line[i + 1] === '"') { current += '"'; i++; }
+        else { inQuotes = false; }
+      } else { current += ch; }
+    } else {
+      if (ch === '"') { inQuotes = true; }
+      else if (ch === ',') { result.push(current.trim()); current = ''; }
+      else { current += ch; }
+    }
+  }
+  result.push(current.trim());
+  if (result.length > 0 && result[0].charCodeAt(0) === 0xFEFF) {
+    result[0] = result[0].slice(1);
+  }
+  return result;
+}
+
+function loadCsvRows(tabName) {
+  const csvDir = join(root, 'test-data', 'csv');
+  const csvPath = join(csvDir, tabName.replace(/ /g, '_') + '.csv');
+  if (!existsSync(csvPath)) { return []; }
+  const text = readFileSync(csvPath, 'utf8');
+  const lines = text.split('\n').filter(l => l.trim().length > 0);
+  if (lines.length < 2) { return []; }
+  const headers = parseLine(lines[0]);
+  const rows = [];
+  for (let i = 1; i < lines.length; i++) {
+    const values = parseLine(lines[i]);
+    const obj = {};
+    for (let c = 0; c < headers.length && c < values.length; c++) { obj[headers[c]] = values[c]; }
+    rows.push(obj);
+  }
+  return rows;
+}
+
+// ---- Runtime factory ----
+function createRuntime(ss, options = {}) {
+  const lockState = { held: false };
+  const properties = {
+    APP_ENV: 'DEV', ADMIN_EMAIL: 'owner@foundation.test',
+    ...(options.properties || {}),
+  };
+  const scriptTimeZone = options.timeZone || 'America/New_York';
+
+  const sandbox = {
+    LockService: {
+      getScriptLock: () => ({
+        tryLock: () => { lockState.held = true; return true; },
+        releaseLock: () => { lockState.held = false; },
+      }),
+    },
+    SpreadsheetApp: {
+      getActiveSpreadsheet: () => ss,
+      create: (name) => {
+        const s = new MockSpreadsheet(name);
+        const sh = new MockSheet('Sheet1');
+        s.sheets['Sheet1'] = sh;
+        s.sheetList.push(sh);
+        return s;
+      },
+      openById: (id) => {
+        const s = new MockSpreadsheet('Backup Mock');
+        s.id = id;
+        return s;
+      },
+    },
+    DriveApp: {
+      getFileById: (id) => ({ getId: () => id, getName: () => 'Mock Backup' }),
+      getFolderById: (_id) => ({ addFile: () => {} }),
+      getRootFolder: () => ({ removeFile: () => {} }),
+    },
+    Logger: { log: () => {} },
+    Utilities: { sleep: () => {} },
+    PropertiesService: {
+      getScriptProperties: () => ({
+        getProperties: () => ({ ...properties }),
+        getProperty: (key) => properties[key] !== undefined ? properties[key] : null,
+      }),
+    },
+    Session: {
+      getActiveUser: () => ({ getEmail: () => 'owner@foundation.test' }),
+      getEffectiveUser: () => ({ getEmail: () => 'owner@foundation.test' }),
+      getScriptTimeZone: () => scriptTimeZone,
+    },
+  };
+
+  const context = vm.createContext(sandbox);
+  const files = [
+    'src/config/Config.gs',
+    'src/security/Auth.gs',
+    'src/Code.gs',
+    'src/services/Schema.gs',
+    'src/services/Storage.gs',
+    'src/services/DateTime.gs',
+    'src/services/Validation.gs',
+    'src/services/TenantLease.gs',
+  ];
+  for (const file of files) {
+    vm.runInContext(readFileSync(join(root, file), 'utf8'), context, { filename: file });
+  }
+  return { context, lockState, mockSpreadsheet: ss };
+}
+
+function populateSheet(context, ss, tabName, rows) {
+  const cols = context.getAllTabColumns_(tabName);
+  if (!cols) { return; }
+  const sheet = ss.getSheetByName(tabName) || ss.insertSheet(tabName);
+  sheet.setValuesAt(1, 1, [cols]);
+  if (rows && rows.length > 0) {
+    const data = rows.map(r => cols.map(c => r[c] !== undefined ? r[c] : ''));
+    sheet.setValuesAt(2, 1, data);
+  }
+}
+
+// =====================================================================
+// INC-02 Validation Tests
+// =====================================================================
+
+test('isValidE164_ accepts valid US phone numbers', () => {
+  const { context } = createRuntime(new MockSpreadsheet('Test'));
+  assert.equal(context.isValidE164_('+14785550101'), true);
+  assert.equal(context.isValidE164_('+14785550102'), true);
+  assert.equal(context.isValidE164_('+14785550145'), true);
+});
+
+test('isValidE164_ rejects invalid formats', () => {
+  const { context } = createRuntime(new MockSpreadsheet('Test'));
+  assert.equal(context.isValidE164_(''), false);
+  assert.equal(context.isValidE164_('555-0101'), false);
+  assert.equal(context.isValidE164_('+1'), false); // too short
+  assert.equal(context.isValidE164_('notaphone'), false);
+  assert.equal(context.isValidE164_(null), false);
+});
+
+test('isValidEmail_ accepts valid emails', () => {
+  const { context } = createRuntime(new MockSpreadsheet('Test'));
+  assert.equal(context.isValidEmail_('tenant@rent-fixture.test'), true);
+  assert.equal(context.isValidEmail_('test.user@fixture.test'), true);
+});
+
+test('isValidEmail_ rejects invalid emails', () => {
+  const { context } = createRuntime(new MockSpreadsheet('Test'));
+  assert.equal(context.isValidEmail_(''), false);
+  assert.equal(context.isValidEmail_('notanemail'), false);
+  assert.equal(context.isValidEmail_('@missing.test'), false);
+  assert.equal(context.isValidEmail_(null), false);
+});
+
+test('isValidDateRange_ validates date order', () => {
+  const { context } = createRuntime(new MockSpreadsheet('Test'));
+  assert.equal(context.isValidDateRange_('2026-01-01', '2027-01-01'), true);
+  assert.equal(context.isValidDateRange_('2027-01-01', '2026-01-01'), false);
+  assert.equal(context.isValidDateRange_('', '2027-01-01'), false);
+  assert.equal(context.isValidDateRange_(null, '2027-01-01'), false);
+});
+
+test('isValidDate_ validates date format', () => {
+  const { context } = createRuntime(new MockSpreadsheet('Test'));
+  assert.equal(context.isValidDate_('2026-01-01'), true);
+  assert.equal(context.isValidDate_('2026-12-31'), true);
+  assert.equal(context.isValidDate_('01-01-2026'), false);
+  assert.equal(context.isValidDate_('not-a-date'), false);
+});
+
+test('isValidDueDay_ validates 1-31 range', () => {
+  const { context } = createRuntime(new MockSpreadsheet('Test'));
+  assert.equal(context.isValidDueDay_(1), true);
+  assert.equal(context.isValidDueDay_(15), true);
+  assert.equal(context.isValidDueDay_(31), true);
+  assert.equal(context.isValidDueDay_(0), false);
+  assert.equal(context.isValidDueDay_(32), false);
+  assert.equal(context.isValidDueDay_(''), false);
+});
+
+test('isValidCents_ validates positive integers', () => {
+  const { context } = createRuntime(new MockSpreadsheet('Test'));
+  assert.equal(context.isValidCents_(150000), true);
+  assert.equal(context.isValidCents_(0), true);
+  assert.equal(context.isValidCents_(-1), false);
+  assert.equal(context.isValidCents_('abc'), false);
+  assert.equal(context.isValidCents_(''), false);
+});
+
+test('isValidLeaseStatus_ validates status values', () => {
+  const { context } = createRuntime(new MockSpreadsheet('Test'));
+  assert.equal(context.isValidLeaseStatus_('ACTIVE'), true);
+  assert.equal(context.isValidLeaseStatus_('EXPIRED'), true);
+  assert.equal(context.isValidLeaseStatus_('FUTURE'), true);
+  assert.equal(context.isValidLeaseStatus_('INVALID'), false);
+});
+
+test('isValidRenewalStatus_ validates renewal values', () => {
+  const { context } = createRuntime(new MockSpreadsheet('Test'));
+  assert.equal(context.isValidRenewalStatus_('PENDING'), true);
+  assert.equal(context.isValidRenewalStatus_('SIGNED'), true);
+  assert.equal(context.isValidRenewalStatus_('RENEWED'), true);
+  assert.equal(context.isValidRenewalStatus_('INVALID'), false);
+});
+
+test('validateTenantData_ rejects missing required fields', () => {
+  const { context } = createRuntime(new MockSpreadsheet('Test'));
+  const result = context.validateTenantData_({}, []);
+  assert.equal(result.valid, false);
+  assert.ok(result.errors.length > 0);
+  assert.ok(result.errors.some(e => e.indexOf('name') !== -1));
+});
+
+test('validateTenantData_ accepts valid data', () => {
+  const { context } = createRuntime(new MockSpreadsheet('Test'));
+  const data = {
+    tenant_id: 'T-999',
+    name: 'Test Tenant',
+    property_id: 'PROP-WR-01',
+    active: 'True',
+    email: 'test@rent-fixture.test',
+    phone_e164: '+14785550199',
+  };
+  const result = context.validateTenantData_(data, []);
+  assert.equal(result.valid, true);
+});
+
+test('validateTenantData_ rejects invalid phone', () => {
+  const { context } = createRuntime(new MockSpreadsheet('Test'));
+  const data = {
+    tenant_id: 'T-999',
+    name: 'Test Tenant',
+    property_id: 'PROP-WR-01',
+    active: 'True',
+    phone_e164: 'invalid-phone',
+  };
+  const result = context.validateTenantData_(data, []);
+  assert.equal(result.valid, false);
+  assert.ok(result.errors.some(e => e.indexOf('E.164') !== -1));
+});
+
+test('validateTenantData_ detects duplicate property/unit', () => {
+  const { context } = createRuntime(new MockSpreadsheet('Test'));
+  const existing = [
+    { tenant_id: 'T-001', name: 'Existing', property_id: 'P1', unit: 'Apt 1', active: 'True' },
+  ];
+  const data = {
+    tenant_id: 'T-999',
+    name: 'New Tenant',
+    property_id: 'P1',
+    unit: 'Apt 1',
+    active: 'True',
+  };
+  const result = context.validateTenantData_(data, existing);
+  assert.equal(result.valid, true); // Still valid, but warning
+  assert.ok(result.warnings.length > 0);
+});
+
+test('validateLeaseData_ rejects missing required fields', () => {
+  const { context } = createRuntime(new MockSpreadsheet('Test'));
+  const result = context.validateLeaseData_({}, [], []);
+  assert.equal(result.valid, false);
+});
+
+test('validateLeaseData_ accepts valid data', () => {
+  const { context } = createRuntime(new MockSpreadsheet('Test'));
+  const tenants = [{ tenant_id: 'T-001', name: 'Test' }];
+  const data = {
+    tenant_id: 'T-001',
+    start_date: '2026-01-01',
+    end_date: '2027-01-01',
+    rent_cents: '150000',
+    due_day: '1',
+    status: 'ACTIVE',
+  };
+  const result = context.validateLeaseData_(data, [], tenants);
+  assert.equal(result.valid, true);
+});
+
+test('validateLeaseData_ rejects inverted dates', () => {
+  const { context } = createRuntime(new MockSpreadsheet('Test'));
+  const tenants = [{ tenant_id: 'T-001', name: 'Test' }];
+  const data = {
+    tenant_id: 'T-001',
+    start_date: '2027-01-01',
+    end_date: '2026-01-01',
+    rent_cents: '150000',
+    due_day: '1',
+    status: 'ACTIVE',
+  };
+  const result = context.validateLeaseData_(data, [], tenants);
+  assert.equal(result.valid, false);
+  assert.ok(result.errors.some(e => e.indexOf('before') !== -1));
+});
+
+test('validateLeaseData_ checks tenant reference', () => {
+  const { context } = createRuntime(new MockSpreadsheet('Test'));
+  const data = {
+    tenant_id: 'T-NONEXISTENT',
+    start_date: '2026-01-01',
+    end_date: '2027-01-01',
+    rent_cents: '150000',
+    due_day: '1',
+    status: 'ACTIVE',
+  };
+  const result = context.validateLeaseData_(data, [], []);
+  assert.equal(result.valid, false);
+  assert.ok(result.errors.some(e => e.indexOf('does not exist') !== -1));
+});
+
+test('validateLeaseData_ detects overlapping leases', () => {
+  const { context } = createRuntime(new MockSpreadsheet('Test'));
+  const existing = [
+    { lease_id: 'L-001', tenant_id: 'T-001', start_date: '2026-01-01', end_date: '2027-01-01', status: 'ACTIVE' },
+  ];
+  const tenants = [{ tenant_id: 'T-001', name: 'Test' }];
+  const data = {
+    tenant_id: 'T-001',
+    start_date: '2026-06-01',
+    end_date: '2026-12-01',
+    rent_cents: '150000',
+    due_day: '1',
+    status: 'ACTIVE',
+  };
+  const result = context.validateLeaseData_(data, existing, tenants);
+  assert.equal(result.valid, true); // Valid, but warning about overlap
+  assert.ok(result.warnings.length > 0);
+  assert.ok(result.warnings.some(e => e.indexOf('overlaps') !== -1 || e.indexOf('overlap') !== -1));
+});
+
+test('findConflictingLeases_ finds overlaps correctly', () => {
+  const { context } = createRuntime(new MockSpreadsheet('Test'));
+  const leases = [
+    { lease_id: 'L-001', tenant_id: 'T-001', start_date: '2026-01-01', end_date: '2027-01-01', status: 'ACTIVE' },
+    { lease_id: 'L-002', tenant_id: 'T-001', start_date: '2027-02-01', end_date: '2028-01-31', status: 'ACTIVE' },
+    { lease_id: 'L-003', tenant_id: 'T-002', start_date: '2026-06-01', end_date: '2027-06-01', status: 'ACTIVE' },
+  ];
+  // Should find L-001 as conflicting with mid-2026 overlap
+  const conflicts = context.findConflictingLeases_(leases, 'T-001', '2026-06-01', '2026-12-01', null);
+  assert.equal(conflicts.length, 1);
+  assert.equal(conflicts[0].lease_id, 'L-001');
+});
+
+test('findConflictingLeases_ no overlap for non-overlapping dates', () => {
+  const { context } = createRuntime(new MockSpreadsheet('Test'));
+  const leases = [
+    { lease_id: 'L-001', tenant_id: 'T-001', start_date: '2026-01-01', end_date: '2027-01-01', status: 'ACTIVE' },
+  ];
+  const conflicts = context.findConflictingLeases_(leases, 'T-001', '2027-02-01', '2028-01-31', null);
+  assert.equal(conflicts.length, 0);
+});
+
+test('findConflictingLeases_ excludes own lease on edit', () => {
+  const { context } = createRuntime(new MockSpreadsheet('Test'));
+  const leases = [
+    { lease_id: 'L-001', tenant_id: 'T-001', start_date: '2026-01-01', end_date: '2027-01-01', status: 'ACTIVE' },
+  ];
+  const conflicts = context.findConflictingLeases_(leases, 'T-001', '2026-06-01', '2026-12-01', 'L-001');
+  assert.equal(conflicts.length, 0);
+});
+
+test('findConflictingLeases_ ignores expired leases', () => {
+  const { context } = createRuntime(new MockSpreadsheet('Test'));
+  const leases = [
+    { lease_id: 'L-001', tenant_id: 'T-001', start_date: '2025-01-01', end_date: '2025-12-31', status: 'EXPIRED' },
+  ];
+  const conflicts = context.findConflictingLeases_(leases, 'T-001', '2026-01-01', '2027-01-01', null);
+  assert.equal(conflicts.length, 0);
+});
+
+test('sanitizeHtml_ escapes dangerous characters', () => {
+  const { context } = createRuntime(new MockSpreadsheet('Test'));
+  assert.equal(context.sanitizeHtml_('<script>alert("xss")</script>'),
+    '&lt;script&gt;alert(&quot;xss&quot;)&lt;/script&gt;');
+  assert.equal(context.sanitizeHtml_(''), '');
+  assert.equal(context.sanitizeHtml_(null), '');
+  assert.equal(context.sanitizeHtml_('Normal text'), 'Normal text');
+});
+
+// =====================================================================
+// Tenant CRUD Tests
+// =====================================================================
+
+test('listTenants_ returns empty from empty sheet', () => {
+  const ss = new MockSpreadsheet('Test');
+  const { context } = createRuntime(ss);
+  const result = context.listTenants_({});
+  assert.equal(result.tenants.length, 0);
+  assert.equal(result.totalCount, 0);
+});
+
+test('listTenants_ returns decorated results from populated sheet', () => {
+  const ss = new MockSpreadsheet('Test');
+  const { context } = createRuntime(ss);
+
+  // Populate tenant tab
+  const tenantRows = [
+    {
+      tenant_id: 'T-001', name: 'Test Tenant', first_name: 'Test', last_name: 'Tenant',
+      property: 'DEMO PROP', property_id: 'PROP-WR-01', unit: 'Unit-001',
+      email: 'test@rent-fixture.test', phone_e164: '+14785550101',
+      city: 'Warner Robins', state: 'GA', zip: '31088',
+      active: 'True', email_allowed: 'True', sms_consent: 'True', sms_opt_out: 'False',
+      preferred_channel: 'BOTH', updated_at: '2026-11-19T18:00:00-05:00',
+    },
+  ];
+  populateSheet(context, ss, 'Tenants', tenantRows);
+
+  // Populate properties
+  const propRows = [
+    { property_id: 'PROP-WR-01', property_label: 'DEMO WR Property 01', address_1: 'Fictional', city: 'Warner Robins', state: 'GA', zip: '31088', time_zone: 'America/New_York', owner_id: 'OWN-001', location_is_fictional: 'True' },
+  ];
+  populateSheet(context, ss, 'Properties', propRows);
+
+  const result = context.listTenants_({});
+  assert.equal(result.totalCount, 1);
+  assert.equal(result.tenants[0].name, 'Test Tenant');
+  assert.equal(result.tenants[0].property_id, 'PROP-WR-01');
+  assert.equal(result.tenants[0].active, true);
+  assert.equal(result.tenants[0].leaseCount, 0);
+});
+
+test('listTenants_ filters by active status', () => {
+  const ss = new MockSpreadsheet('Test');
+  const { context } = createRuntime(ss);
+
+  const tenantRows = [
+    { tenant_id: 'T-001', name: 'Active Tenant', property_id: 'P1', active: 'True', email_allowed: 'True', sms_consent: 'True', sms_opt_out: 'False', updated_at: 'now' },
+    { tenant_id: 'T-002', name: 'Inactive Tenant', property_id: 'P1', active: 'False', email_allowed: 'True', sms_consent: 'True', sms_opt_out: 'False', updated_at: 'now' },
+  ];
+  populateSheet(context, ss, 'Tenants', tenantRows);
+
+  const activeOnly = context.listTenants_({ activeOnly: true });
+  assert.equal(activeOnly.totalCount, 1);
+  assert.equal(activeOnly.tenants[0].tenant_id, 'T-001');
+
+  const all = context.listTenants_({ activeOnly: false });
+  assert.equal(all.totalCount, 2);
+});
+
+test('listTenants_ searches by name', () => {
+  const ss = new MockSpreadsheet('Test');
+  const { context } = createRuntime(ss);
+
+  const tenantRows = [
+    { tenant_id: 'T-001', name: 'Alice Johnson', property_id: 'P1', active: 'True', email_allowed: 'True', sms_consent: 'True', sms_opt_out: 'False', updated_at: 'now' },
+    { tenant_id: 'T-002', name: 'Bob Smith', property_id: 'P1', active: 'True', email_allowed: 'True', sms_consent: 'True', sms_opt_out: 'False', updated_at: 'now' },
+  ];
+  populateSheet(context, ss, 'Tenants', tenantRows);
+
+  const result = context.listTenants_({ search: 'alice' });
+  assert.equal(result.totalCount, 1);
+  assert.equal(result.tenants[0].name, 'Alice Johnson');
+});
+
+test('getTenant_ returns null for non-existent', () => {
+  const ss = new MockSpreadsheet('Test');
+  const { context } = createRuntime(ss);
+  const result = context.getTenant_('T-999');
+  assert.equal(result, null);
+});
+
+test('getTenant_ returns decorated tenant', () => {
+  const ss = new MockSpreadsheet('Test');
+  const { context } = createRuntime(ss);
+
+  const tenantRows = [
+    { tenant_id: 'T-001', name: 'Test Tenant', first_name: 'Test', last_name: 'Tenant',
+      property: 'DEMO', property_id: 'PROP-WR-01', unit: 'Unit-001',
+      email: 'test@rent-fixture.test', phone_e164: '+14785550101',
+      city: 'WR', state: 'GA', zip: '31088',
+      active: 'True', email_allowed: 'True', sms_consent: 'True', sms_opt_out: 'False',
+      preferred_channel: 'BOTH', updated_at: 'now' },
+  ];
+  populateSheet(context, ss, 'Tenants', tenantRows);
+
+  const result = context.getTenant_('T-001');
+  assert.ok(result !== null);
+  assert.equal(result.name, 'Test Tenant');
+  assert.equal(result.active, true);
+  assert.ok(Array.isArray(result.leases));
+  assert.ok(Array.isArray(result.activeHolds));
+});
+
+test('saveTenant_ creates new tenant', () => {
+  const ss = new MockSpreadsheet('Test');
+  const { context } = createRuntime(ss);
+  populateSheet(context, ss, 'Tenants', []); // Empty with headers
+
+  const data = {
+    name: 'New Tenant',
+    property_id: 'PROP-WR-01',
+    unit: 'Unit-099',
+    active: 'True',
+    email: 'new@rent-fixture.test',
+    email_allowed: 'True',
+    sms_consent: 'True',
+    sms_opt_out: 'False',
+  };
+
+  const result = context.saveTenant_(data);
+  assert.equal(result.success, true);
+  assert.ok(result.tenant_id !== null);
+  assert.equal(result.isNew, true);
+
+  // Verify tenant was saved to sheet
+  const saved = context.listTenants_({});
+  assert.equal(saved.totalCount, 1);
+  assert.equal(saved.tenants[0].name, 'New Tenant');
+});
+
+test('saveTenant_ updates existing tenant', () => {
+  const ss = new MockSpreadsheet('Test');
+  const { context } = createRuntime(ss);
+
+  const tenantRows = [
+    { tenant_id: 'T-001', name: 'Original Name', first_name: 'Original', last_name: 'Name',
+      property: 'DEMO', property_id: 'PROP-WR-01', unit: 'Unit-001',
+      email: 'old@rent-fixture.test', phone_e164: '',
+      city: '', state: '', zip: '',
+      active: 'True', email_allowed: 'True', sms_consent: 'True', sms_opt_out: 'False',
+      preferred_channel: 'EMAIL', updated_at: 'old' },
+  ];
+  populateSheet(context, ss, 'Tenants', tenantRows);
+
+  const data = {
+    tenant_id: 'T-001',
+    name: 'Updated Name',
+    property_id: 'PROP-WR-01',
+    unit: 'Unit-001',
+    active: 'True',
+    email: 'updated@rent-fixture.test',
+    email_allowed: 'True',
+    sms_consent: 'True',
+    sms_opt_out: 'False',
+  };
+
+  const result = context.saveTenant_(data);
+  assert.equal(result.success, true);
+  assert.equal(result.tenant_id, 'T-001');
+  assert.equal(result.isNew, false);
+});
+
+test('saveTenant_ validates before saving', () => {
+  const ss = new MockSpreadsheet('Test');
+  const { context } = createRuntime(ss);
+
+  const result = context.saveTenant_({ active: 'True' });
+  assert.equal(result.success, false);
+  assert.ok(result.errors.length > 0);
+});
+
+test('deactivateTenant_ sets active to False', () => {
+  const ss = new MockSpreadsheet('Test');
+  const { context } = createRuntime(ss);
+
+  const tenantRows = [
+    { tenant_id: 'T-001', name: 'Active Tenant', property_id: 'P1', active: 'True',
+      email_allowed: 'True', sms_consent: 'True', sms_opt_out: 'False', updated_at: 'now' },
+  ];
+  populateSheet(context, ss, 'Tenants', tenantRows);
+
+  const result = context.deactivateTenant_('T-001', 'Testing deactivation');
+  assert.equal(result.success, true);
+
+  const saved = context.listTenants_({});
+  assert.equal(saved.tenants[0].active, false);
+});
+
+test('deactivateTenant_ throws for invalid ID format', () => {
+  const ss = new MockSpreadsheet('Test');
+  const { context } = createRuntime(ss);
+  assert.throws(() => context.deactivateTenant_('invalid-id', 'test'), /Invalid tenant_id/);
+});
+
+test('deactivateTenant_ returns error for non-existent valid format ID', () => {
+  const ss = new MockSpreadsheet('Test');
+  const { context } = createRuntime(ss);
+  // T-999 passes format check but doesn't exist
+  const result = context.deactivateTenant_('T-999', 'test');
+  assert.equal(result.success, false);
+  assert.ok(result.errors.length > 0);
+});
+
+// =====================================================================
+// Lease CRUD Tests
+// =====================================================================
+
+test('listLeases_ returns empty from empty sheet', () => {
+  const ss = new MockSpreadsheet('Test');
+  const { context } = createRuntime(ss);
+  const result = context.listLeases_({});
+  assert.equal(result.length, 0);
+});
+
+test('listLeases_ returns decorated results', () => {
+  const ss = new MockSpreadsheet('Test');
+  const { context } = createRuntime(ss);
+
+  const tenantRows = [
+    { tenant_id: 'T-001', name: 'Test Tenant', property_id: 'P1', active: 'True',
+      email_allowed: 'True', sms_consent: 'True', sms_opt_out: 'False', updated_at: 'now' },
+  ];
+  populateSheet(context, ss, 'Tenants', tenantRows);
+
+  const leaseRows = [
+    { lease_id: 'L-001', tenant_id: 'T-001', start_date: '2026-01-01', end_date: '2027-01-01',
+      rent_cents: '150000', due_day: '1', status: 'ACTIVE', renewal_status: 'PENDING',
+      superseded_by_lease_id: '', late_fee_policy_id: '', updated_at: 'now' },
+  ];
+  populateSheet(context, ss, 'Leases', leaseRows);
+
+  const result = context.listLeases_({});
+  assert.equal(result.length, 1);
+  assert.equal(result[0].tenant_name, 'Test Tenant');
+  assert.equal(result[0].rent_dollars, '$1500.00');
+  assert.equal(result[0].due_day, 1);
+  assert.equal(result[0].status, 'ACTIVE');
+});
+
+test('listLeases_ filters by status', () => {
+  const ss = new MockSpreadsheet('Test');
+  const { context } = createRuntime(ss);
+
+  const tenantRows = [
+    { tenant_id: 'T-001', name: 'Test', property_id: 'P1', active: 'True', email_allowed: 'True', sms_consent: 'True', sms_opt_out: 'False', updated_at: 'now' },
+  ];
+  populateSheet(context, ss, 'Tenants', tenantRows);
+
+  const leaseRows = [
+    { lease_id: 'L-001', tenant_id: 'T-001', start_date: '2026-01-01', end_date: '2027-01-01', rent_cents: '1000', due_day: '1', status: 'ACTIVE', renewal_status: '', superseded_by_lease_id: '', late_fee_policy_id: '', updated_at: 'now' },
+    { lease_id: 'L-002', tenant_id: 'T-001', start_date: '2025-01-01', end_date: '2025-12-31', rent_cents: '1000', due_day: '1', status: 'EXPIRED', renewal_status: '', superseded_by_lease_id: '', late_fee_policy_id: '', updated_at: 'now' },
+  ];
+  populateSheet(context, ss, 'Leases', leaseRows);
+
+  const active = context.listLeases_({ status: 'ACTIVE' });
+  assert.equal(active.length, 1);
+  assert.equal(active[0].lease_id, 'L-001');
+
+  const expired = context.listLeases_({ status: 'EXPIRED' });
+  assert.equal(expired.length, 1);
+});
+
+test('getLease_ returns null for non-existent', () => {
+  const ss = new MockSpreadsheet('Test');
+  const { context } = createRuntime(ss);
+  const result = context.getLease_('L-999');
+  assert.equal(result, null);
+});
+
+test('getLease_ returns decorated lease', () => {
+  const ss = new MockSpreadsheet('Test');
+  const { context } = createRuntime(ss);
+
+  const tenantRows = [
+    { tenant_id: 'T-001', name: 'Test Tenant', property_id: 'P1', active: 'True', email_allowed: 'True', sms_consent: 'True', sms_opt_out: 'False', updated_at: 'now' },
+  ];
+  populateSheet(context, ss, 'Tenants', tenantRows);
+
+  const leaseRows = [
+    { lease_id: 'L-001', tenant_id: 'T-001', start_date: '2026-01-01', end_date: '2027-01-01',
+      rent_cents: '150000', due_day: '1', status: 'ACTIVE', renewal_status: 'PENDING',
+      superseded_by_lease_id: '', late_fee_policy_id: 'FP-FIX50', updated_at: 'now' },
+  ];
+  populateSheet(context, ss, 'Leases', leaseRows);
+
+  const result = context.getLease_('L-001');
+  assert.ok(result !== null);
+  assert.equal(result.tenant_name, 'Test Tenant');
+  assert.equal(result.rent_cents, 150000);
+  assert.equal(result.status, 'ACTIVE');
+  assert.equal(result.late_fee_policy_id, 'FP-FIX50');
+});
+
+test('saveLease_ creates new lease', () => {
+  const ss = new MockSpreadsheet('Test');
+  const { context } = createRuntime(ss);
+
+  const tenantRows = [
+    { tenant_id: 'T-001', name: 'Test Tenant', property_id: 'P1', active: 'True',
+      email_allowed: 'True', sms_consent: 'True', sms_opt_out: 'False', updated_at: 'now' },
+  ];
+  populateSheet(context, ss, 'Tenants', tenantRows);
+  populateSheet(context, ss, 'Leases', []);
+
+  const data = {
+    tenant_id: 'T-001',
+    start_date: '2027-01-01',
+    end_date: '2027-12-31',
+    rent_cents: '200000',
+    due_day: '1',
+    status: 'ACTIVE',
+  };
+
+  const result = context.saveLease_(data);
+  assert.equal(result.success, true);
+  assert.ok(result.lease_id !== null);
+  assert.equal(result.isNew, true);
+
+  const saved = context.listLeases_({});
+  assert.equal(saved.length, 1);
+  assert.equal(saved[0].rent_dollars, '$2000.00');
+});
+
+test('saveLease_ validates before saving', () => {
+  const ss = new MockSpreadsheet('Test');
+  const { context } = createRuntime(ss);
+  const result = context.saveLease_({});
+  assert.equal(result.success, false);
+  assert.ok(result.errors.length > 0);
+});
+
+test('saveLease_ detects overlapping dates and still saves', () => {
+  const ss = new MockSpreadsheet('Test');
+  const { context } = createRuntime(ss);
+
+  const tenantRows = [
+    { tenant_id: 'T-001', name: 'Test', property_id: 'P1', active: 'True', email_allowed: 'True', sms_consent: 'True', sms_opt_out: 'False', updated_at: 'now' },
+  ];
+  populateSheet(context, ss, 'Tenants', tenantRows);
+
+  const leaseRows = [
+    { lease_id: 'L-001', tenant_id: 'T-001', start_date: '2026-01-01', end_date: '2027-01-01', rent_cents: '150000', due_day: '1', status: 'ACTIVE', renewal_status: '', superseded_by_lease_id: '', late_fee_policy_id: '', updated_at: 'now' },
+  ];
+  populateSheet(context, ss, 'Leases', leaseRows);
+
+  const data = {
+    tenant_id: 'T-001',
+    start_date: '2026-06-01',
+    end_date: '2026-12-31',
+    rent_cents: '150000',
+    due_day: '1',
+    status: 'ACTIVE',
+  };
+
+  const result = context.saveLease_(data);
+  assert.equal(result.success, true);
+  assert.ok(result.warnings.length > 0);
+});
+
+// =====================================================================
+// findActiveLease_ Tests
+// =====================================================================
+
+test('findActiveLease_ returns most recent active lease', () => {
+  const { context } = createRuntime(new MockSpreadsheet('Test'));
+  const leases = [
+    { lease_id: 'L-001', tenant_id: 'T-001', start_date: '2025-01-01', end_date: '2025-12-31', status: 'EXPIRED' },
+    { lease_id: 'L-002', tenant_id: 'T-001', start_date: '2026-01-01', end_date: '2027-01-01', status: 'ACTIVE' },
+    { lease_id: 'L-003', tenant_id: 'T-001', start_date: '2027-02-01', end_date: '2028-01-31', status: 'FUTURE' },
+  ];
+  const result = context.findActiveLease_(leases);
+  assert.ok(result !== null);
+  assert.equal(result.lease_id, 'L-003'); // Most recent start_date
+});
+
+test('findActiveLease_ returns null for no active leases', () => {
+  const { context } = createRuntime(new MockSpreadsheet('Test'));
+  const leases = [
+    { lease_id: 'L-001', tenant_id: 'T-001', start_date: '2025-01-01', end_date: '2025-12-31', status: 'EXPIRED' },
+  ];
+  const result = context.findActiveLease_(leases);
+  assert.equal(result, null);
+});
+
+test('findActiveLease_ returns only lease when one exists', () => {
+  const { context } = createRuntime(new MockSpreadsheet('Test'));
+  const leases = [
+    { lease_id: 'L-001', tenant_id: 'T-001', start_date: '2026-01-01', end_date: '2027-01-01', status: 'ACTIVE' },
+  ];
+  const result = context.findActiveLease_(leases);
+  assert.equal(result.lease_id, 'L-001');
+});
+
+// =====================================================================
+// generateNextId_ Tests
+// =====================================================================
+
+test('generateNextId_ tenant_id generates correct next ID', () => {
+  const { context } = createRuntime(new MockSpreadsheet('Test'));
+  const ids = ['T-001', 'T-002', 'T-050'];
+  const result = context.generateNextId_('tenant_id', ids);
+  assert.equal(result, 'T-051');
+});
+
+test('generateNextId_ lease_id generates correct next ID', () => {
+  const { context } = createRuntime(new MockSpreadsheet('Test'));
+  const ids = ['L-001', 'L-002', 'L-051'];
+  const result = context.generateNextId_('lease_id', ids);
+  assert.equal(result, 'L-052');
+});
+
+test('generateNextId_ handles empty existing IDs', () => {
+  const { context } = createRuntime(new MockSpreadsheet('Test'));
+  const result = context.generateNextId_('tenant_id', []);
+  assert.equal(result, 'T-001');
+});
+
+test('generateNextId_ audit_id generates correct pattern', () => {
+  const { context } = createRuntime(new MockSpreadsheet('Test'));
+  const ids = ['AUD-00001', 'AUD-00002', 'AUD-00199'];
+  const result = context.generateNextId_('audit_id', ids);
+  assert.equal(result, 'AUD-00200');
+});
+
+// =====================================================================
+// formatCents_ Tests
+// =====================================================================
+
+test('formatCents_ formats correctly', () => {
+  const { context } = createRuntime(new MockSpreadsheet('Test'));
+  assert.equal(context.formatCents_(150000), '$1500.00');
+  assert.equal(context.formatCents_(5000), '$50.00');
+  assert.equal(context.formatCents_(99), '$0.99');
+  assert.equal(context.formatCents_(0), '$0.00');
+  assert.equal(context.formatCents_(null), '$0.00');
+});
+
+// =====================================================================
+// Synthetic data integration tests
+// =====================================================================
+
+test('listTenants with synthetic data returns correct counts', () => {
+  const ss = new MockSpreadsheet('Test');
+  const { context } = createRuntime(ss);
+
+  // Load all synthetic data
+  const tenantRows = loadCsvRows('Tenants');
+  const propRows = loadCsvRows('Properties');
+
+  populateSheet(context, ss, 'Tenants', tenantRows);
+  populateSheet(context, ss, 'Properties', propRows);
+
+  const result = context.listTenants_({});
+  assert.equal(result.totalCount, 50);
+  assert.equal(result.allCount, 50);
+
+  // Active only
+  const activeOnly = context.listTenants_({ activeOnly: true });
+  assert.equal(activeOnly.totalCount, 47);
+});
+
+test('listTenants with synthetic data decorates active leases', () => {
+  const ss = new MockSpreadsheet('Test');
+  const { context } = createRuntime(ss);
+
+  const tenantRows = loadCsvRows('Tenants');
+  const leaseRows = loadCsvRows('Leases');
+  const propRows = loadCsvRows('Properties');
+
+  populateSheet(context, ss, 'Tenants', tenantRows);
+  populateSheet(context, ss, 'Leases', leaseRows);
+  populateSheet(context, ss, 'Properties', propRows);
+
+  const result = context.listTenants_({});
+  // T-001 should have active lease
+  const t001 = result.tenants.find(t => t.tenant_id === 'T-001');
+  assert.ok(t001, 'T-001 should exist');
+  assert.ok(t001.leaseCount > 0, 'T-001 should have at least one lease');
+  assert.ok(t001.activeLease !== null, 'T-001 should have an active lease');
+});
+
+test('listLeases with synthetic data returns correct count', () => {
+  const ss = new MockSpreadsheet('Test');
+  const { context } = createRuntime(ss);
+
+  const leaseRows = loadCsvRows('Leases');
+  const tenantRows = loadCsvRows('Tenants');
+
+  populateSheet(context, ss, 'Leases', leaseRows);
+  populateSheet(context, ss, 'Tenants', tenantRows);
+
+  const result = context.listLeases_({});
+  assert.equal(result.length, 51);
+});
+
+test('listLeases filters by tenant', () => {
+  const ss = new MockSpreadsheet('Test');
+  const { context } = createRuntime(ss);
+
+  const leaseRows = loadCsvRows('Leases');
+  const tenantRows = loadCsvRows('Tenants');
+  populateSheet(context, ss, 'Leases', leaseRows);
+  populateSheet(context, ss, 'Tenants', tenantRows);
+
+  const result = context.listLeases_({ tenantId: 'T-001' });
+  assert.equal(result.length, 1);
+  assert.equal(result[0].lease_id, 'L-001');
+});
+
+test('synthetic tenant detail has correct data', () => {
+  const ss = new MockSpreadsheet('Test');
+  const { context } = createRuntime(ss);
+
+  const tenantRows = loadCsvRows('Tenants');
+  const leaseRows = loadCsvRows('Leases');
+  const propRows = loadCsvRows('Properties');
+  const holdRows = loadCsvRows('Holds');
+
+  populateSheet(context, ss, 'Tenants', tenantRows);
+  populateSheet(context, ss, 'Leases', leaseRows);
+  populateSheet(context, ss, 'Properties', propRows);
+  populateSheet(context, ss, 'Holds', holdRows);
+
+  // Check T-001 detail
+  const t1 = context.getTenant_('T-001');
+  assert.ok(t1);
+  assert.equal(t1.name, 'Jordan Example');
+  assert.equal(t1.email, 'tenant001@rent-fixture.test');
+  assert.equal(t1.phone_e164, '+14785550101');
+  assert.equal(t1.active, true);
+
+  // Check T-048 (inactive)
+  const t48 = context.getTenant_('T-048');
+  assert.ok(t48);
+  assert.equal(t48.active, false);
+
+  // T-006 has signed renewal (L-051)
+  const t6 = context.getTenant_('T-006');
+  assert.ok(t6.leases.length >= 2);
+  assert.ok(t6.activeLease !== null);
+});
+// =====================================================================
+// INC-02 remediation: tenant status filter (All / Active / Inactive)
+// =====================================================================
+
+test('listTenants_ supports an explicit inactive-only status', () => {
+  const ss = new MockSpreadsheet('Test');
+  const { context } = createRuntime(ss);
+
+  const tenantRows = [
+    { tenant_id: 'T-001', name: 'Active Tenant', property_id: 'P1', active: 'True', email_allowed: 'True', sms_consent: 'True', sms_opt_out: 'False', updated_at: 'now' },
+    { tenant_id: 'T-002', name: 'Inactive Tenant', property_id: 'P1', active: 'False', email_allowed: 'True', sms_consent: 'True', sms_opt_out: 'False', updated_at: 'now' },
+  ];
+  populateSheet(context, ss, 'Tenants', tenantRows);
+
+  const inactive = context.listTenants_({ activeStatus: 'inactive' });
+  assert.equal(inactive.totalCount, 1);
+  assert.equal(inactive.tenants[0].tenant_id, 'T-002');
+  assert.equal(inactive.activeStatus, 'inactive');
+  assert.equal(inactive.hasActiveOnly, false);
+
+  const active = context.listTenants_({ activeStatus: 'active' });
+  assert.equal(active.totalCount, 1);
+  assert.equal(active.tenants[0].tenant_id, 'T-001');
+  assert.equal(active.activeStatus, 'active');
+  assert.equal(active.hasActiveOnly, true);
+
+  const all = context.listTenants_({ activeStatus: 'all' });
+  assert.equal(all.totalCount, 2);
+  assert.equal(all.activeStatus, 'all');
+});
+
+test('listTenants_ keeps legacy boolean filters working', () => {
+  const ss = new MockSpreadsheet('Test');
+  const { context } = createRuntime(ss);
+
+  populateSheet(context, ss, 'Tenants', [
+    { tenant_id: 'T-001', name: 'Active Tenant', property_id: 'P1', active: 'True', email_allowed: 'True', sms_consent: 'True', sms_opt_out: 'False', updated_at: 'now' },
+    { tenant_id: 'T-002', name: 'Inactive Tenant', property_id: 'P1', active: 'False', email_allowed: 'True', sms_consent: 'True', sms_opt_out: 'False', updated_at: 'now' },
+  ]);
+
+  // activeOnly:false historically meant "no filter", not "inactive only".
+  assert.equal(context.listTenants_({ activeOnly: false }).totalCount, 2);
+  assert.equal(context.listTenants_({ activeOnly: true }).totalCount, 1);
+  assert.equal(context.listTenants_({ inactiveOnly: true }).tenants[0].tenant_id, 'T-002');
+});
+
+test('listTenants_ returns all three inactive synthetic tenants', () => {
+  const ss = new MockSpreadsheet('Test');
+  const { context } = createRuntime(ss);
+  populateSheet(context, ss, 'Tenants', loadCsvRows('Tenants'));
+
+  const inactive = context.listTenants_({ activeStatus: 'inactive' });
+  assert.equal(inactive.totalCount, 3);
+  assert.equal(inactive.allCount, 50);
+  for (const tenant of inactive.tenants) {
+    assert.equal(tenant.active, false, `${tenant.tenant_id} should be inactive`);
+  }
+});
+
+// =====================================================================
+// INC-02 remediation: audit log timestamp display
+// =====================================================================
+
+const AUDIT_SERIAL_NOV_20_NOON_ = (Date.UTC(2026, 10, 20, 12) - Date.UTC(1899, 11, 30)) / 86400000;
+
+function auditRow(auditId, at, extra = {}) {
+  return {
+    audit_id: auditId,
+    at: at,
+    actor: 'owner@foundation.test',
+    action: 'TENANT_UPDATED',
+    entity_type: 'TENANT',
+    entity_id: 'T-001',
+    reason: 'test',
+    before_redacted: '[synthetic]',
+    after_redacted: '[synthetic]',
+    ...extra,
+  };
+}
+
+test('formatAuditTimestamp_ converts a Google Sheets date serial', () => {
+  const { context } = createRuntime(new MockSpreadsheet('Test'));
+  // 46346.5 is 2026-11-20 12:00 in the spreadsheet's wall clock.
+  assert.equal(context.formatAuditTimestamp_(AUDIT_SERIAL_NOV_20_NOON_), '11/20/2026, 12:00 PM');
+  assert.equal(context.formatAuditTimestamp_(String(AUDIT_SERIAL_NOV_20_NOON_)), '11/20/2026, 12:00 PM');
+});
+
+test('formatAuditTimestamp_ converts ISO instants in the configured timezone', () => {
+  const { context } = createRuntime(new MockSpreadsheet('Test'), { timeZone: 'America/New_York' });
+  assert.equal(context.formatAuditTimestamp_('2026-11-20T17:00:00Z'), '11/20/2026, 12:00 PM');
+  assert.equal(context.formatAuditTimestamp_('2026-11-20T12:00:00-05:00'), '11/20/2026, 12:00 PM');
+  assert.equal(context.formatAuditTimestamp_('2026-11-20T17:00:00.000Z'), '11/20/2026, 12:00 PM');
+});
+
+test('formatAuditTimestamp_ uses a different timezone without assuming UTC', () => {
+  const { context } = createRuntime(new MockSpreadsheet('Test'), { timeZone: 'America/Los_Angeles' });
+  assert.equal(context.formatAuditTimestamp_('2026-11-20T17:00:00Z'), '11/20/2026, 9:00 AM');
+  assert.equal(context.formatAuditTimestamp_('2026-11-20T12:00:00-05:00'), '11/20/2026, 9:00 AM');
+});
+
+test('formatAuditTimestamp_ honours APP_TIME_ZONE over the script timezone', () => {
+  const { context } = createRuntime(new MockSpreadsheet('Test'), {
+    timeZone: 'America/New_York',
+    properties: { APP_TIME_ZONE: 'Europe/London' },
+  });
+  // 17:00 UTC is 5:00 PM in London in November (GMT).
+  assert.equal(context.formatAuditTimestamp_('2026-11-20T17:00:00Z'), '11/20/2026, 5:00 PM');
+});
+
+test('formatAuditTimestamp_ treats a naive ISO timestamp as local wall time', () => {
+  const { context } = createRuntime(new MockSpreadsheet('Test'), { timeZone: 'America/New_York' });
+  assert.equal(context.formatAuditTimestamp_('2026-11-20T12:00:00'), '11/20/2026, 12:00 PM');
+  assert.equal(context.formatAuditTimestamp_('2026-11-20'), '11/20/2026, 12:00 AM');
+});
+
+test('formatAuditTimestamp_ handles JavaScript Date values', () => {
+  const { context } = createRuntime(new MockSpreadsheet('Test'), { timeZone: 'America/New_York' });
+  assert.equal(
+    context.formatAuditTimestamp_(new Date('2026-11-20T17:00:00Z')),
+    '11/20/2026, 12:00 PM'
+  );
+});
+
+test('formatAuditTimestamp_ never double-converts an already formatted value', () => {
+  const { context } = createRuntime(new MockSpreadsheet('Test'), { timeZone: 'America/New_York' });
+  assert.equal(context.formatAuditTimestamp_('11/20/2026, 12:00 PM'), '11/20/2026, 12:00 PM');
+  assert.equal(context.formatAuditTimestamp_('11/20/2026'), '11/20/2026');
+});
+
+test('formatAuditTimestamp_ returns a placeholder for missing or invalid values', () => {
+  const { context } = createRuntime(new MockSpreadsheet('Test'));
+  for (const value of [null, undefined, '', '   ', 'not-a-date', {}, [], NaN,
+    new Date('not-a-date'), '2026-02-31T10:00:00', 0, -1, 1e9]) {
+    assert.equal(context.formatAuditTimestamp_(value), '—');
+  }
+});
+
+test('getAuditLog formats mixed timestamps and leaves stored rows unchanged', () => {
+  const ss = new MockSpreadsheet('Test');
+  const { context } = createRuntime(ss, { timeZone: 'America/New_York' });
+
+  populateSheet(context, ss, 'AuditLog', [
+    auditRow('AUD-00001', AUDIT_SERIAL_NOV_20_NOON_),
+    auditRow('AUD-00002', '2026-11-20T17:00:00Z'),
+    auditRow('AUD-00003', new Date('2026-11-20T17:00:00Z')),
+    auditRow('AUD-00004', '11/20/2026, 12:00 PM'),
+    auditRow('AUD-00005', ''),
+    auditRow('AUD-00006', 'not-a-date'),
+  ]);
+
+  const sheet = ss.getSheetByName('AuditLog');
+  const beforeValues = sheet.rows.map(row => row.slice());
+
+  const entries = context.getAuditLog({});
+  assert.equal(entries.length, 6);
+  assert.equal(entries[0].at, '11/20/2026, 12:00 PM');
+  assert.equal(entries[1].at, '11/20/2026, 12:00 PM');
+  assert.equal(entries[2].at, '11/20/2026, 12:00 PM');
+  assert.equal(entries[3].at, '11/20/2026, 12:00 PM');
+  assert.equal(entries[4].at, '—');
+  assert.equal(entries[5].at, '—');
+
+  // Other fields and the stored serial/Date values are untouched.
+  assert.equal(entries[0].action, 'TENANT_UPDATED');
+  assert.equal(entries[1].reason, 'test');
+  assert.deepEqual(sheet.rows, beforeValues);
+  assert.equal(sheet.rows[1][1], AUDIT_SERIAL_NOV_20_NOON_);
+});
+
+test('getAuditLog keeps its limit and action filters after formatting', () => {
+  const ss = new MockSpreadsheet('Test');
+  const { context } = createRuntime(ss);
+
+  populateSheet(context, ss, 'AuditLog', [
+    auditRow('AUD-00001', '2026-11-20T17:00:00Z', { action: 'TENANT_CREATED' }),
+    auditRow('AUD-00002', '2026-11-21T17:00:00Z', { action: 'TENANT_UPDATED' }),
+    auditRow('AUD-00003', '2026-11-22T17:00:00Z', { action: 'TENANT_UPDATED' }),
+  ]);
+
+  const limited = context.getAuditLog({ limit: 2 });
+  assert.deepEqual([...limited.map(e => e.audit_id)], ['AUD-00002', 'AUD-00003']);
+
+  const filtered = context.getAuditLog({ action: 'TENANT_CREATED' });
+  assert.deepEqual([...filtered.map(e => e.audit_id)], ['AUD-00001']);
+  assert.equal(filtered[0].at, '11/20/2026, 12:00 PM');
+});

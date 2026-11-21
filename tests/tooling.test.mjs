@@ -22,7 +22,9 @@ test('both isolated clasp targets upload only the application source', () => {
     assert.equal(result.status, 0, result.stderr);
     assert.deepEqual(JSON.parse(result.stdout).filesToPush.sort(), [
       'src/appsscript.json', 'src/Code.gs', 'src/config/Config.gs',
-      'src/security/Auth.gs', 'src/ui/Index.html',
+      'src/security/Auth.gs', 'src/services/Schema.gs', 'src/services/Storage.gs',
+      'src/services/Import.gs', 'src/services/Backup.gs', 'src/services/DateTime.gs',
+      'src/services/Validation.gs', 'src/services/TenantLease.gs', 'src/ui/Index.html',
     ].sort());
   }
 });
