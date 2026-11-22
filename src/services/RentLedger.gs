@@ -190,10 +190,12 @@ function invalidateReconciliationUnderLock_(periods, reason) {
     next.note = (existing && existing.note ? existing.note + ' | ' : '') +
       'Invalidated ' + now + ': ' + (reason || 'financial change');
 
+    // Row-scoped update: other periods keep their exact stored values and
+    // cell formats. A period with no readiness row gets an OPEN row.
     if (existing) {
-      reconRows[reconRows.indexOf(existing)] = next;
+      updateRowByKey_('Reconciliation', 'rent_period', period, next);
     } else {
-      reconRows.push(next);
+      appendRows_('Reconciliation', [next]);
     }
     reconByPeriod[period] = next;
     revisions[period] = revision;
@@ -204,7 +206,6 @@ function invalidateReconciliationUnderLock_(periods, reason) {
     ));
   }
 
-  setRows_('Reconciliation', reconRows);
   appendAuditEntriesUnderLock_(auditEntries);
 
   return { invalidated: targets, revisions: revisions };
@@ -673,7 +674,7 @@ function reconcilePayment_(paymentId) {
     payment.reconciled_at = now;
     payment.reconciled_by = actor;
 
-    setRows_('Payments', payments);
+    updateRowByKey_('Payments', 'payment_id', paymentId, payment);
 
     var chargeMap = ledgerIndex_(data.Charges || [], 'charge_id');
     var periods = paymentRentPeriods_(paymentId, data.Allocations || [], chargeMap);
@@ -734,11 +735,12 @@ function reversePayment_(paymentId, reason) {
     for (var a = 0; a < allocations.length; a++) {
       if (allocations[a].payment_id === paymentId && allocations[a].status === 'ACTIVE') {
         allocations[a].status = 'REVERSED';
+        updateRowByKey_('Allocations', 'allocation_id',
+          allocations[a].allocation_id, allocations[a]);
       }
     }
 
-    setRows_('Payments', payments);
-    setRows_('Allocations', allocations);
+    updateRowByKey_('Payments', 'payment_id', paymentId, payment);
 
     var invalidation = invalidateReconciliationUnderLock_(
       periods, 'Payment ' + paymentId + ' reversed'
@@ -808,6 +810,8 @@ function replacePayment_(paymentId, payload, reason) {
     for (var a = 0; a < allocations.length; a++) {
       if (allocations[a].payment_id === paymentId && allocations[a].status === 'ACTIVE') {
         allocations[a].status = 'REVERSED';
+        updateRowByKey_('Allocations', 'allocation_id',
+          allocations[a].allocation_id, allocations[a]);
       }
     }
 
@@ -826,10 +830,9 @@ function replacePayment_(paymentId, payload, reason) {
       newPaymentId, check.allocations, charges, existingAllocationIds, actor, now
     );
 
-    payments.push(newPaymentRow);
-    setRows_('Payments', payments);
-    for (var n = 0; n < newAllocationRows.length; n++) {allocations.push(newAllocationRows[n]);}
-    setRows_('Allocations', allocations);
+    updateRowByKey_('Payments', 'payment_id', paymentId, oldPayment);
+    appendRows_('Payments', [newPaymentRow]);
+    appendRows_('Allocations', newAllocationRows);
 
     var newPeriods = [];
     for (var j = 0; j < check.allocations.length; j++) {

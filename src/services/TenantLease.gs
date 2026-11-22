@@ -689,14 +689,16 @@ function appendAuditEntriesUnderLock_(entries) {
     existingIds.push(audits[i].audit_id);
   }
 
+  var newRows = [];
   for (var e = 0; e < entries.length; e++) {
     var auditId = generateNextId_('audit_id', existingIds);
     existingIds.push(auditId);
     entries[e].audit_id = auditId;
-    audits.push(entries[e]);
+    newRows.push(entries[e]);
   }
 
-  setRows_('AuditLog', audits);
+  // Append only the new audit rows; existing history is never rewritten.
+  appendRows_('AuditLog', newRows);
 }
 
 /** Record one audit entry while the caller already holds the lock. */

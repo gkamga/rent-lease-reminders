@@ -77,6 +77,8 @@ export default [
         applyDateOnlyColumnFormats_: 'readonly',
         setRowsUnderLock_: 'readonly',
         appendRowsUnderLock_: 'readonly',
+        findRowNumberByKey_: 'readonly',
+        updateRowByKey_: 'readonly',
         verifyTabHeaders_: 'readonly',
         exportAllTabRows_: 'readonly',
         // INC-01 import

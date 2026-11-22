@@ -269,6 +269,48 @@ function appendRowsUnderLock_(tabName, rows) {
   return withLock_(function () { return appendRows_(tabName, rows); });
 }
 
+// ---- Row-scoped updates (financial mutations) ----
+
+/**
+ * Find the 1-based sheet row number for a primary key value.
+ * Returns -1 when the tab or key is absent.
+ */
+function findRowNumberByKey_(tabName, keyField, key) {
+  var sheet = getSheetByName_(tabName);
+  if (!sheet) {return -1;}
+  var headers = getRowValues_(sheet, 1);
+  var keyIndex = headers.indexOf(keyField);
+  if (keyIndex === -1) {return -1;}
+  var lastRow = sheet.getLastRow();
+  if (lastRow < 2) {return -1;}
+  var values = sheet.getRange(2, keyIndex + 1, lastRow - 1, 1).getValues();
+  for (var i = 0; i < values.length; i++) {
+    if (String(values[i][0]) === String(key)) {return i + 2;}
+  }
+  return -1;
+}
+
+/**
+ * Update exactly one row identified by its primary key, leaving every other
+ * row (and its cell types/formats) untouched. The caller must hold the lock.
+ */
+function updateRowByKey_(tabName, keyField, key, row) {
+  var cols = getAllTabColumns_(tabName);
+  if (!cols) {throw new Error('Unknown tab schema: ' + tabName);}
+  var sheet = ensureTabExists_(tabName, cols);
+  var rowNumber = findRowNumberByKey_(tabName, keyField, key);
+  if (rowNumber === -1) {return false;}
+
+  var normalized = normalizeRowForWrite_(tabName, row);
+  var values = [];
+  for (var c = 0; c < cols.length; c++) {
+    values.push(normalized[cols[c]] !== undefined ? normalized[cols[c]] : '');
+  }
+  applyDateOnlyColumnFormats_(tabName, sheet, rowNumber, 1);
+  sheet.getRange(rowNumber, 1, 1, cols.length).setValues([values]);
+  return true;
+}
+
 // ---- Tab existence / schema verification ----
 
 function verifyTabHeaders_(tabName) {

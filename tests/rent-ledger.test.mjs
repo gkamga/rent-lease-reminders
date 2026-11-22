@@ -994,3 +994,56 @@ test('every financial mutation writes an audit entry', () => {
     assert.ok(actions.includes(action), `missing audit action ${action}`);
   }
 });
+
+test('financial mutations do not rewrite unrelated payment, allocation or audit rows', () => {
+  const {context, ss} = setupMinimal({
+    tenants: [tenantRow(), tenantRow({tenant_id: 'T-002', name: 'Other Tenant'})],
+    leases: [leaseRow(), leaseRow({lease_id: 'L-002', tenant_id: 'T-002'})],
+    charges: [
+      chargeRow(),
+      chargeRow({charge_id: 'C-00002', lease_id: 'L-002', tenant_id: 'T-002', unique_key: 'L-002|2026-12|RENT'}),
+    ],
+    payments: [{
+      payment_id: 'PMT-00001', tenant_id: 'T-002', received_date: '2026-12-02',
+      amount_cents: '5000', reference: 'BASELINE-PAYMENT', status: 'RECONCILED',
+      reconciled_at: '2026-12-02T17:00:00-05:00', reconciled_by: OWNER,
+      reverses_payment_id: '', created_at: '2026-12-02T12:00:00-05:00', note: 'untouched',
+    }],
+    allocations: [{
+      allocation_id: 'AL-00001', payment_id: 'PMT-00001', charge_id: 'C-00002',
+      amount_cents: '5000', status: 'ACTIVE', created_at: '2026-12-02T12:00:00-05:00',
+    }],
+    reconciliation: [
+      reconRow({rent_period: '2026-11', ledger_revision: '9', note: 'November untouched'}),
+      reconRow({rent_period: '2026-12', ledger_revision: '5'}),
+    ],
+    audits: [{
+      audit_id: 'AUD-00001', at: '2026-11-20T12:00:00-05:00', actor: OWNER,
+      action: 'BASELINE', entity_type: 'TEST', entity_id: 'X', reason: 'untouched',
+      before_redacted: '', after_redacted: '',
+    }],
+  });
+
+  const sheetRow = (tab, idField, id) => {
+    const sheet = ss.getSheetByName(tab);
+    const headers = sheet.rows[0];
+    const index = headers.indexOf(idField);
+    return sheet.rows.find((row, rowIndex) => rowIndex > 0 && row[index] === id).slice();
+  };
+
+  const paymentBefore = sheetRow('Payments', 'payment_id', 'PMT-00001');
+  const allocationBefore = sheetRow('Allocations', 'allocation_id', 'AL-00001');
+  const auditBefore = sheetRow('AuditLog', 'audit_id', 'AUD-00001');
+  const novemberBefore = sheetRow('Reconciliation', 'rent_period', '2026-11');
+
+  const recorded = context.recordPayment_(paymentInput());
+  assert.equal(recorded.success, true);
+  assert.equal(context.reconcilePayment_(recorded.payment_id).success, true);
+
+  assert.deepEqual(sheetRow('Payments', 'payment_id', 'PMT-00001'), paymentBefore);
+  assert.deepEqual(sheetRow('Allocations', 'allocation_id', 'AL-00001'), allocationBefore);
+  assert.deepEqual(sheetRow('AuditLog', 'audit_id', 'AUD-00001'), auditBefore);
+  assert.deepEqual(sheetRow('Reconciliation', 'rent_period', '2026-11'), novemberBefore);
+  assert.equal(readTab(context, 'Payments').length, 2);
+  assert.ok(readTab(context, 'AuditLog').length > 1);
+});
