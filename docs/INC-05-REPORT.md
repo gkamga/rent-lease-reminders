@@ -1,6 +1,6 @@
 # INC-05 Report — Dashboard and Operator Review Screens
 
-**Date:** 2026-11-22 · **Version:** `0.0.0-inc05` · **Branch:** `feature/` + `inc-05-dashboard` + `operator-review` · **Baseline:** accepted `main` commit `111d1e3` · **Status:** PR #2 prepared for owner review; merge withheld pending explicit owner approval
+**Date:** 2026-11-22 · **Version:** `0.0.0-inc05` · **Branch:** `feature/` + `inc-05-dashboard` + `operator-review` · **Baseline:** accepted `main` commit `111d1e3` · **Status:** PR #2 updated with the I5-06 correction; merge withheld pending explicit owner approval
 
 ## 1. Outcome summary
 
@@ -12,13 +12,14 @@
 | Navigation into existing payment, fee and reconciliation workflows | **IMPLEMENTED** |
 | Integer-cent calculations and period/lease scoping preserved | **PASS** |
 | Google Sheets date/type coercion handled on every dashboard value | **PASS** |
-| Local regression gate (`npm run check`, re-run on the final tree) | **PASS — 317 Node + 15 Python tests** |
-| Live read-only DEV verification | **PASS — 56 of 56 checks** |
+| Local regression gate (`npm run check`, re-run on the final tree) | **PASS — 322 Node + 15 Python tests** |
+| I5-06 — stored READY period with active blockers | **FIXED — displays REVIEW REQUIRED, explains the stale gate, and lists blockers plus affected tenants; stored row unchanged** |
+| Live read-only DEV verification | **PASS — 56 of 56 full checks on `039f9e2`; 40 of 40 focused I5-06 checks on `b30215b`** |
 | Temporary DEV deployment removed and DEV project source restored | **PASS — 16/16 files; deployments @HEAD, @9, @10 unchanged** |
 | Workbook mutation | **NONE — no backup was required because no mutation was performed** |
 | Diff review for unintended changes, security issues and fixture changes | **PASS — no unintended, security or fixture changes found** |
 | Current-tree re-check before commit (`npm run check`) | **PASS (exit 0)** |
-| INC-05 acceptance | **TECHNICALLY ACCEPTED — PR #2 prepared for owner review; not merged** |
+| INC-05 acceptance | **TECHNICALLY ACCEPTED — PR #2 updated for owner review; not merged** |
 
 No dashboard path writes to the workbook, posts a fee, sends a message, installs a trigger or implements INC-06 scheduling. PRE-01, PRE-04, PRE-05 and D2 remain open.
 
@@ -89,13 +90,13 @@ Final-tree run on 2026-11-22:
 | Command | Result |
 |---|---|
 | `npm run lint` | **PASS** — ESLint + Python syntax (6 files) |
-| `node --test tests/*.test.mjs` | **PASS — 317 tests, 0 failed** |
+| `node --test tests/*.test.mjs` | **PASS — 322 tests, 0 failed** |
 | `python3 -m unittest discover -s tests/python` | **PASS — 15 tests** |
 | `npm run validate:data` | **PASS** — 50 tenants; 194 expected balances unchanged |
 | `npm run security:scan` | **PASS — 94 files; protected fixtures unchanged** |
 | `npm run check` | **PASS (exit 0)** |
 
-**New coverage:** 13 server tests (`tests/dashboard.test.mjs`) and 4 UI tests (`tests/ui.test.mjs`), replacing the prior 300 Node tests with 317.
+**New coverage:** 16 server tests (`tests/dashboard.test.mjs`) and 6 UI tests (`tests/ui.test.mjs`). The original INC-05 commit added 13 server and 4 UI tests; the I5-06 correction added 3 server and 2 UI tests, bringing the Node suite from 317 to 322.
 
 The server suite covers:
 
@@ -114,8 +115,11 @@ The server suite covers:
 13. 60-tenant response and the full 50-tenant synthetic fixture.
 14. Owner-only denial for a non-owner identity.
 15. JSON-safe round-trip of the whole response.
+16. A stored READY period with no blockers remains READY and effective.
+17. A stored READY period with active blockers displays REVIEW REQUIRED, lists affected tenants, and leaves the stored reconciliation row untouched.
+18. The November 2026 synthetic HLD-001 scenario is REVIEW REQUIRED, with T-012 (Jamie Trial) named as the affected tenant.
 
-The UI suite covers the landing page, KPI rendering, tenant filters/search, payment-state badges, exception routing, failure state, and source assertions for accessibility, mobile layout and the absence of mutation RPCs in the dashboard script.
+The UI suite covers the landing page, KPI rendering, tenant filters/search, payment-state badges, exception routing, failure state, and source assertions for accessibility, mobile layout and the absence of mutation RPCs in the dashboard script. The I5-06 tests assert the three readiness presentations: green READY with no blockers, amber REVIEW REQUIRED with an active hold, and a distinguishable OPEN period.
 
 ## 4. Live DEV verification
 
@@ -206,6 +210,28 @@ No deployment URL, script ID, token or workbook ID is recorded in Git.
 | Workbook backup | **Not required** — no mutation was performed |
 | Original DEV deployment @10 | **Unchanged** |
 
+### 4.7 I5-06 correction — focused live smoke on the final code commit
+
+A temporary versioned DEV deployment was created from `b30215b` (the I5-06 correction commit), driven with the owner bearer token in headless Chrome, and removed afterwards. This was a focused re-check of the corrected presentation, not a repeat of the full 56-check INC-05 gate.
+
+| Check | Result |
+|---|---|
+| Versioned deployment page and health | **PASS** — HTTP 200; DEV, dry run, live send/email/SMS disabled |
+| November stored gate | **READY**, revision 91, unchanged before and after the dashboard calls |
+| November displayed status | **REVIEW REQUIRED** — stored status READY, `review_required: true`, `ready: false` |
+| November blocker detail | **HLD-001** for **T-012 (Jamie Trial)**, period scope `2026-11` |
+| November excluded accounts | **T-012 / HLD-001** with the stored dispute reason |
+| November exception queue | **7 items** — the hold, `MONTH_REVIEW_REQUIRED`, and five expiring leases |
+| November rendered badge | **REVIEW REQUIRED · revision 91** in the amber warning style, never green |
+| December displayed status | **READY**, revision 108, no blockers, green badge |
+| December financial totals | **Unchanged** — total due 5,934,500 cents; rent charged 7,003,500; T-001 owes 40,000 rent + 5,000 fee |
+| Stored reconciliation record | **Unchanged** — identical status, blockers and excluded accounts before and after; no mutation RPC was called |
+| Cleanup | **PASS** — deployment deleted (HTTP 200); DEV content restored to 16/16 `main` files with no `Dashboard` file; deployments @HEAD, @9 and @10 remain |
+
+**Result: 40 of 40 focused checks passed.** Sanitized evidence (no deployment URL, script ID, token or workbook ID) is stored outside Git at `~/.rent-lease-reminders-evidence/inc05-i5-06-20261122/`.
+
+Section 4.3 above records the original `039f9e2` live run, where November still showed the stored READY badge. Under the final tree the November presentation is the REVIEW REQUIRED state described here; all financial values in sections 4.1 and 4.3 are unchanged.
+
 ## 5. November READY status with HLD-001 — investigation
 
 The reported state is confirmed. It is a synthetic-fixture seeding artifact, not an application path that "allowed" READY while a hold was active.
@@ -242,23 +268,38 @@ This state is therefore reachable only by direct sheet seeding or manual sheet e
 A read-only local run against the canonical synthetic fixture (`getDashboard_('2026-11', {today: '2026-11-22'})`) produced:
 
 ```text
-readiness.status          READY (stored gate row)      readiness.ready    false
-readiness.revision        91                           writes             0
-readiness.blockers        [ACTIVE_HOLD — HLD-001 blocks 2026-11]
+readiness.status          READY (stored gate row)
+readiness.stored_status   READY
+readiness.display_status  REVIEW REQUIRED
+readiness.review_required true                         readiness.ready    false
+readiness.effective_ready false                        readiness.revision 91
+readiness.blockers        [ACTIVE_HOLD — HLD-001 blocks 2026-11;
+                           affected_tenants: T-012 (Jamie Trial)]
 readiness.excluded_accounts [{tenant_id: T-012, hold_id: HLD-001, scope: 2026-11,
                               reason: "Payment dispute, November only"}]
 holds                     [HLD-001 active, PERIOD scope 2026-11]
-exceptions                ACTIVE_HOLD (HIGH) + 5 × LEASE_EXPIRING (INFO)
-kpis.active_hold_count    1
+exceptions                ACTIVE_HOLD (HIGH) + MONTH_REVIEW_REQUIRED (HIGH)
+                          + 5 × LEASE_EXPIRING (INFO)
+kpis.readiness_status     REVIEW REQUIRED
+kpis.readiness_stored_status READY
+kpis.active_hold_count    1                            writes             0
 ```
 
-The live UI evidence agrees: `ACTIVE HOLDS 1`, `MONTH READINESS READY · rev 91`, the hold table row `HLD-001 … 2026-11 period`, and 6 exception rows.
+The live UI evidence agrees: `ACTIVE HOLDS 1`, an amber `REVIEW REQUIRED · rev 91` badge, a readiness panel that explains the stale READY gate and names T-012, the hold table row `HLD-001 … 2026-11 period`, and 7 exception rows.
 
-**Conclusion:** the dashboard reports both facts accurately and separately — `status` is the stored reconciliation gate, while `ready`, `blockers`, `excluded_accounts`, the active-hold list and the HIGH exception come from the current assessment. The hold is visible and the month is marked as currently blocked. No financial total changes: a hold excludes an account from readiness, not from balances, and the November totals in section 4.3 stand.
+**Conclusion:** the dashboard reports both facts accurately and separately — `status` is the stored reconciliation gate, while `display_status`, `review_required`, `ready`, `blockers`, `affected_tenants`, `excluded_accounts`, the active-hold list and the HIGH exceptions come from the current assessment. The dashboard presents the period as REVIEW REQUIRED rather than green READY. No financial total changes: a hold excludes an account from readiness, not from balances, and the November totals in section 4.3 stand.
 
-### 5.4 Presentation caveat (I5-06)
+### 5.4 Resolution (I5-06)
 
-The green readiness badge and the "Month readiness" card show the stored `status` (READY), while the readiness panel shows `Ready: No` and the blocker list, and the action queue shows the HIGH hold item. Both values are correct, but the badge colour can read as "all clear" at a glance. A future UI clarification could label the badge as the stored gate status or colour it by effective readiness. This was **not changed** in INC-05 so the committed tree remains exactly the tree that passed live verification.
+I5-06 is fixed on the final tree:
+
+- `src/services/Dashboard.gs` derives `display_status`, `review_required` and `effective_ready` from the stored gate plus `computeReconciliationBlockers_`, and enriches each blocker with the `affected_tenants` mapped from its existing payment, charge or hold ids.
+- The header badge, the "Month readiness" card and the readiness panel now use the operational display status. A blocked stored-READY period is amber `REVIEW REQUIRED`; a blocker-free READY period stays green; an OPEN period stays neutral.
+- The readiness panel states that the stored reconciliation status is READY, that current blockers invalidate operational readiness, and that the stored record has not been changed. Each blocker lists its affected tenants.
+- A HIGH `MONTH_REVIEW_REQUIRED` exception joins the operator queue for a blocked stored-READY period.
+- No workbook write, fee posting, hold change, invalidation, notification or new financial calculation was added. The stored Reconciliation row remains READY and is reported as such.
+
+The focused live smoke in section 4.7 passed 40 of 40 checks, including the November HLD-001 scenario.
 
 ### 5.5 Historical totals and period isolation
 
@@ -291,7 +332,7 @@ The green readiness badge and the "Month readiness" card show the stored `status
 | I5-03 | Low | Existing money formatting omits thousands separators (`$70035.00`), consistent with the rest of the application. Cosmetic only; not changed in this increment. |
 | I5-04 | Low | A billable `ACTIVE`/`FUTURE` lease covering the selected period with no rent charge raises a `MISSING_RENT_CHARGE` exception. This is an operational prompt, not a ledger mutation. |
 | I5-05 | Low | A current-period `OPENING_BALANCE` is excluded from total due to match `getOutstandingBalances`; the dashboard raises a data-quality warning so it is visible rather than silently dropped. |
-| I5-06 | Low | When a stored READY row coexists with an active hold (possible only in seeded or hand-edited data), the badge shows the stored READY status while the panel, excluded accounts and action queue show the current blocker. Both facts are correct; a future UI wording tweak could make the distinction clearer. Not changed in INC-05 (see section 5.4). |
+| I5-06 | Low → **Fixed** | When a stored READY row coexists with an active blocker (possible only in seeded or hand-edited data), the dashboard now displays **REVIEW REQUIRED** instead of green READY, explains that the stored READY status is no longer operationally valid, and lists the blockers with their affected tenants. The stored Reconciliation row is unchanged. Verified locally and by the focused live smoke in section 4.7. |
 
 INC-04 defects D2, D4 and D5 remain as recorded in `docs/INC-04-REPORT.md`; INC-05 did not alter them.
 
@@ -299,10 +340,11 @@ INC-04 defects D2, D4 and D5 remain as recorded in `docs/INC-04-REPORT.md`; INC-
 
 ### 8.1 Change set
 
-The branch contains only the INC-05 implementation, tests and documentation:
+The branch contains only the INC-05 implementation, the I5-06 correction, tests and documentation:
 
-- modified: `README.md`, `docs/READINESS-CHECKLIST.md`, `eslint.config.mjs`, `package.json`, `src/Code.gs`, `src/services/LateFee.gs`, `src/services/Reconciliation.gs`, `src/ui/Index.html`, `tests/helpers/apps-script.mjs`, `tests/tooling.test.mjs`, `tests/ui.test.mjs`;
-- added: `src/services/Dashboard.gs`, `tests/dashboard.test.mjs`, `docs/INC-05-PLAN.md`, `docs/INC-05-REPORT.md`.
+- added by the initial INC-05 commit: `src/services/Dashboard.gs`, `tests/dashboard.test.mjs`, `docs/INC-05-PLAN.md`, `docs/INC-05-REPORT.md`;
+- modified by the initial INC-05 commit: `README.md`, `docs/READINESS-CHECKLIST.md`, `eslint.config.mjs`, `package.json`, `src/Code.gs`, `src/services/LateFee.gs`, `src/services/Reconciliation.gs`, `src/ui/Index.html`, `tests/helpers/apps-script.mjs`, `tests/tooling.test.mjs`, `tests/ui.test.mjs`;
+- modified by the I5-06 correction: `src/services/Dashboard.gs`, `src/ui/Index.html`, `tests/dashboard.test.mjs`, `tests/ui.test.mjs`.
 
 No fixture, configuration-secret, deployment or unrelated file is included.
 
@@ -313,9 +355,10 @@ No fixture, configuration-secret, deployment or unrelated file is included.
 | Branch | `feature/` + `inc-05-dashboard` + `operator-review` |
 | Baseline | accepted `main` commit `111d1e3` |
 | Implementation commit | `039f9e2` — *Implement INC-05 dashboard and operator review* |
+| I5-06 correction commit | `b30215b` — *Fix I5-06: show REVIEW REQUIRED for stale READY periods* |
 | Pull request | **[#2](https://github.com/gkamga/rent-lease-reminders/pull/2)** — *INC-05: Owner dashboard and operator review screens* |
 | PR target | `main` |
-| Remote branch matches local | **Yes** — `039f9e2` verified with `git ls-remote` after push |
+| Remote branch matches local | **Yes** — `b30215b` verified with `git ls-remote` after push |
 | Documentation finalization | This report is finalized in a follow-up documentation commit on the same branch |
 | Merge performed | **No** |
 
@@ -334,10 +377,11 @@ No fixture, configuration-secret, deployment or unrelated file is included.
 ## 10. Merge-readiness recommendation
 
 - **Local implementation gate: PASS.**
-- **Live read-only DEV gate: PASS — 56 of 56 checks.**
-- **Current-tree re-check: PASS — 317 Node + 15 Python tests; 94-file security scan.**
+- **Live read-only DEV gate: PASS — 56 of 56 full checks on `039f9e2`, plus 40 of 40 focused I5-06 checks on `b30215b`.**
+- **Current-tree re-check: PASS — 322 Node + 15 Python tests; 94-file security scan.**
 - **Diff, security and fixture-integrity review: PASS.**
-- **November READY/HLD-001 finding: explained — synthetic seed inconsistency, accurately surfaced by the dashboard; no application path allowed it.**
+- **November READY/HLD-001 finding: explained and resolved — the synthetic seed inconsistency is still surfaced, and the dashboard now presents the period as REVIEW REQUIRED while preserving the stored READY row.**
+- **I5-06: FIXED** — no green READY indicator while active blockers exist; blockers and affected tenants are shown; no workbook write or new financial logic.
 - **Recommendation:** INC-05 is technically ready for the owner acceptance gate. The technical recommendation is to approve and merge into `main` after owner review.
 - **Merge remains withheld** until explicit owner approval. PRE-01, PRE-04, PRE-05 and D2 remain open owner decisions and are unchanged by this increment. INC-06 has not been started.
 
