@@ -7,7 +7,7 @@ export const sourceFiles = ['src/config/Config.gs', 'src/security/Auth.gs', 'src
   'src/services/Schema.gs', 'src/services/Storage.gs', 'src/services/Import.gs', 'src/services/Backup.gs',
   'src/services/DateTime.gs', 'src/services/Validation.gs', 'src/services/TenantLease.gs',
   'src/services/LedgerMath.gs', 'src/services/RentLedger.gs',
-  'src/services/LateFee.gs', 'src/services/Reconciliation.gs'];
+  'src/services/LateFee.gs', 'src/services/Reconciliation.gs', 'src/services/Dashboard.gs'];
 export const owner = 'owner@foundation.test';
 
 export function runtime({ properties = {}, active = owner, effective = owner, identityError = false } = {}) {

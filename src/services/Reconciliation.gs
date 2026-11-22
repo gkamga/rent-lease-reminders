@@ -387,10 +387,12 @@ function clearHold_(holdId, reason) {
  * that is neither a period nor a known lease is listed with `scope_kind:
  * 'INVALID'` and reported in `warnings`; it is never guessed into a period.
  */
-function listHolds_(filters) {
-  requireOwner_();
+/**
+ * Build hold rows from an already-read snapshot. The dashboard uses this to
+ * avoid a second workbook read; listHolds_ remains the owner-gated RPC entry.
+ */
+function buildHolds_(data, filters) {
   filters = filters || {};
-  var data = readLedgerSnapshot_();
   var holds = data.Holds || [];
   var tenants = ledgerIndex_(data.Tenants || [], 'tenant_id');
   var leases = data.Leases || [];
@@ -453,4 +455,10 @@ function listHolds_(filters) {
   });
 
   return { holds: rows, totalCount: rows.length, filters: filters, warnings: warnings };
+}
+
+/** List dispute holds, optionally scoped to a period. */
+function listHolds_(filters) {
+  requireOwner_();
+  return buildHolds_(readLedgerSnapshot_(), filters);
 }

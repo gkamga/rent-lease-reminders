@@ -1,0 +1,640 @@
+/**
+ * INC-05 owner dashboard and operator review screen (read-only).
+ *
+ * The dashboard is a composition layer, never a second source of truth. It
+ * reads the workbook snapshot once and derives every card, tenant row and
+ * exception from the existing ledger, late-fee, hold, reconciliation, lease
+ * and run-log services. It performs no mutation and returns only JSON-safe
+ * values, so a Sheets Date in a stored cell can never break the RPC.
+ */
+
+var DASHBOARD_EXPIRING_NEAR_DAYS_ = 60;
+var DASHBOARD_EXPIRING_FAR_DAYS_ = 90;
+var DASHBOARD_PAYMENT_HISTORY_LIMIT_ = 100;
+
+// ---------------------------------------------------------------------------
+// Small pure helpers
+// ---------------------------------------------------------------------------
+
+/** Whole calendar days from one date-only value to another, or null. */
+function daysBetweenDateOnly_(fromDate, toDate) {
+  var fromMs = parseDateOnlyToUtcMs_(fromDate);
+  var toMs = parseDateOnlyToUtcMs_(toDate);
+  if (fromMs === null || toMs === null) {return null;}
+  return Math.round((toMs - fromMs) / 86400000);
+}
+
+function sumObjectValues_(map) {
+  var total = 0;
+  for (var key in map) {
+    if (!Object.prototype.hasOwnProperty.call(map, key)) {continue;}
+    total += parseInt(map[key], 10) || 0;
+  }
+  return total;
+}
+
+function hasOwn_(object, key) {
+  return Object.prototype.hasOwnProperty.call(object, key);
+}
+
+/**
+ * Cash totals for one period, taken from the same per-tenant balances the rest
+ * of the ledger uses. Only POSTED charges and reconciled allocations count.
+ */
+function sumPeriodBalances_(balances, period) {
+  var totals = {
+    rent_charged_cents: 0,
+    rent_allocated_cents: 0,
+    fee_charged_cents: 0,
+    fee_allocated_cents: 0,
+    fee_credits_cents: 0,
+    unpaid_rent_cents: 0,
+    unpaid_fee_cents: 0,
+    opening_charged_cents: 0,
+    opening_allocated_cents: 0,
+    unpaid_opening_cents: 0,
+  };
+  for (var key in balances) {
+    if (!hasOwn_(balances, key)) {continue;}
+    var balance = balances[key];
+    if (balance.rent_period !== period) {continue;}
+    totals.rent_charged_cents += parseInt(balance.rent_charged_cents, 10) || 0;
+    totals.rent_allocated_cents += parseInt(balance.rent_allocated_cents, 10) || 0;
+    totals.fee_charged_cents += parseInt(balance.fee_charged_cents, 10) || 0;
+    totals.fee_allocated_cents += parseInt(balance.fee_allocated_cents, 10) || 0;
+    totals.fee_credits_cents += parseInt(balance.fee_credits_cents, 10) || 0;
+    totals.unpaid_rent_cents += parseInt(balance.unpaid_rent_cents, 10) || 0;
+    totals.unpaid_fee_cents += parseInt(balance.unpaid_fee_cents, 10) || 0;
+    totals.opening_charged_cents += parseInt(balance.opening_charged_cents, 10) || 0;
+    totals.opening_allocated_cents += parseInt(balance.opening_allocated_cents, 10) || 0;
+    totals.unpaid_opening_cents += parseInt(balance.unpaid_opening_cents, 10) || 0;
+  }
+  totals.reconciled_applied_cents = totals.rent_allocated_cents +
+    totals.fee_allocated_cents + totals.opening_allocated_cents;
+  totals.current_due_cents = totals.unpaid_rent_cents + totals.unpaid_fee_cents +
+    totals.unpaid_opening_cents;
+  return totals;
+}
+
+/** Compact, transport-safe payment row for the dashboard history. */
+function dashboardPaymentRow_(payment) {
+  return {
+    payment_id: payment.payment_id,
+    tenant_id: payment.tenant_id,
+    tenant_name: payment.tenant_name || '',
+    received_date: normalizeDateOnlyValue_(payment.received_date),
+    amount_cents: parseInt(payment.amount_cents, 10) || 0,
+    allocated_cents: parseInt(payment.allocated_cents, 10) || 0,
+    unapplied_cents: parseInt(payment.unapplied_cents, 10) || 0,
+    status: payment.status,
+    reference: payment.reference || '',
+    reconciled_at: normalizeTimestampValue_(payment.reconciled_at),
+    periods: (payment.periods || []).slice(),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Tenant rows
+// ---------------------------------------------------------------------------
+
+/**
+ * Build the operator-facing tenant rows. Current-period rent, prior debt,
+ * credits and unreconciled money stay separate; total due follows the same
+ * rule as getOutstandingBalances.
+ */
+function buildDashboardTenantRows_(data, period, outstandingRows, unreconciledPayments) {
+  var balances = computePeriodBalances_(
+    data.Charges || [], data.Payments || [], data.Allocations || []
+  );
+  var unreconciledByTenant = {};
+  for (var p = 0; p < (unreconciledPayments || []).length; p++) {
+    var payment = unreconciledPayments[p];
+    unreconciledByTenant[payment.tenant_id] =
+      (unreconciledByTenant[payment.tenant_id] || 0) + (parseInt(payment.amount_cents, 10) || 0);
+  }
+
+  var rows = [];
+  for (var i = 0; i < (outstandingRows || []).length; i++) {
+    var source = outstandingRows[i];
+    var current = balanceForTenantPeriod_(balances, source.tenant_id, period);
+    var charged = parseInt(current.rent_charged_cents, 10) || 0;
+    var rentApplied = parseInt(current.rent_allocated_cents, 10) || 0;
+    var unpaidRent = parseInt(current.unpaid_rent_cents, 10) || 0;
+    var feeApplied = parseInt(current.fee_allocated_cents, 10) || 0;
+    var openingApplied = parseInt(current.opening_allocated_cents, 10) || 0;
+    var feeUnpaid = parseInt(current.unpaid_fee_cents, 10) || 0;
+    var prior = parseInt(source.prior_balance_cents, 10) || 0;
+    var credit = parseInt(source.unapplied_credit_cents, 10) || 0;
+    var unreconciled = unreconciledByTenant[source.tenant_id] || 0;
+    var totalDue = unpaidRent + feeUnpaid + prior;
+
+    var paymentStatus = 'NO_CHARGE';
+    if (charged > 0) {
+      if (unpaidRent <= 0) {paymentStatus = 'PAID';}
+      else if (rentApplied <= 0) {paymentStatus = 'UNPAID';}
+      else {paymentStatus = 'PARTIAL';}
+    }
+
+    rows.push({
+      tenant_id: source.tenant_id,
+      name: jsonSafeValue_(source.name || ''),
+      property: jsonSafeValue_(source.property || ''),
+      unit: jsonSafeValue_(source.unit || ''),
+      active: source.active === true,
+      current_rent_charged_cents: charged,
+      rent_reconciled_cents: rentApplied,
+      current_rent_unpaid_cents: unpaidRent,
+      current_fee_charged_cents: parseInt(current.fee_charged_cents, 10) || 0,
+      current_fee_applied_cents: feeApplied,
+      current_opening_applied_cents: openingApplied,
+      approved_fee_cents: feeUnpaid,
+      prior_balance_cents: prior,
+      unapplied_credit_cents: credit,
+      unreconciled_payment_cents: unreconciled,
+      total_due_cents: totalDue,
+      net_due_after_credit_cents: Math.max(0, totalDue - credit),
+      reconciled_applied_cents: rentApplied + feeApplied + openingApplied,
+      payment_status: paymentStatus,
+      balance_status: totalDue > 0 ? 'OWING'
+        : (credit > 0 ? 'CREDIT' : (paymentStatus === 'NO_CHARGE' ? 'NO_CHARGE' : 'PAID')),
+      has_prior_debt: prior > 0,
+      has_fee_balance: feeUnpaid > 0,
+      has_unreconciled: unreconciled > 0,
+      has_credit: credit > 0,
+    });
+  }
+
+  rows.sort(function (a, b) {
+    if (a.total_due_cents !== b.total_due_cents) {return b.total_due_cents - a.total_due_cents;}
+    if (a.prior_balance_cents !== b.prior_balance_cents) {
+      return b.prior_balance_cents - a.prior_balance_cents;
+    }
+    if (a.name < b.name) {return -1;}
+    if (a.name > b.name) {return 1;}
+    if (a.tenant_id < b.tenant_id) {return -1;}
+    if (a.tenant_id > b.tenant_id) {return 1;}
+    return 0;
+  });
+  return rows;
+}
+
+// ---------------------------------------------------------------------------
+// Fees, holds and expiring leases
+// ---------------------------------------------------------------------------
+
+function splitFeeCandidates_(candidates) {
+  var result = {
+    proposed: [], posted: [], waived: [],
+    proposed_count: 0, proposed_total_cents: 0,
+    posted_count: 0, posted_total_cents: 0,
+    waived_count: 0,
+  };
+  for (var i = 0; i < (candidates || []).length; i++) {
+    var candidate = candidates[i];
+    var amount = parseInt(candidate.amount_cents, 10) || 0;
+    if (candidate.status === CHARGE_STATUS_PROPOSED_) {
+      result.proposed.push(candidate);
+      result.proposed_count++;
+      result.proposed_total_cents += amount;
+    } else if (candidate.status === CHARGE_STATUS_POSTED_) {
+      result.posted.push(candidate);
+      result.posted_count++;
+      result.posted_total_cents += amount;
+    } else if (candidate.status === CHARGE_STATUS_WAIVED_) {
+      result.waived.push(candidate);
+      result.waived_count++;
+    }
+  }
+  return result;
+}
+
+/** Active leases whose end date falls in the next 60 or 90 property-local days. */
+function buildDashboardExpiringLeases_(leases, tenants, today) {
+  var tenantMap = ledgerIndex_(tenants || [], 'tenant_id');
+  var rows = [];
+  var within60 = 0;
+  var within90 = 0;
+
+  for (var i = 0; i < (leases || []).length; i++) {
+    var lease = leases[i];
+    if (lease.status !== 'ACTIVE') {continue;}
+    var endDate = normalizeDateOnlyValue_(lease.end_date);
+    var days = daysBetweenDateOnly_(today, endDate);
+    if (days === null || days < 0 || days > DASHBOARD_EXPIRING_FAR_DAYS_) {continue;}
+
+    var tenant = tenantMap[lease.tenant_id] || {};
+    var renewalStatus = String(lease.renewal_status || '').trim().toUpperCase();
+    var superseded = String(lease.superseded_by_lease_id || '').trim();
+    rows.push({
+      lease_id: lease.lease_id,
+      tenant_id: lease.tenant_id,
+      tenant_name: jsonSafeValue_(tenant.name || ''),
+      property: jsonSafeValue_(tenant.property || ''),
+      unit: jsonSafeValue_(tenant.unit || ''),
+      end_date: endDate,
+      days_remaining: days,
+      within_60_days: days <= DASHBOARD_EXPIRING_NEAR_DAYS_,
+      renewal_status: lease.renewal_status || '',
+      superseded_by_lease_id: superseded,
+      renewal_action_needed: days <= DASHBOARD_EXPIRING_NEAR_DAYS_ &&
+        renewalStatus !== 'RENEWED' && renewalStatus !== 'SIGNED' && !superseded,
+      rent_cents: parseInt(lease.rent_cents, 10) || 0,
+    });
+    if (days <= DASHBOARD_EXPIRING_NEAR_DAYS_) {within60++;}
+    within90++;
+  }
+
+  rows.sort(function (a, b) {
+    var compared = compareDateOnly_(a.end_date, b.end_date);
+    if (compared !== 0) {return compared;}
+    if (a.lease_id < b.lease_id) {return -1;}
+    if (a.lease_id > b.lease_id) {return 1;}
+    return 0;
+  });
+
+  return {
+    within_60_count: within60,
+    within_90_count: within90,
+    leases: rows,
+  };
+}
+
+/** Latest RunLog row, normalized so a Date-typed cell cannot break the RPC. */
+function latestRunOutcome_(runRows) {
+  var best = null;
+  for (var i = 0; i < (runRows || []).length; i++) {
+    var run = runRows[i];
+    var candidate = {
+      run_id: String(run.run_id || ''),
+      job_name: String(run.job_name || ''),
+      scheduled_for: normalizeDateOnlyValue_(run.scheduled_for),
+      started_at: normalizeTimestampValue_(run.started_at),
+      ended_at: normalizeTimestampValue_(run.ended_at),
+      status: String(run.status || ''),
+      eligible_count: parseInt(run.eligible_count, 10) || 0,
+      sent_count: parseInt(run.sent_count, 10) || 0,
+      held_count: parseInt(run.held_count, 10) || 0,
+      failed_count: parseInt(run.failed_count, 10) || 0,
+      error_summary: jsonSafeValue_(run.error_summary || ''),
+      scheduler_configured: false,
+    };
+    if (!best) {best = candidate; continue;}
+    var byDate = compareDateOnly_(candidate.scheduled_for, best.scheduled_for);
+    if (byDate > 0 ||
+        (byDate === 0 && candidate.started_at > best.started_at) ||
+        (byDate === 0 && candidate.started_at === best.started_at &&
+          candidate.run_id > best.run_id)) {
+      best = candidate;
+    }
+  }
+  return best;
+}
+
+// ---------------------------------------------------------------------------
+// Exception / action queue
+// ---------------------------------------------------------------------------
+
+var DASHBOARD_SEVERITY_RANK_ = { HIGH: 0, MEDIUM: 1, INFO: 2 };
+
+function dashboardException_(type, severity, title, detail, actionPage, extra) {
+  var item = {
+    type: type,
+    severity: severity,
+    title: title,
+    detail: detail,
+    action_page: actionPage,
+  };
+  for (var key in (extra || {})) {
+    if (hasOwn_(extra, key)) {item[key] = extra[key];}
+  }
+  return item;
+}
+
+function buildDashboardExceptions_(period, data, readiness, unreconciledPayments,
+  feeSplit, holds, expiring) {
+  var exceptions = [];
+  var tenantMap = ledgerIndex_(data.Tenants || [], 'tenant_id');
+
+  // 1. Unreconciled payments touching this period.
+  for (var p = 0; p < (unreconciledPayments || []).length; p++) {
+    var payment = unreconciledPayments[p];
+    exceptions.push(dashboardException_(
+      'UNRECONCILED_PAYMENT', 'HIGH',
+      'Unreconciled payment ' + payment.payment_id,
+      (payment.tenant_name || payment.tenant_id) + ' · ' + formatCents_(payment.amount_cents) +
+        ' received ' + payment.received_date + ' is not yet trusted as paid',
+      'rent',
+      {
+        payment_id: payment.payment_id, tenant_id: payment.tenant_id,
+        amount_cents: payment.amount_cents, period: period,
+      }
+    ));
+  }
+
+  // 2. Proposed late fees awaiting a landlord decision.
+  for (var f = 0; f < (feeSplit.proposed || []).length; f++) {
+    var fee = feeSplit.proposed[f];
+    exceptions.push(dashboardException_(
+      'PROPOSED_FEE', 'MEDIUM',
+      'Late fee awaiting review ' + fee.charge_id,
+      (fee.tenant_name || fee.tenant_id) + ' · ' + formatCents_(fee.amount_cents) +
+        ' proposed for ' + fee.rent_period,
+      'fees',
+      {
+        charge_id: fee.charge_id, tenant_id: fee.tenant_id,
+        lease_id: fee.lease_id, amount_cents: fee.amount_cents, period: period,
+      }
+    ));
+  }
+
+  // 3. Active dispute holds covering the period.
+  for (var h = 0; h < (holds || []).length; h++) {
+    var hold = holds[h];
+    exceptions.push(dashboardException_(
+      'ACTIVE_HOLD', 'HIGH',
+      'Active dispute hold ' + hold.hold_id,
+      (hold.tenant_name || hold.tenant_id) + ' · scope ' +
+        (hold.rent_period_or_lease_id || '—') + ' · ' + (hold.reason || 'Dispute'),
+      'fees',
+      {
+        hold_id: hold.hold_id, tenant_id: hold.tenant_id,
+        scope: hold.rent_period_or_lease_id, period: period,
+      }
+    ));
+  }
+
+  // 4. Month-level readiness summary (the blocker detail lives in the panel).
+  if (readiness.status !== 'READY') {
+    var types = [];
+    for (var b = 0; b < (readiness.blockers || []).length; b++) {
+      types.push(readiness.blockers[b].type);
+    }
+    exceptions.push(dashboardException_(
+      'MONTH_NOT_READY', 'MEDIUM',
+      period + ' is not READY',
+      (readiness.blockers || []).length + ' blocker(s)' +
+        (types.length ? ': ' + types.join(', ') : ''),
+      'fees',
+      { period: period }
+    ));
+  }
+
+  // 5. Active leases covering the period with no rent charge row.
+  var chargedLeaseIds = {};
+  for (var c = 0; c < (data.Charges || []).length; c++) {
+    var charge = data.Charges[c];
+    if (charge.rent_period === period && charge.category === 'RENT') {
+      chargedLeaseIds[charge.lease_id] = true;
+    }
+  }
+  var eligible = eligibleLeasesForPeriod_(data.Leases || [], data.Tenants || [], period);
+  for (var e = 0; e < eligible.length; e++) {
+    var eligibleLease = eligible[e];
+    if (chargedLeaseIds[eligibleLease.lease_id]) {continue;}
+    var tenant = tenantMap[eligibleLease.tenant_id] || {};
+    exceptions.push(dashboardException_(
+      'MISSING_RENT_CHARGE', 'MEDIUM',
+      'No rent charge for ' + eligibleLease.lease_id,
+      (tenant.name || eligibleLease.tenant_id) + ' has an active lease covering ' +
+        period + ' but no rent charge exists',
+      'rent',
+      {
+        lease_id: eligibleLease.lease_id, tenant_id: eligibleLease.tenant_id,
+        period: period,
+      }
+    ));
+  }
+
+  // 6. Leases expiring within 60 days that still need a renewal decision.
+  for (var x = 0; x < (expiring.leases || []).length; x++) {
+    var lease = expiring.leases[x];
+    if (!lease.renewal_action_needed) {continue;}
+    exceptions.push(dashboardException_(
+      'LEASE_EXPIRING', 'INFO',
+      'Lease ' + lease.lease_id + ' expires in ' + lease.days_remaining + ' days',
+      (lease.tenant_name || lease.tenant_id) + ' · ends ' + lease.end_date +
+        ' · renewal ' + (lease.renewal_status || 'not recorded'),
+      'leases',
+      {
+        lease_id: lease.lease_id, tenant_id: lease.tenant_id,
+        end_date: lease.end_date, days_remaining: lease.days_remaining,
+        period: period,
+      }
+    ));
+  }
+
+  // Deterministic order even if the source row order changes.
+  exceptions.sort(function (a, b) {
+    var aRank = DASHBOARD_SEVERITY_RANK_[a.severity];
+    var bRank = DASHBOARD_SEVERITY_RANK_[b.severity];
+    if (aRank !== bRank) {return aRank - bRank;}
+    if (a.type < b.type) {return -1;}
+    if (a.type > b.type) {return 1;}
+    var aId = a.entity_id || a.payment_id || a.charge_id || a.hold_id || a.lease_id || '';
+    var bId = b.entity_id || b.payment_id || b.charge_id || b.hold_id || b.lease_id || '';
+    if (aId < bId) {return -1;}
+    if (aId > bId) {return 1;}
+    return 0;
+  });
+  return exceptions;
+}
+
+// ---------------------------------------------------------------------------
+// Readiness
+// ---------------------------------------------------------------------------
+
+function buildDashboardReadiness_(data, period) {
+  var assessment = computeReconciliationBlockers_(data, period);
+  var status = reconciliationStatusForPeriod_(data.Reconciliation || [], period);
+  var reconRow = null;
+  for (var i = 0; i < (data.Reconciliation || []).length; i++) {
+    if (data.Reconciliation[i].rent_period === period) {
+      reconRow = data.Reconciliation[i];
+      break;
+    }
+  }
+  var revision = reconRow ? (parseInt(reconRow.ledger_revision, 10) || 0) : 0;
+  var markedReadyAt = reconRow ? normalizeTimestampValue_(reconRow.marked_ready_at) : '';
+  return {
+    status: status,
+    ready: assessment.ready,
+    revision: revision,
+    marked_ready_at: markedReadyAt,
+    marked_ready_at_display: markedReadyAt
+      ? formatAuditTimestamp_(markedReadyAt, getConfiguredTimeZone_())
+      : '—',
+    blockers: assessment.blockers,
+    excluded_accounts: assessment.excludedAccounts,
+    pending_fee_review_count: (assessment.blockers || []).reduce(function (count, blocker) {
+      return count + (blocker.type === 'PENDING_FEE_REVIEW' ? (blocker.chargeIds || []).length : 0);
+    }, 0),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Main service
+// ---------------------------------------------------------------------------
+
+function getDashboard_(period, options) {
+  requireOwner_();
+  options = options || {};
+  var targetPeriod = period || currentRentPeriod_();
+  if (!isValidRentPeriod_(targetPeriod)) {
+    return { success: false, period: targetPeriod || null, errors: ['period must be YYYY-MM.'] };
+  }
+
+  var data = readLedgerSnapshot_();
+  var timeZone = getConfiguredTimeZone_();
+  // Tests may inject a date so the 60/90-day windows stay deterministic. The
+  // public RPC never forwards a caller-supplied date.
+  var today = options.today
+    ? normalizeDateOnlyValue_(options.today)
+    : localDateString_(new Date(), timeZone);
+  if (parseDateOnlyToUtcMs_(today) === null) {today = localDateString_(new Date(), timeZone);}
+  var charges = data.Charges || [];
+  var payments = data.Payments || [];
+  var allocations = data.Allocations || [];
+  var tenants = data.Tenants || [];
+
+  var balances = computePeriodBalances_(charges, payments, allocations);
+  var prior = computePriorBalances_(balances, targetPeriod);
+  var credits = computeUnappliedCreditsByTenant_(payments, allocations);
+  var balanceTotals = sumPeriodBalances_(balances, targetPeriod);
+
+  var outstandingRows = buildOutstandingRows_(data, targetPeriod);
+  var periodPayments = buildPaymentList_(data, { period: targetPeriod });
+  var unreconciledPayments = [];
+  var unreconciledAllocatedToPeriod = 0;
+  var unreconciledUnapplied = 0;
+  for (var p = 0; p < periodPayments.length; p++) {
+    var payment = periodPayments[p];
+    if (payment.status !== PAYMENT_STATUS_UNRECONCILED_) {continue;}
+    unreconciledPayments.push(payment);
+    unreconciledUnapplied += parseInt(payment.unapplied_cents, 10) || 0;
+    for (var a = 0; a < (payment.allocations || []).length; a++) {
+      var allocation = payment.allocations[a];
+      if (allocation.status === 'ACTIVE' && allocation.rent_period === targetPeriod) {
+        unreconciledAllocatedToPeriod += parseInt(allocation.amount_cents, 10) || 0;
+      }
+    }
+  }
+
+  var tenantRows = buildDashboardTenantRows_(
+    data, targetPeriod, outstandingRows, unreconciledPayments
+  );
+  var holdsResult = buildHolds_(data, { period: targetPeriod, activeOnly: true });
+  var feeCandidates = buildLateFeeCandidates_(data, { period: targetPeriod });
+  var feeSplit = splitFeeCandidates_(feeCandidates.candidates || []);
+  var expiring = buildDashboardExpiringLeases_(data.Leases || [], tenants, today);
+  var readiness = buildDashboardReadiness_(data, targetPeriod);
+  var latestRun = latestRunOutcome_(data.RunLog || []);
+  var exceptions = buildDashboardExceptions_(
+    targetPeriod, data, readiness, unreconciledPayments, feeSplit,
+    holdsResult.holds || [], expiring
+  );
+
+  var priorTotal = sumObjectValues_(prior);
+  var creditTotal = sumObjectValues_(credits);
+  // Match getOutstandingBalances exactly: a current-period OPENING_BALANCE is
+  // reported as a data-quality warning below rather than silently added to a
+  // total the rest of the ledger does not use.
+  var totalDue = balanceTotals.unpaid_rent_cents + balanceTotals.unpaid_fee_cents +
+    priorTotal;
+
+  var tenantsWithBalance = 0;
+  var tenantsPaidInFull = 0;
+  var activeTenantCount = 0;
+  var tenantRowDueTotal = 0;
+  for (var t = 0; t < tenantRows.length; t++) {
+    var row = tenantRows[t];
+    tenantRowDueTotal += row.total_due_cents;
+    if (row.total_due_cents > 0) {tenantsWithBalance++;}
+    if (row.total_due_cents === 0 && row.payment_status === 'PAID') {tenantsPaidInFull++;}
+    if (row.active) {activeTenantCount++;}
+  }
+
+  var dataQuality = [];
+  if (balanceTotals.unpaid_opening_cents !== 0) {
+    dataQuality.push(
+      'A current-period opening balance of ' + balanceTotals.unpaid_opening_cents +
+      ' cents is not included in total due, matching getOutstandingBalances; review the ' +
+      'imported opening balance for ' + targetPeriod + '.'
+    );
+  }
+  if (tenantRowDueTotal !== totalDue) {
+    dataQuality.push(
+      'Tenant listing total (' + tenantRowDueTotal + ' cents) differs from ledger total (' +
+      totalDue + ' cents). A charge may reference a missing tenant row.'
+    );
+  }
+  if (holdsResult.warnings && holdsResult.warnings.length > 0) {
+    for (var w = 0; w < holdsResult.warnings.length; w++) {
+      dataQuality.push('Hold ' + holdsResult.warnings[w].hold_id + ': ' +
+        holdsResult.warnings[w].detail);
+    }
+  }
+
+  var paymentHistory = [];
+  var historyLimit = Math.min(periodPayments.length, DASHBOARD_PAYMENT_HISTORY_LIMIT_);
+  for (var h = 0; h < historyLimit; h++) {
+    paymentHistory.push(dashboardPaymentRow_(periodPayments[h]));
+  }
+
+  return {
+    success: true,
+    period: targetPeriod,
+    generated_at: ledgerNowIso_(),
+    today: today,
+    property_time_zone: timeZone,
+    readiness: readiness,
+    kpis: {
+      rent_charged_cents: balanceTotals.rent_charged_cents,
+      reconciled_payments_applied_cents: balanceTotals.reconciled_applied_cents,
+      current_unpaid_rent_cents: balanceTotals.unpaid_rent_cents,
+      approved_unpaid_fee_cents: balanceTotals.unpaid_fee_cents,
+      prior_balance_cents: priorTotal,
+      current_opening_balance_cents: balanceTotals.unpaid_opening_cents,
+      unapplied_credit_cents: creditTotal,
+      total_due_cents: totalDue,
+      net_due_after_credit_cents: Math.max(0, totalDue - creditTotal),
+      unreconciled_payment_cents: unreconciledPayments.reduce(function (sum, item) {
+        return sum + (parseInt(item.amount_cents, 10) || 0);
+      }, 0),
+      unreconciled_payment_count: unreconciledPayments.length,
+      unreconciled_allocated_to_period_cents: unreconciledAllocatedToPeriod,
+      unreconciled_unapplied_cents: unreconciledUnapplied,
+      proposed_fee_count: feeSplit.proposed_count,
+      proposed_fee_cents: feeSplit.proposed_total_cents,
+      posted_fee_count: feeSplit.posted_count,
+      posted_fee_cents: feeSplit.posted_total_cents,
+      waived_fee_count: feeSplit.waived_count,
+      active_hold_count: (holdsResult.holds || []).length,
+      expiring_lease_count_60: expiring.within_60_count,
+      expiring_lease_count_90: expiring.within_90_count,
+      tenant_count: tenantRows.length,
+      active_tenant_count: activeTenantCount,
+      tenants_with_balance_count: tenantsWithBalance,
+      tenants_paid_in_full_count: tenantsPaidInFull,
+      readiness_status: readiness.status,
+      readiness_revision: readiness.revision,
+    },
+    tenants: tenantRows,
+    payments: paymentHistory,
+    payment_history_total_count: periodPayments.length,
+    holds: holdsResult.holds || [],
+    fees: feeSplit,
+    expiring_leases: expiring,
+    latest_run: latestRun,
+    exceptions: exceptions,
+    summary: {
+      tenant_count: tenantRows.length,
+      active_tenant_count: activeTenantCount,
+      tenants_with_balance_count: tenantsWithBalance,
+      tenants_paid_in_full_count: tenantsPaidInFull,
+      exception_count: exceptions.length,
+      data_quality_warning_count: dataQuality.length,
+    },
+    data_quality_warnings: dataQuality,
+    errors: [],
+  };
+}
