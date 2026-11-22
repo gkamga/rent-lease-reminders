@@ -413,7 +413,9 @@
         <div class="form-grid">
           <div class="form-group full">
             <label for="lf-tenant">Tenant *</label>
-            <select id="lf-tenant"></select>
+            <select id="lf-tenant">
+              <option value="">Select tenant…</option>
+            </select>
           </div>
           <div class="form-group">
             <label for="lf-start">Start Date *</label>
@@ -494,7 +496,11 @@
       // State
       // ============================================================
       var state = {
+        // Tenants currently shown in the table (subject to filters/search).
         tenants: [],
+        // Unfiltered tenant list used by the lease selectors. It is loaded
+        // separately so filtering the table never removes selectable tenants.
+        allTenants: [],
         leases: [],
         properties: [],
         tenantFilter: { search: '', activeStatus: 'active', propertyId: '' },
@@ -624,11 +630,32 @@
           success: function (props) {
             state.properties = props || [];
             populatePropertySelectors();
-            if (callback) callback();
+            if (callback) callback(null);
           },
           failure: function (err) {
             console.error('Failed to load properties:', err);
-            if (callback) callback();
+            if (callback) callback(err);
+          }
+        });
+      }
+
+      /**
+       * Load the unfiltered tenant list used by the lease form and lease
+       * filter. This is intentionally separate from loadTenants(), whose
+       * result is narrowed by the table's active/search filters.
+       */
+      function loadAllTenants(callback) {
+        serverCall('listTenants', [{ activeStatus: 'all' }], {
+          success: function (result) {
+            state.allTenants = (result && result.tenants) ? result.tenants : [];
+            populateTenantSelectors();
+            if (callback) callback(null);
+          },
+          failure: function (err) {
+            // Keep whatever options are already present. Wiping the select
+            // on a transient failure would make lease creation impossible.
+            console.error('Failed to load tenants for lease selectors:', err);
+            if (callback) callback(err);
           }
         });
       }
@@ -653,29 +680,65 @@
           opt.textContent = state.properties[i].property_label;
           filterSel.appendChild(opt);
         }
-
-        // Lease tenant selector
-        loadTenantSelectors();
       }
 
-      function loadTenantSelectors() {
-        var sel = document.getElementById('lf-tenant');
-        sel.innerHTML = '<option value="">Select tenant…</option>';
+      function optionExists(select, value) {
+        for (var i = 0; i < select.options.length; i++) {
+          if (select.options[i].value === value) return true;
+        }
+        return false;
+      }
+
+      function populateTenantSelectors() {
+        var tenantSel = document.getElementById('lf-tenant');
         var leaseFilter = document.getElementById('lease-tenant-filter');
+
+        // Preserve an in-progress edit and the active lease filter across
+        // selector refreshes (for example after a tenant is created).
+        var selectedTenant = tenantSel.value;
+        var selectedFilter = leaseFilter.value;
+
+        tenantSel.innerHTML = '<option value="">Select tenant…</option>';
         leaseFilter.innerHTML = '<option value="">All tenants</option>';
 
-        var tenants = state.tenants || [];
+        var tenants = state.allTenants || [];
         for (var i = 0; i < tenants.length; i++) {
           var opt = document.createElement('option');
           opt.value = tenants[i].tenant_id;
           opt.textContent = tenants[i].name + ' (' + tenants[i].tenant_id + ')';
-          sel.appendChild(opt);
+          tenantSel.appendChild(opt);
 
           var opt2 = document.createElement('option');
           opt2.value = tenants[i].tenant_id;
           opt2.textContent = tenants[i].name + ' (' + tenants[i].tenant_id + ')';
           leaseFilter.appendChild(opt2);
         }
+
+        if (selectedTenant && optionExists(tenantSel, selectedTenant)) {
+          tenantSel.value = selectedTenant;
+        }
+        if (selectedFilter && optionExists(leaseFilter, selectedFilter)) {
+          leaseFilter.value = selectedFilter;
+        }
+      }
+
+      /** Refresh the unfiltered tenant selectors after a tenant change. */
+      function refreshTenantSelectors(callback) {
+        loadAllTenants(callback);
+      }
+
+      /**
+       * Guarantee the lease tenant selector is populated before an edit form
+       * tries to select a tenant. Falls back to one load if init has not
+       * finished yet.
+       */
+      function ensureTenantSelectors(callback) {
+        if (state.allTenants && state.allTenants.length > 0) {
+          populateTenantSelectors();
+          callback();
+          return;
+        }
+        loadAllTenants(function () { callback(); });
       }
 
       // ============================================================
@@ -784,6 +847,8 @@
                 ': ' + result.tenant_id + '</div>';
               closeModal('tenant-modal');
               loadTenants();
+              // A new or renamed tenant must be selectable on the lease form.
+              refreshTenantSelectors();
             } else {
               document.getElementById('tenant-form-errors').textContent =
                 (result.errors || []).join('\n') || 'Save failed.';
@@ -893,6 +958,7 @@
             if (result.success) {
               closeModal('tenant-detail-modal');
               loadTenants();
+              refreshTenantSelectors();
             } else {
               alert((result.errors || []).join('\n'));
             }
@@ -983,22 +1049,19 @@
             success: function (l) {
               if (!l) { alert('Lease not found'); return; }
 
-              var tenantSel = document.getElementById('lf-tenant');
-              for (var i = 0; i < tenantSel.options.length; i++) {
-                if (tenantSel.options[i].value === l.tenant_id) {
-                  tenantSel.value = l.tenant_id;
-                  break;
-                }
-              }
-
-              document.getElementById('lf-start').value = l.start_date;
-              document.getElementById('lf-end').value = l.end_date;
-              document.getElementById('lf-rent').value = l.rent_cents;
-              document.getElementById('lf-dueday').value = l.due_day;
-              document.getElementById('lf-status').value = l.status;
-              document.getElementById('lf-renewal').value = l.renewal_status || '';
-              document.getElementById('lf-fee-policy').value = l.late_fee_policy_id || '';
-              showModal('lease-modal');
+              // Populate the tenant options before selecting the lease's
+              // current tenant, so editing never loses the association.
+              ensureTenantSelectors(function () {
+                document.getElementById('lf-tenant').value = l.tenant_id || '';
+                document.getElementById('lf-start').value = l.start_date;
+                document.getElementById('lf-end').value = l.end_date;
+                document.getElementById('lf-rent').value = l.rent_cents;
+                document.getElementById('lf-dueday').value = l.due_day;
+                document.getElementById('lf-status').value = l.status;
+                document.getElementById('lf-renewal').value = l.renewal_status || '';
+                document.getElementById('lf-fee-policy').value = l.late_fee_policy_id || '';
+                showModal('lease-modal');
+              });
             },
             failure: function (err) {
               alert('Error loading lease: ' + err);
@@ -1006,15 +1069,17 @@
           });
         } else {
           document.getElementById('lease-modal-title').textContent = 'Add Lease';
-          document.getElementById('lf-tenant').value = '';
-          document.getElementById('lf-start').value = '';
-          document.getElementById('lf-end').value = '';
-          document.getElementById('lf-rent').value = '';
-          document.getElementById('lf-dueday').value = '1';
-          document.getElementById('lf-status').value = 'ACTIVE';
-          document.getElementById('lf-renewal').value = '';
-          document.getElementById('lf-fee-policy').value = '';
-          showModal('lease-modal');
+          ensureTenantSelectors(function () {
+            document.getElementById('lf-tenant').value = '';
+            document.getElementById('lf-start').value = '';
+            document.getElementById('lf-end').value = '';
+            document.getElementById('lf-rent').value = '';
+            document.getElementById('lf-dueday').value = '1';
+            document.getElementById('lf-status').value = 'ACTIVE';
+            document.getElementById('lf-renewal').value = '';
+            document.getElementById('lf-fee-policy').value = '';
+            showModal('lease-modal');
+          });
         }
       }
 
@@ -1223,9 +1288,16 @@
       // Init
       // ============================================================
       function init() {
-        loadProperties(function () {
-          loadTenants();
-        });
+        // Fetch properties and the unfiltered tenant list first, then render
+        // the filtered tenant table. This ordering is what guarantees the
+        // lease tenant selector has options before the lease form opens.
+        var pending = 2;
+        function done() {
+          pending--;
+          if (pending === 0) loadTenants();
+        }
+        loadProperties(done);
+        loadAllTenants(done);
       }
 
       // Start loading when page loads

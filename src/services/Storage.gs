@@ -140,7 +140,7 @@ function getRows_(tabName) {
   if (headers.length === 0) {return [];}
 
   var data = sheet.getRange(2, 1, lastRow - 1, headers.length).getValues();
-  return rowsToObjects_(headers, data);
+  return rowsToObjects_(tabName, headers, data);
 }
 
 function getRowValues_(sheet, rowIndex) {
@@ -150,15 +150,23 @@ function getRowValues_(sheet, rowIndex) {
   return row[0] || [];
 }
 
-function rowsToObjects_(headers, dataRows) {
+function rowsToObjects_(tabName, headers, dataRows) {
   var results = [];
   for (var r = 0; r < dataRows.length; r++) {
     var row = dataRows[r];
     var obj = {};
     var hasValues = false;
     for (var c = 0; c < headers.length && c < row.length; c++) {
-      obj[headers[c]] = row[c];
-      if (row[c] !== '' && row[c] !== undefined && row[c] !== null) {
+      var value = row[c];
+      // Sheets may return Date objects even though the app writes strings.
+      // Normalize date-only and timestamp columns back to their canonical
+      // string representation before any caller sees them.
+      if (isDateOnlyColumn_(tabName, headers[c]) ||
+          isTimestampColumn_(tabName, headers[c])) {
+        value = normalizeStoredValue_(tabName, headers[c], value);
+      }
+      obj[headers[c]] = value;
+      if (value !== '' && value !== undefined && value !== null) {
         hasValues = true;
       }
     }
@@ -188,16 +196,23 @@ function setRows_(tabName, rows) {
 
   if (rows.length === 0) {return;}
 
-  // Build data matrix from objects
+  // Build data matrix from objects. Date and timestamp columns are converted
+  // to their canonical string form so Google Sheets cannot reinterpret them
+  // into a different representation.
   var data = [];
   for (var r = 0; r < rows.length; r++) {
+    var normalized = normalizeRowForWrite_(tabName, rows[r]);
     var rowArr = [];
     for (var c = 0; c < cols.length; c++) {
-      rowArr.push(rows[r][cols[c]] !== undefined ? rows[r][cols[c]] : '');
+      rowArr.push(normalized[cols[c]] !== undefined ? normalized[cols[c]] : '');
     }
     data.push(rowArr);
   }
 
+  // Force date-only columns to plain text before writing. Without this,
+  // setValues() parses "yyyy-MM-dd" into a Date and the next read returns a
+  // Date object (the original B-01 failure).
+  applyDateOnlyColumnFormats_(tabName, sheet, 2, data.length);
   sheet.getRange(2, 1, data.length, cols.length).setValues(data);
 }
 
@@ -212,15 +227,36 @@ function appendRows_(tabName, rows) {
 
   var data = [];
   for (var r = 0; r < rows.length; r++) {
+    var normalized = normalizeRowForWrite_(tabName, rows[r]);
     var rowArr = [];
     for (var c = 0; c < cols.length; c++) {
-      rowArr.push(rows[r][cols[c]] !== undefined ? rows[r][cols[c]] : '');
+      rowArr.push(normalized[cols[c]] !== undefined ? normalized[cols[c]] : '');
     }
     data.push(rowArr);
   }
 
   var nextRow = Math.max(sheet.getLastRow(), 1) + 1;
+  applyDateOnlyColumnFormats_(tabName, sheet, nextRow, data.length);
   sheet.getRange(nextRow, 1, data.length, cols.length).setValues(data);
+}
+
+/**
+ * Set date-only columns to plain-text format for the rows about to be written.
+ * This keeps "yyyy-MM-dd" values text so later reads never see a Date object.
+ * Feature-detected so lightweight test doubles remain usable.
+ */
+function applyDateOnlyColumnFormats_(tabName, sheet, startRow, numRows) {
+  var dateColumns = getDateOnlyColumns_(tabName);
+  if (!dateColumns.length || !numRows || numRows < 1) {return;}
+  var cols = getAllTabColumns_(tabName) || [];
+  for (var i = 0; i < dateColumns.length; i++) {
+    var index = cols.indexOf(dateColumns[i]);
+    if (index === -1) {continue;}
+    var range = sheet.getRange(startRow, index + 1, numRows, 1);
+    if (typeof range.setNumberFormat === 'function') {
+      range.setNumberFormat('@');
+    }
+  }
 }
 
 // ---- Lock-protected mutations ----

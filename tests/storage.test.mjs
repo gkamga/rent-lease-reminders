@@ -80,6 +80,13 @@ class MockRange {
   setValues(data) { this.sheet.setValuesAt(this.row, this.col, data); }
   clearContent() {}
   setFontWeight(_w) {}
+  setNumberFormat(format) {
+    this.sheet.numberFormatCalls = this.sheet.numberFormatCalls || [];
+    this.sheet.numberFormatCalls.push({
+      row: this.row, col: this.col, numRows: this.numRows,
+      numCols: this.numCols, format: format,
+    });
+  }
 }
 
 class MockSpreadsheet {
@@ -218,7 +225,7 @@ function createRuntime(currentSs, options = {}) {
   };
 
   const context = vm.createContext(sandbox);
-  const files = ['src/services/Schema.gs', 'src/services/Storage.gs', 'src/services/Import.gs', 'src/services/Backup.gs'];
+  const files = ['src/services/Schema.gs', 'src/services/Storage.gs', 'src/services/Import.gs', 'src/services/Backup.gs', 'src/services/DateTime.gs'];
   for (const file of files) {
     vm.runInContext(readFileSync(join(root, file), 'utf8'), context, { filename: file });
   }
@@ -513,4 +520,105 @@ test('withLock executes the function and releases the lock', () => {
   context.withLock_(() => { executed = true; return 42; });
   assert.equal(executed, true);
   assert.equal(lockState.held, false);
+});
+
+// =====================================================================
+// INC-02 remediation: B-01 storage-boundary normalization
+// =====================================================================
+
+test('B-01: getRows_ normalizes Date cells to date-only and timestamp strings', () => {
+  const ss = new MockSpreadsheet('Test');
+  const { context } = createRuntime(ss);
+
+  populateSheet(context, ss, 'Leases', [{
+    lease_id: 'L-001',
+    tenant_id: 'T-001',
+    start_date: new Date(2027, 0, 1),
+    end_date: new Date(2027, 11, 31),
+    rent_cents: '150000',
+    due_day: '1',
+    status: 'ACTIVE',
+    renewal_status: '',
+    superseded_by_lease_id: '',
+    late_fee_policy_id: '',
+    updated_at: new Date('2026-11-19T23:00:00Z'),
+  }]);
+
+  const rows = context.getRows_('Leases');
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].start_date, '2027-01-01');
+  assert.equal(rows[0].end_date, '2027-12-31');
+  assert.equal(rows[0].updated_at, '2026-11-19T23:00:00.000Z');
+  assert.equal(typeof rows[0].start_date, 'string');
+  assert.equal(typeof rows[0].updated_at, 'string');
+});
+
+test('B-01: setRows_ writes date-only columns as text and leaves sheet values as strings', () => {
+  const ss = new MockSpreadsheet('Test');
+  const { context } = createRuntime(ss);
+  populateSheet(context, ss, 'Leases', []);
+
+  context.setRows_('Leases', [{
+    lease_id: 'L-001',
+    tenant_id: 'T-001',
+    start_date: new Date(2027, 0, 1),
+    end_date: '2027-12-31',
+    rent_cents: '150000',
+    due_day: '1',
+    status: 'ACTIVE',
+    renewal_status: '',
+    superseded_by_lease_id: '',
+    late_fee_policy_id: '',
+    updated_at: new Date('2026-11-19T23:00:00Z'),
+  }]);
+
+  const sheet = ss.getSheetByName('Leases');
+  const headers = sheet.rows[0];
+  assert.equal(sheet.rows[1][headers.indexOf('start_date')], '2027-01-01');
+  assert.equal(sheet.rows[1][headers.indexOf('end_date')], '2027-12-31');
+  assert.equal(sheet.rows[1][headers.indexOf('updated_at')], '2026-11-19T23:00:00.000Z');
+
+  const dateFormats = (sheet.numberFormatCalls || []).filter(call => call.format === '@');
+  assert.equal(dateFormats.length, 2, 'both date-only columns must be forced to text');
+  const formattedCols = dateFormats.map(call => headers[call.col - 1]).sort();
+  assert.deepEqual(formattedCols, ['end_date', 'start_date']);
+});
+
+test('B-01: appendRows_ also normalizes Date values and date-column formats', () => {
+  const ss = new MockSpreadsheet('Test');
+  const { context } = createRuntime(ss);
+  populateSheet(context, ss, 'Leases', []);
+
+  context.appendRows_('Leases', [{
+    lease_id: 'L-001',
+    tenant_id: 'T-001',
+    start_date: new Date(2027, 0, 1),
+    end_date: new Date(2027, 11, 31),
+    rent_cents: '150000',
+    due_day: '1',
+    status: 'ACTIVE',
+    renewal_status: '',
+    superseded_by_lease_id: '',
+    late_fee_policy_id: '',
+    updated_at: '',
+  }]);
+
+  const rows = context.getRows_('Leases');
+  assert.equal(rows[0].start_date, '2027-01-01');
+  assert.equal(rows[0].end_date, '2027-12-31');
+  const sheet = ss.getSheetByName('Leases');
+  assert.ok((sheet.numberFormatCalls || []).some(call => call.format === '@'));
+});
+
+test('B-01: timestamp normalization accepts serials without shifting wall time', () => {
+  const { context } = createRuntime(new MockSpreadsheet('Test'));
+  const serial = (Date.UTC(2026, 10, 20, 12) - Date.UTC(1899, 11, 30)) / 86400000;
+
+  assert.equal(context.normalizeTimestampValue_(serial), '2026-11-20T12:00:00');
+  assert.equal(context.normalizeTimestampValue_(String(serial)), '2026-11-20T12:00:00');
+  assert.equal(
+    context.normalizeTimestampValue_(new Date('2026-11-20T17:00:00Z')),
+    '2026-11-20T17:00:00.000Z'
+  );
+  assert.equal(context.normalizeTimestampValue_('11/20/2026, 12:00 PM'), '11/20/2026, 12:00 PM');
 });

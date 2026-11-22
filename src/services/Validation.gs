@@ -29,20 +29,23 @@ function isValidEmail_(email) {
  */
 function isValidDateRange_(start, end) {
   if (!start || !end) {return false;}
-  var s = new Date(start);
-  var e = new Date(end);
-  if (isNaN(s.getTime()) || isNaN(e.getTime())) {return false;}
+  // Compare calendar dates directly; parsing as Date would let the host
+  // timezone shift midnight to the previous/next day on some runtimes.
+  var s = parseDateOnlyToUtcMs_(start);
+  var e = parseDateOnlyToUtcMs_(end);
+  if (s === null || e === null) {return false;}
   return s < e;
 }
 
 /**
- * Validate a date string is YYYY-MM-DD and represents a real date.
+ * Validate a date is YYYY-MM-DD (or a real Date object) and represents a
+ * real calendar date.
  */
 function isValidDate_(dateStr) {
+  if (isDateObject_(dateStr)) {return !isNaN(dateStr.getTime());}
   if (!dateStr || typeof dateStr !== 'string') {return false;}
   if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {return false;}
-  var d = new Date(dateStr);
-  return !isNaN(d.getTime());
+  return parseDateOnlyToUtcMs_(dateStr) !== null;
 }
 
 /**
@@ -305,8 +308,9 @@ function findDuplicateTenantsByUnit_(tenants, propertyId, unit, excludeId) {
 function findConflictingLeases_(leases, tenantId, startDate, endDate, excludeLeaseId) {
   if (!tenantId || !startDate || !endDate) {return [];}
   var conflicts = [];
-  var newStart = new Date(startDate);
-  var newEnd = new Date(endDate);
+  var newStart = parseDateOnlyToUtcMs_(startDate);
+  var newEnd = parseDateOnlyToUtcMs_(endDate);
+  if (newStart === null || newEnd === null) {return [];}
 
   for (var i = 0; i < leases.length; i++) {
     var l = leases[i];
@@ -314,8 +318,9 @@ function findConflictingLeases_(leases, tenantId, startDate, endDate, excludeLea
     if (excludeLeaseId && l.lease_id === excludeLeaseId) {continue;}
     if (l.status === 'EXPIRED') {continue;} // expired leases don't conflict
 
-    var existingStart = new Date(l.start_date);
-    var existingEnd = new Date(l.end_date);
+    var existingStart = parseDateOnlyToUtcMs_(l.start_date);
+    var existingEnd = parseDateOnlyToUtcMs_(l.end_date);
+    if (existingStart === null || existingEnd === null) {continue;}
 
     // Check overlap: two ranges overlap if one starts before the other ends
     if (newStart <= existingEnd && newEnd >= existingStart) {

@@ -32,6 +32,7 @@ var TAB_SCHEMAS_ = {
     ],
     required: ['tenant_id', 'name', 'property_id', 'active'],
     primaryKey: 'tenant_id',
+    timestampColumns: ['updated_at'],
   },
   Leases: {
     columns: [
@@ -41,6 +42,8 @@ var TAB_SCHEMAS_ = {
     ],
     required: ['lease_id', 'tenant_id', 'start_date', 'end_date', 'rent_cents', 'due_day', 'status'],
     primaryKey: 'lease_id',
+    dateColumns: ['start_date', 'end_date'],
+    timestampColumns: ['updated_at'],
   },
   Charges: {
     columns: [
@@ -51,6 +54,8 @@ var TAB_SCHEMAS_ = {
     required: ['charge_id', 'lease_id', 'tenant_id', 'rent_period', 'category', 'amount_cents', 'status', 'created_at'],
     primaryKey: 'charge_id',
     uniqueKeys: ['unique_key'],
+    dateColumns: ['due_date'],
+    timestampColumns: ['created_at'],
   },
   Payments: {
     columns: [
@@ -60,11 +65,14 @@ var TAB_SCHEMAS_ = {
     ],
     required: ['payment_id', 'tenant_id', 'received_date', 'amount_cents', 'status', 'created_at'],
     primaryKey: 'payment_id',
+    dateColumns: ['received_date'],
+    timestampColumns: ['reconciled_at', 'created_at'],
   },
   Allocations: {
     columns: ['allocation_id', 'payment_id', 'charge_id', 'amount_cents', 'status', 'created_at'],
     required: ['allocation_id', 'payment_id', 'charge_id', 'amount_cents', 'status', 'created_at'],
     primaryKey: 'allocation_id',
+    timestampColumns: ['created_at'],
   },
   FeePolicies: {
     columns: [
@@ -73,6 +81,7 @@ var TAB_SCHEMAS_ = {
     ],
     required: ['policy_id', 'type', 'amount_or_rate'],
     primaryKey: 'policy_id',
+    dateColumns: ['effective_from'],
   },
   Reconciliation: {
     columns: [
@@ -81,6 +90,7 @@ var TAB_SCHEMAS_ = {
     ],
     required: ['rent_period', 'status', 'ledger_revision'],
     primaryKey: 'rent_period',
+    timestampColumns: ['marked_ready_at', 'invalidated_at'],
   },
   Holds: {
     columns: [
@@ -89,6 +99,7 @@ var TAB_SCHEMAS_ = {
     ],
     required: ['hold_id', 'tenant_id', 'reason', 'active', 'created_at'],
     primaryKey: 'hold_id',
+    timestampColumns: ['created_at', 'cleared_at'],
   },
   Templates: {
     columns: [
@@ -107,6 +118,7 @@ var TAB_SCHEMAS_ = {
     ],
     required: ['event_key', 'notice_type', 'status', 'attempted_at'],
     primaryKey: 'event_key',
+    timestampColumns: ['attempted_at', 'updated_at'],
   },
   RunLog: {
     columns: [
@@ -116,6 +128,8 @@ var TAB_SCHEMAS_ = {
     ],
     required: ['run_id', 'job_name', 'scheduled_for', 'started_at', 'status'],
     primaryKey: 'run_id',
+    dateColumns: ['scheduled_for'],
+    timestampColumns: ['started_at', 'ended_at'],
   },
   AuditLog: {
     columns: [
@@ -124,11 +138,13 @@ var TAB_SCHEMAS_ = {
     ],
     required: ['audit_id', 'at', 'actor', 'action', 'entity_type', 'entity_id'],
     primaryKey: 'audit_id',
+    timestampColumns: ['at'],
   },
   Settings: {
     columns: ['key', 'value', 'updated_at', 'updated_by'],
     required: ['key', 'value'],
     primaryKey: 'key',
+    timestampColumns: ['updated_at'],
   },
 };
 
@@ -184,6 +200,32 @@ function getRequiredFields_(name) {
 function getPrimaryKey_(name) {
   var schema = TAB_SCHEMAS_[name];
   return schema ? schema.primaryKey : null;
+}
+
+/**
+ * Date-only columns (calendar dates such as lease start/end). Values are
+ * stored and exchanged as yyyy-MM-dd strings, never as Date objects.
+ */
+function getDateOnlyColumns_(name) {
+  var schema = TAB_SCHEMAS_[name];
+  return schema && schema.dateColumns ? schema.dateColumns.slice() : [];
+}
+
+/**
+ * Timestamp columns (instants or audit times). Values are stored and
+ * exchanged as strings, never as Date objects.
+ */
+function getTimestampColumns_(name) {
+  var schema = TAB_SCHEMAS_[name];
+  return schema && schema.timestampColumns ? schema.timestampColumns.slice() : [];
+}
+
+function isDateOnlyColumn_(name, column) {
+  return getDateOnlyColumns_(name).indexOf(column) !== -1;
+}
+
+function isTimestampColumn_(name, column) {
+  return getTimestampColumns_(name).indexOf(column) !== -1;
 }
 
 // ---- ID validation ----

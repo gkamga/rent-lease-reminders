@@ -109,12 +109,12 @@ function listTenants_(filters) {
         sms_consent: t.sms_consent === 'True' || t.sms_consent === true,
         sms_opt_out: t.sms_opt_out === 'True' || t.sms_opt_out === true,
         preferred_channel: t.preferred_channel || '',
-        updated_at: t.updated_at || '',
+        updated_at: normalizeTimestampValue_(t.updated_at),
         leaseCount: tenantLeases.length,
         activeLease: activeLease ? {
           lease_id: activeLease.lease_id,
-          start_date: activeLease.start_date,
-          end_date: activeLease.end_date,
+          start_date: normalizeDateOnlyValue_(activeLease.start_date),
+          end_date: normalizeDateOnlyValue_(activeLease.end_date),
           rent_cents: activeLease.rent_cents,
           due_day: activeLease.due_day,
           status: activeLease.status,
@@ -351,8 +351,8 @@ function listLeases_(filters) {
       lease_id: l.lease_id,
       tenant_id: l.tenant_id,
       tenant_name: tenantNameMap[l.tenant_id] || '',
-      start_date: l.start_date,
-      end_date: l.end_date,
+      start_date: normalizeDateOnlyValue_(l.start_date),
+      end_date: normalizeDateOnlyValue_(l.end_date),
       rent_cents: parseInt(l.rent_cents, 10) || 0,
       rent_dollars: formatCents_(l.rent_cents),
       due_day: parseInt(l.due_day, 10) || 1,
@@ -360,13 +360,14 @@ function listLeases_(filters) {
       renewal_status: l.renewal_status || '',
       superseded_by_lease_id: l.superseded_by_lease_id || '',
       late_fee_policy_id: l.late_fee_policy_id || '',
-      updated_at: l.updated_at || '',
+      updated_at: normalizeTimestampValue_(l.updated_at),
     });
   }
 
-  // Sort by start_date descending
+  // Sort by start_date descending. compareDateOnly_ accepts Date values as
+  // well as strings, so a stray Date can never break the lease list.
   results.sort(function (a, b) {
-    return (b.start_date || '').localeCompare(a.start_date || '');
+    return compareDateOnly_(b.start_date, a.start_date);
   });
 
   return results;
@@ -402,8 +403,8 @@ function getLease_(leaseId) {
         lease_id: l.lease_id,
         tenant_id: l.tenant_id,
         tenant_name: tenantName,
-        start_date: l.start_date,
-        end_date: l.end_date,
+        start_date: normalizeDateOnlyValue_(l.start_date),
+        end_date: normalizeDateOnlyValue_(l.end_date),
         rent_cents: parseInt(l.rent_cents, 10) || 0,
         rent_dollars: formatCents_(l.rent_cents),
         due_day: parseInt(l.due_day, 10) || 1,
@@ -411,7 +412,7 @@ function getLease_(leaseId) {
         renewal_status: l.renewal_status || '',
         superseded_by_lease_id: l.superseded_by_lease_id || '',
         late_fee_policy_id: l.late_fee_policy_id || '',
-        updated_at: l.updated_at || '',
+        updated_at: normalizeTimestampValue_(l.updated_at),
       };
     }
   }
@@ -513,7 +514,7 @@ function findActiveLease_(leases) {
   for (var i = 0; i < leases.length; i++) {
     var l = leases[i];
     if (l.status === 'ACTIVE' || l.status === 'FUTURE') {
-      if (!best || l.start_date > best.start_date) {
+      if (!best || compareDateOnly_(l.start_date, best.start_date) > 0) {
         best = l;
       }
     }
@@ -571,11 +572,11 @@ function decorateTenant_(tenant, allData) {
     sms_consent: tenant.sms_consent === 'True' || tenant.sms_consent === true,
     sms_opt_out: tenant.sms_opt_out === 'True' || tenant.sms_opt_out === true,
     preferred_channel: tenant.preferred_channel || '',
-    updated_at: tenant.updated_at || '',
+    updated_at: normalizeTimestampValue_(tenant.updated_at),
     leases: tenantLeases.map(function (l) { return {
       lease_id: l.lease_id,
-      start_date: l.start_date,
-      end_date: l.end_date,
+      start_date: normalizeDateOnlyValue_(l.start_date),
+      end_date: normalizeDateOnlyValue_(l.end_date),
       rent_cents: parseInt(l.rent_cents, 10) || 0,
       rent_dollars: formatCents_(l.rent_cents),
       due_day: parseInt(l.due_day, 10) || 1,
@@ -585,8 +586,8 @@ function decorateTenant_(tenant, allData) {
     }; }),
     activeLease: activeLease ? {
       lease_id: activeLease.lease_id,
-      start_date: activeLease.start_date,
-      end_date: activeLease.end_date,
+      start_date: normalizeDateOnlyValue_(activeLease.start_date),
+      end_date: normalizeDateOnlyValue_(activeLease.end_date),
       rent_cents: parseInt(activeLease.rent_cents, 10) || 0,
       rent_dollars: formatCents_(activeLease.rent_cents),
       due_day: parseInt(activeLease.due_day, 10) || 1,
@@ -598,7 +599,7 @@ function decorateTenant_(tenant, allData) {
       hold_id: h.hold_id,
       reason: h.reason,
       rent_period_or_lease_id: h.rent_period_or_lease_id || '',
-      created_at: h.created_at || '',
+      created_at: normalizeTimestampValue_(h.created_at),
     }; }),
     propertyLabel: prop ? prop.property_label : (tenant.property || ''),
   };

@@ -18,6 +18,167 @@ var SHEETS_SERIAL_MIN_ = 1;
 var SHEETS_SERIAL_MAX_ = 2958466; // 9999-12-31
 var SHEETS_SERIAL_EPOCH_MS_ = Date.UTC(1899, 11, 30);
 
+// ---------------------------------------------------------------------
+// Stored-value normalization
+//
+// Google Sheets does not preserve the JavaScript type written by the app:
+// setValues() parses a date-only string such as "2027-01-01" into a real
+// Date, and getValues() then returns that Date object. Every value that
+// crosses the storage boundary therefore goes through these helpers:
+//
+//   date-only columns  -> "yyyy-MM-dd" strings
+//   timestamp columns  -> strings (ISO-8601 or the sheet's wall clock)
+//
+// A Date at local midnight is a Sheets date cell; its local calendar
+// components are the date the user sees. A Date at exact UTC midnight is
+// the ordinary result of parsing "yyyy-MM-dd", so its UTC components are
+// used. Neither path applies a timezone offset to the calendar date.
+// ---------------------------------------------------------------------
+
+function isDateObject_(value) {
+  return Object.prototype.toString.call(value) === '[object Date]';
+}
+
+function pad4_(value) {
+  var text = String(value);
+  while (text.length < 4) {text = '0' + text;}
+  return text;
+}
+
+function dateOnlyFromDateObject_(date) {
+  if (!isDateObject_(date) || isNaN(date.getTime())) {return '';}
+  var utcMidnight = date.getUTCHours() === 0 && date.getUTCMinutes() === 0 &&
+    date.getUTCSeconds() === 0 && date.getUTCMilliseconds() === 0;
+  if (utcMidnight) {
+    return pad4_(date.getUTCFullYear()) + '-' +
+      pad2_(date.getUTCMonth() + 1) + '-' + pad2_(date.getUTCDate());
+  }
+  return pad4_(date.getFullYear()) + '-' +
+    pad2_(date.getMonth() + 1) + '-' + pad2_(date.getDate());
+}
+
+/**
+ * Normalize a value for a date-only column. Returns yyyy-MM-dd or the
+ * original non-date text (so invalid data is surfaced, not silently lost).
+ */
+function normalizeDateOnlyValue_(value) {
+  if (value === null || value === undefined) {return '';}
+  if (isDateObject_(value)) {return dateOnlyFromDateObject_(value);}
+
+  if (typeof value === 'number') {
+    var serialDate = dateFromSheetsSerial_(value);
+    if (!serialDate) {return '';}
+    return pad4_(serialDate.getUTCFullYear()) + '-' +
+      pad2_(serialDate.getUTCMonth() + 1) + '-' + pad2_(serialDate.getUTCDate());
+  }
+
+  if (typeof value !== 'string') {return String(value);}
+  var text = value.trim();
+  if (text === '') {return '';}
+  if (/^\d{4}-\d{2}-\d{2}$/.test(text)) {return text;}
+
+  // An ISO timestamp in a date-only column keeps the calendar date that was
+  // written; converting through a timezone could move it to another day.
+  var isoPrefix = text.match(/^(\d{4}-\d{2}-\d{2})[T ]/);
+  if (isoPrefix) {return isoPrefix[1];}
+
+  if (/^\d+(?:\.\d+)?$/.test(text)) {
+    var numericDate = dateFromSheetsSerial_(parseFloat(text));
+    if (!numericDate) {return text;}
+    return pad4_(numericDate.getUTCFullYear()) + '-' +
+      pad2_(numericDate.getUTCMonth() + 1) + '-' + pad2_(numericDate.getUTCDate());
+  }
+
+  return text;
+}
+
+/** Normalize a value for a timestamp column. Never returns a Date object. */
+function normalizeTimestampValue_(value) {
+  if (value === null || value === undefined) {return '';}
+  if (isDateObject_(value)) {
+    return isNaN(value.getTime()) ? '' : value.toISOString();
+  }
+
+  if (typeof value === 'number') {
+    var serialDate = dateFromSheetsSerial_(value);
+    return serialDate ? formatWallIso_(serialDate) : '';
+  }
+
+  if (typeof value !== 'string') {return String(value);}
+  var text = value.trim();
+  if (text === '') {return '';}
+
+  if (/^\d+(?:\.\d+)?$/.test(text)) {
+    var numericDate = dateFromSheetsSerial_(parseFloat(text));
+    return numericDate ? formatWallIso_(numericDate) : text;
+  }
+
+  // ISO-8601, an already formatted display value, or another text timestamp
+  // is preserved as-is. Dates are normalized at the boundary; text is not
+  // reinterpreted twice.
+  return text;
+}
+
+/** ISO-like wall-clock text without a timezone designator. */
+function formatWallIso_(date) {
+  return date.getUTCFullYear() + '-' + pad2_(date.getUTCMonth() + 1) + '-' +
+    pad2_(date.getUTCDate()) + 'T' + pad2_(date.getUTCHours()) + ':' +
+    pad2_(date.getUTCMinutes()) + ':' + pad2_(date.getUTCSeconds());
+}
+
+/**
+ * Normalize one stored cell according to its schema column type.
+ * Unknown columns are returned unchanged.
+ */
+function normalizeStoredValue_(tabName, column, value) {
+  if (isDateOnlyColumn_(tabName, column)) {return normalizeDateOnlyValue_(value);}
+  if (isTimestampColumn_(tabName, column)) {return normalizeTimestampValue_(value);}
+  return value;
+}
+
+/**
+ * Normalize a row object before writing so the sheet always receives strings
+ * for date and timestamp columns. Returns a shallow copy.
+ */
+function normalizeRowForWrite_(tabName, row) {
+  var normalized = {};
+  for (var key in row) {
+    if (Object.prototype.hasOwnProperty.call(row, key)) {
+      normalized[key] = normalizeStoredValue_(tabName, key, row[key]);
+    }
+  }
+  return normalized;
+}
+
+/** Parse yyyy-MM-dd to a UTC millisecond value, or null if invalid. */
+function parseDateOnlyToUtcMs_(value) {
+  var text = normalizeDateOnlyValue_(value);
+  var match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text);
+  if (!match) {return null;}
+  var year = parseInt(match[1], 10);
+  var month = parseInt(match[2], 10);
+  var day = parseInt(match[3], 10);
+  var ms = Date.UTC(year, month - 1, day);
+  var date = new Date(ms);
+  if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 ||
+      date.getUTCDate() !== day) {
+    return null;
+  }
+  return ms;
+}
+
+/** Compare two date-only values without relying on string-only inputs. */
+function compareDateOnly_(left, right) {
+  var leftMs = parseDateOnlyToUtcMs_(left);
+  var rightMs = parseDateOnlyToUtcMs_(right);
+  if (leftMs === null && rightMs === null) {return 0;}
+  if (leftMs === null) {return -1;}
+  if (rightMs === null) {return 1;}
+  if (leftMs < rightMs) {return -1;}
+  if (leftMs > rightMs) {return 1;}
+  return 0;
+}
+
 /** True when the value is an IANA timezone supported by the runtime. */
 function isValidTimeZone_(timeZone) {
   if (typeof timeZone !== 'string' || timeZone === '') {return false;}

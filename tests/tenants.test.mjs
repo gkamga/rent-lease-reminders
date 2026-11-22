@@ -1231,3 +1231,235 @@ test('getAuditLog keeps its limit and action filters after formatting', () => {
   assert.deepEqual([...filtered.map(e => e.audit_id)], ['AUD-00001']);
   assert.equal(filtered[0].at, '11/20/2026, 12:00 PM');
 });
+
+// =====================================================================
+// INC-02 remediation: B-01 Date-object regression tests
+//
+// These use native Date objects, which is what Google Sheets returns when a
+// date-formatted cell is read. String-only mocks are what let B-01 escape.
+// =====================================================================
+
+/** A Sheets date cell reads back as local midnight in the script timezone. */
+function sheetDate(year, monthIndex, day) {
+  return new Date(year, monthIndex, day);
+}
+
+function leaseRowWithDates(leaseId, tenantId, startDate, endDate, extra = {}) {
+  return {
+    lease_id: leaseId,
+    tenant_id: tenantId,
+    start_date: startDate,
+    end_date: endDate,
+    rent_cents: '150000',
+    due_day: '1',
+    status: 'ACTIVE',
+    renewal_status: '',
+    superseded_by_lease_id: '',
+    late_fee_policy_id: '',
+    updated_at: '2026-11-19T18:00:00-05:00',
+    ...extra,
+  };
+}
+
+/**
+ * Simulate Google Sheets parsing date-only strings back into Date cells after
+ * a write. This is exactly what happened in the live B-01 failure.
+ */
+function coerceDateCellsToSheetsDates(ss, tabName, columnNames) {
+  const sheet = ss.getSheetByName(tabName);
+  if (!sheet) { return; }
+  const headers = sheet.rows[0] || [];
+  for (let r = 1; r < sheet.rows.length; r++) {
+    for (const name of columnNames) {
+      const c = headers.indexOf(name);
+      if (c === -1) { continue; }
+      const value = sheet.rows[r][c];
+      if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) { continue; }
+      const [y, m, d] = value.split('-').map(Number);
+      sheet.rows[r][c] = sheetDate(y, m - 1, d);
+    }
+  }
+}
+
+test('B-01: listLeases_ reads and sorts Date-typed start_date/end_date cells', () => {
+  const ss = new MockSpreadsheet('Test');
+  const { context } = createRuntime(ss);
+
+  populateSheet(context, ss, 'Tenants', [
+    { tenant_id: 'T-001', name: 'Tenant One', property_id: 'P1', active: 'True' },
+  ]);
+  populateSheet(context, ss, 'Leases', [
+    leaseRowWithDates('L-001', 'T-001', sheetDate(2026, 0, 1), sheetDate(2027, 0, 20),
+      { updated_at: new Date('2026-11-19T23:00:00Z') }),
+    leaseRowWithDates('L-002', 'T-001', sheetDate(2027, 1, 1), sheetDate(2028, 0, 31)),
+  ]);
+
+  const leases = context.listLeases_({});
+  assert.equal(leases.length, 2);
+  // No TypeError, and every date crosses the RPC boundary as a string.
+  assert.equal(leases[0].lease_id, 'L-002');
+  assert.equal(leases[0].start_date, '2027-02-01');
+  assert.equal(leases[0].end_date, '2028-01-31');
+  assert.equal(leases[1].start_date, '2026-01-01');
+  assert.equal(leases[1].end_date, '2027-01-20');
+  assert.equal(leases[1].updated_at, '2026-11-19T23:00:00.000Z');
+});
+
+test('B-01: getLease_ returns date-only strings for Date-typed cells', () => {
+  const ss = new MockSpreadsheet('Test');
+  const { context } = createRuntime(ss);
+
+  populateSheet(context, ss, 'Tenants', [
+    { tenant_id: 'T-001', name: 'Tenant One', property_id: 'P1', active: 'True' },
+  ]);
+  populateSheet(context, ss, 'Leases', [
+    leaseRowWithDates('L-001', 'T-001', sheetDate(2026, 5, 15), sheetDate(2027, 5, 14)),
+  ]);
+
+  const lease = context.getLease_('L-001');
+  assert.ok(lease);
+  assert.equal(lease.start_date, '2026-06-15');
+  assert.equal(lease.end_date, '2027-06-14');
+  assert.equal(typeof lease.start_date, 'string');
+  assert.equal(typeof lease.end_date, 'string');
+});
+
+test('B-01: listTenants_ and getTenant_ accept Date-typed lease cells', () => {
+  const ss = new MockSpreadsheet('Test');
+  const { context } = createRuntime(ss);
+
+  populateSheet(context, ss, 'Tenants', [
+    { tenant_id: 'T-001', name: 'Tenant One', property_id: 'P1', active: 'True' },
+  ]);
+  populateSheet(context, ss, 'Properties', [
+    { property_id: 'P1', property_label: 'Property One' },
+  ]);
+  populateSheet(context, ss, 'Leases', [
+    leaseRowWithDates('L-001', 'T-001', sheetDate(2026, 0, 1), sheetDate(2027, 0, 20)),
+  ]);
+
+  const listed = context.listTenants_({ activeStatus: 'all' });
+  assert.equal(listed.totalCount, 1);
+  assert.equal(listed.tenants[0].activeLease.start_date, '2026-01-01');
+  assert.equal(listed.tenants[0].activeLease.end_date, '2027-01-20');
+
+  const detail = context.getTenant_('T-001');
+  assert.ok(detail);
+  assert.equal(detail.activeLease.start_date, '2026-01-01');
+  assert.equal(detail.leases[0].start_date, '2026-01-01');
+});
+
+test('B-01: saveLease_ then reread survives Sheets coercing dates to Date cells', () => {
+  const ss = new MockSpreadsheet('Test');
+  const { context } = createRuntime(ss);
+
+  populateSheet(context, ss, 'Tenants', [
+    { tenant_id: 'T-001', name: 'Tenant One', property_id: 'P1', active: 'True' },
+  ]);
+  populateSheet(context, ss, 'Leases', []);
+
+  const saved = context.saveLease_({
+    tenant_id: 'T-001',
+    start_date: '2027-01-01',
+    end_date: '2027-12-31',
+    rent_cents: '200000',
+    due_day: '1',
+    status: 'ACTIVE',
+  });
+  assert.equal(saved.success, true);
+
+  // The write path must have produced text, not Date objects.
+  const sheet = ss.getSheetByName('Leases');
+  const headers = sheet.rows[0];
+  const startCol = headers.indexOf('start_date');
+  assert.equal(typeof sheet.rows[1][startCol], 'string');
+
+  // Now simulate the sheet reinterpreting those cells as dates.
+  coerceDateCellsToSheetsDates(ss, 'Leases', ['start_date', 'end_date']);
+
+  const reread = context.listLeases_({});
+  assert.equal(reread.length, 1);
+  assert.equal(reread[0].start_date, '2027-01-01');
+  assert.equal(reread[0].end_date, '2027-12-31');
+  assert.equal(context.getLease_(saved.lease_id).start_date, '2027-01-01');
+});
+
+test('B-01: tenant CRUD still works after lease dates become Date cells', () => {
+  const ss = new MockSpreadsheet('Test');
+  const { context } = createRuntime(ss);
+
+  populateSheet(context, ss, 'Tenants', [
+    { tenant_id: 'T-001', name: 'Tenant One', property_id: 'P1', active: 'True',
+      email_allowed: 'True', sms_consent: 'True', sms_opt_out: 'False', updated_at: 'now' },
+  ]);
+  populateSheet(context, ss, 'Leases', [
+    leaseRowWithDates('L-001', 'T-001', sheetDate(2026, 0, 1), sheetDate(2027, 0, 20)),
+  ]);
+
+  const result = context.saveTenant_({
+    tenant_id: 'T-001',
+    name: 'Tenant One Updated',
+    property_id: 'P1',
+    active: 'True',
+    email: 'tenant@rent-fixture.test',
+    email_allowed: 'True',
+    sms_consent: 'True',
+    sms_opt_out: 'False',
+  });
+  assert.equal(result.success, true);
+
+  const listed = context.listTenants_({ activeStatus: 'all' });
+  assert.equal(listed.totalCount, 1);
+  assert.equal(listed.tenants[0].name, 'Tenant One Updated');
+  // The lease tab still has Date cells; reads must keep working.
+  assert.equal(context.listLeases_({}).length, 1);
+});
+
+test('B-01: editing a lease with Date inputs writes canonical strings', () => {
+  const ss = new MockSpreadsheet('Test');
+  const { context } = createRuntime(ss);
+
+  populateSheet(context, ss, 'Tenants', [
+    { tenant_id: 'T-001', name: 'Tenant One', property_id: 'P1', active: 'True' },
+  ]);
+  populateSheet(context, ss, 'Leases', [
+    leaseRowWithDates('L-001', 'T-001', sheetDate(2026, 0, 1), sheetDate(2027, 0, 20)),
+  ]);
+
+  const result = context.saveLease_({
+    lease_id: 'L-001',
+    tenant_id: 'T-001',
+    start_date: sheetDate(2026, 2, 1),
+    end_date: sheetDate(2027, 1, 28),
+    rent_cents: '175000',
+    due_day: '1',
+    status: 'ACTIVE',
+  });
+  assert.equal(result.success, true);
+
+  const sheet = ss.getSheetByName('Leases');
+  const headers = sheet.rows[0];
+  assert.equal(sheet.rows[1][headers.indexOf('start_date')], '2026-03-01');
+  assert.equal(sheet.rows[1][headers.indexOf('end_date')], '2027-02-28');
+  assert.equal(context.getLease_('L-001').start_date, '2026-03-01');
+});
+
+test('B-01: date-only normalization preserves the calendar date for Date, serial, and ISO inputs', () => {
+  const { context } = createRuntime(new MockSpreadsheet('Test'));
+
+  assert.equal(context.normalizeDateOnlyValue_(sheetDate(2027, 0, 1)), '2027-01-01');
+  assert.equal(context.normalizeDateOnlyValue_(new Date('2027-01-01T00:00:00Z')), '2027-01-01');
+  assert.equal(context.normalizeDateOnlyValue_('2027-01-01'), '2027-01-01');
+  assert.equal(context.normalizeDateOnlyValue_('2027-01-01T19:00:00-05:00'), '2027-01-01');
+  // The Sheets serial for 2027-01-01 must keep that day, not shift by a zone.
+  const serial = (Date.UTC(2027, 0, 1) - Date.UTC(1899, 11, 30)) / 86400000;
+  assert.equal(context.normalizeDateOnlyValue_(serial), '2027-01-01');
+  assert.equal(context.normalizeDateOnlyValue_(String(serial)), '2027-01-01');
+});
+
+test('B-01: lease sort comparator accepts Date values without throwing', () => {
+  const { context } = createRuntime(new MockSpreadsheet('Test'));
+  assert.ok(context.compareDateOnly_(sheetDate(2027, 0, 1), sheetDate(2026, 0, 1)) > 0);
+  assert.ok(context.compareDateOnly_(sheetDate(2026, 0, 1), sheetDate(2027, 0, 1)) < 0);
+  assert.equal(context.compareDateOnly_('2026-01-01', sheetDate(2026, 0, 1)), 0);
+});
