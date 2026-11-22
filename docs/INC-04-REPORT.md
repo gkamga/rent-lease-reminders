@@ -11,13 +11,13 @@
 | Local regression (lint, **300** Node + **15** Python tests, data validation, security scan) | **PASS** |
 | Isolated live mutation gate (fresh disposable workbook + separate owner-only project, version 6) | **PASS — 14 of 14 requirements** |
 | Original DEV workbook and DEV version 10 | **Unchanged** |
-| INC-04 acceptance | **RECOMMENDED — merge still requires explicit owner approval** |
+| INC-04 acceptance | **TECHNICALLY ACCEPTED — merged to `main` (merge commit `c687a4f`)** |
 
 The `$150` late-fee workflow, approval/waiver/adjustment, duplicate prevention, per-lease unpaid-rent math, historical `$50`/`$75`/percentage policies, the READY/OPEN transitions and — for the first time — **period-scoped dispute holds** all behaved correctly in isolation.
 
 **D6 is fixed.** A period-scoped hold (`YYYY-MM`) is now stored as text, read back canonically, listed and exported, excludes the hold tenant, raises an `ACTIVE_HOLD` blocker and prevents READY for the affected period. It does not affect other periods or other tenants. Releasing it restores eligibility, and lease-scoped holds continue to work.
 
-Do not merge INC-04. Do not start INC-05.
+INC-04 is merged to `main` and technically accepted. Do not start INC-05.
 
 ## 2. D6 root cause and correction
 
@@ -227,4 +227,4 @@ The disposable workbook was created through the DEV app's existing, read-only-on
 - **Isolated live mutation gate: PASS — 14 of 14 requirements.**
 - **Requirement 8 (period-scoped holds): PASS.**
 - **Original DEV environment: unchanged.**
-- **INC-04 is recommended for acceptance.** Do **not** merge to `main` or begin INC-05 without explicit owner approval. PRE-04 (production fee authorization) and PRE-05 (reconciliation sign-off) remain outstanding owner decisions.
+- **INC-04 is technically accepted and merged to `main`** (merge commit `c687a4f`, 2026-11-22). Do **not** begin INC-05. PRE-04 (production fee authorization), PRE-05 (reconciliation sign-off) and D2 (no `$150` policy in DEV) remain outstanding owner decisions.
