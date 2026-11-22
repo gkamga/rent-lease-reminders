@@ -1,6 +1,6 @@
 # INC-05 Report — Dashboard and Operator Review Screens
 
-**Date:** 2026-11-22 · **Version:** `0.0.0-inc05` · **Branch:** `feature/` + `inc-05-dashboard` + `operator-review` · **Baseline:** accepted `main` commit `111d1e3` · **Status:** prepared for owner review; merge withheld pending explicit owner approval
+**Date:** 2026-11-22 · **Version:** `0.0.0-inc05` · **Branch:** `feature/` + `inc-05-dashboard` + `operator-review` · **Baseline:** accepted `main` commit `111d1e3` · **Status:** PR #2 prepared for owner review; merge withheld pending explicit owner approval
 
 ## 1. Outcome summary
 
@@ -18,7 +18,7 @@
 | Workbook mutation | **NONE — no backup was required because no mutation was performed** |
 | Diff review for unintended changes, security issues and fixture changes | **PASS — no unintended, security or fixture changes found** |
 | Current-tree re-check before commit (`npm run check`) | **PASS (exit 0)** |
-| INC-05 acceptance | **TECHNICALLY ACCEPTED — PR prepared for owner review; not merged** |
+| INC-05 acceptance | **TECHNICALLY ACCEPTED — PR #2 prepared for owner review; not merged** |
 
 No dashboard path writes to the workbook, posts a fee, sends a message, installs a trigger or implements INC-06 scheduling. PRE-01, PRE-04, PRE-05 and D2 remain open.
 
@@ -312,10 +312,11 @@ No fixture, configuration-secret, deployment or unrelated file is included.
 |---|---|
 | Branch | `feature/` + `inc-05-dashboard` + `operator-review` |
 | Baseline | accepted `main` commit `111d1e3` |
-| Implementation commit | `<recorded after commit>` |
-| Pull request | `<recorded after PR creation>` |
+| Implementation commit | `039f9e2` — *Implement INC-05 dashboard and operator review* |
+| Pull request | **[#2](https://github.com/gkamga/rent-lease-reminders/pull/2)** — *INC-05: Owner dashboard and operator review screens* |
 | PR target | `main` |
-| Remote branch matches local | `<verified after push>` |
+| Remote branch matches local | **Yes** — `039f9e2` verified with `git ls-remote` after push |
+| Documentation finalization | This report is finalized in a follow-up documentation commit on the same branch |
 | Merge performed | **No** |
 
 ## 9. Outstanding prerequisites and gates
