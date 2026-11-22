@@ -30,6 +30,26 @@ function loadUi(options = {}) {
     listTenants: { tenants: [] },
     listLeases: [],
     getAuditLog: [],
+    listCharges: { charges: [] },
+    listPayments: { payments: [] },
+    getOutstandingBalances: {
+      success: true,
+      period: '2026-12',
+      review_status: 'OPEN',
+      balances: [],
+      totals: {
+        current_rent_unpaid_cents: 0,
+        approved_fee_cents: 0,
+        prior_balance_cents: 0,
+        unapplied_credit_cents: 0,
+        unreconciled_payment_cents: 0,
+        total_due_cents: 0,
+      },
+    },
+    detectUnpaidRentDiscrepancies: {
+      success: true, tabPresent: true, discrepancyFree: true, rowsCompared: 0,
+      mismatches: [], missingInTab: [], missingInProjection: [],
+    },
     ...(options.responses || {}),
   };
   const failures = { ...(options.failures || {}) };
@@ -342,4 +362,136 @@ test('B-02: the UI initializes both data sources before the tenant table load', 
   assert.equal(html.includes('loadTenantSelectors'), false);
   // The unfiltered list, not the filtered table state, feeds the selector.
   assert.ok(html.includes('var tenants = state.allTenants || [];'));
+});
+
+// =====================================================================
+// INC-03: rent ledger and payment interface
+// =====================================================================
+
+test('INC-03: the Rent page renders rent, fees, prior debt, credits and total due separately', () => {
+  const { context, document } = loadUi({
+    responses: {
+      getOutstandingBalances: {
+        success: true,
+        period: '2026-12',
+        review_status: 'OPEN',
+        totals: {
+          current_rent_unpaid_cents: 40000,
+          approved_fee_cents: 5000,
+          prior_balance_cents: 1200,
+          unapplied_credit_cents: 1000,
+          unreconciled_payment_cents: 2500,
+          total_due_cents: 46200,
+        },
+        balances: [{
+          tenant_id: 'T-001',
+          name: 'Jordan Example',
+          current_rent_unpaid_cents: 40000,
+          approved_fee_cents: 5000,
+          prior_balance_cents: 1200,
+          unapplied_credit_cents: 1000,
+          unreconciled_payment_cents: 2500,
+          total_due_cents: 46200,
+        }],
+      },
+    },
+  });
+
+  document.getElementById('rp-period').value = '2026-12';
+  context.loadRentPage();
+
+  const summary = document.getElementById('rp-summary').innerHTML;
+  assert.ok(summary.includes('Current rent unpaid'));
+  assert.ok(summary.includes('$400.00'));
+  assert.ok(summary.includes('Approved fees'));
+  assert.ok(summary.includes('$50.00'));
+  assert.ok(summary.includes('Older balance'));
+  assert.ok(summary.includes('$12.00'));
+  assert.ok(summary.includes('Unapplied credit'));
+  assert.ok(summary.includes('$10.00'));
+  assert.ok(summary.includes('$462.00'));
+
+  const body = document.getElementById('rp-balance-body');
+  assert.equal(body.children.length, 1);
+  assert.ok(body.children[0].innerHTML.includes('Jordan Example'));
+  assert.ok(body.children[0].innerHTML.includes('$400.00'));
+  assert.ok(body.children[0].innerHTML.includes('$462.00'));
+  assert.equal(context.state.rentPeriod, '2026-12');
+});
+
+test('INC-03: unreconciled payments expose reconcile, reverse and replace actions', () => {
+  const { context, document } = loadUi({
+    responses: {
+      listPayments: {
+        payments: [{
+          payment_id: 'PMT-00190',
+          tenant_id: 'T-001',
+          tenant_name: 'Jordan Example',
+          received_date: '2026-12-04',
+          amount_cents: 110000,
+          reference: 'TEST-REF-1',
+          status: 'UNRECONCILED',
+          allocated_cents: 110000,
+          unapplied_cents: 0,
+          periods: ['2026-12'],
+        }],
+      },
+    },
+  });
+
+  context.renderPaymentTable([{
+    payment_id: 'PMT-00190',
+    tenant_id: 'T-001',
+    tenant_name: 'Jordan Example',
+    received_date: '2026-12-04',
+    amount_cents: 110000,
+    reference: 'TEST-REF-1',
+    status: 'UNRECONCILED',
+    allocated_cents: 110000,
+    unapplied_cents: 0,
+    periods: ['2026-12'],
+  }]);
+
+  const body = document.getElementById('rp-payment-body');
+  assert.equal(body.children.length, 1);
+  const html = body.children[0].innerHTML;
+  assert.ok(html.includes('PMT-00190'));
+  assert.ok(html.includes('Reconcile'));
+  assert.ok(html.includes('Reverse'));
+  assert.ok(html.includes('Replace'));
+  assert.ok(html.includes('$1100.00'));
+  assert.ok(html.includes('UNRECONCILED'));
+});
+
+test('INC-03: dollars are converted to integer cents without floating-point drift', () => {
+  const { context } = loadUi();
+  assert.equal(context.dollarsToCents('1100.00'), 110000);
+  assert.equal(context.dollarsToCents('400.01'), 40001);
+  assert.equal(context.dollarsToCents('0'), null);
+  assert.equal(context.dollarsToCents('-5'), null);
+  assert.equal(context.dollarsToCents('abc'), null);
+  assert.equal(context.formatMoney(40000), '$400.00');
+  assert.equal(context.formatMoney(5), '$0.05');
+});
+
+test('INC-03: the UI source wires the ledger RPCs and never writes Unpaid Rent', () => {
+  const html = readFileSync(`${root}src/ui/Index.html`, 'utf8');
+  for (const marker of [
+    'data-page="rent"',
+    'generateRentCharges',
+    'generateNextMonthCharges',
+    'recordPayment',
+    'reconcilePayment',
+    'reversePayment',
+    'replacePayment',
+    'getOutstandingBalances',
+    'detectUnpaidRentDiscrepancies',
+    'getTenantAccount',
+  ]) {
+    assert.ok(html.includes(marker), `missing UI marker ${marker}`);
+  }
+  // The protected tab is read-only in INC-03; the client must never send it
+  // to a write path.
+  assert.equal(html.includes("setRows_('Unpaid Rent'"), false);
+  assert.equal(html.includes('saveUnpaidRent'), false);
 });

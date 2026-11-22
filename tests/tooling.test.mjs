@@ -24,7 +24,8 @@ test('both isolated clasp targets upload only the application source', () => {
       'src/appsscript.json', 'src/Code.gs', 'src/config/Config.gs',
       'src/security/Auth.gs', 'src/services/Schema.gs', 'src/services/Storage.gs',
       'src/services/Import.gs', 'src/services/Backup.gs', 'src/services/DateTime.gs',
-      'src/services/Validation.gs', 'src/services/TenantLease.gs', 'src/ui/Index.html',
+      'src/services/Validation.gs', 'src/services/TenantLease.gs',
+      'src/services/LedgerMath.gs', 'src/services/RentLedger.gs', 'src/ui/Index.html',
     ].sort());
   }
 });

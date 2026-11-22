@@ -19,3 +19,14 @@ function requireOwner_() {
   // The effective user alone never proves caller identity for execute-as-owner apps.
   return parseFoundationConfig_(properties);
 }
+
+/** Actor recorded on audit rows written by the web application. */
+function currentActor_() {
+  try {
+    const email = String(Session.getActiveUser().getEmail() || '').trim().toLowerCase();
+    if (email) { return email; }
+  } catch {
+    // Fall through to the non-identifying marker.
+  }
+  return 'webapp';
+}

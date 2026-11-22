@@ -5,7 +5,8 @@ import vm from 'node:vm';
 export const root = fileURLToPath(new URL('../../', import.meta.url));
 export const sourceFiles = ['src/config/Config.gs', 'src/security/Auth.gs', 'src/Code.gs',
   'src/services/Schema.gs', 'src/services/Storage.gs', 'src/services/Import.gs', 'src/services/Backup.gs',
-  'src/services/DateTime.gs', 'src/services/Validation.gs', 'src/services/TenantLease.gs'];
+  'src/services/DateTime.gs', 'src/services/Validation.gs', 'src/services/TenantLease.gs',
+  'src/services/LedgerMath.gs', 'src/services/RentLedger.gs'];
 export const owner = 'owner@foundation.test';
 
 export function runtime({ properties = {}, active = owner, effective = owner, identityError = false } = {}) {

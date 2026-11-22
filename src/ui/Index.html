@@ -200,6 +200,49 @@
       .detail-label { font-size: .75rem; color: var(--text-muted); text-transform: uppercase; letter-spacing: .03em; }
       .detail-value { font-weight: 500; word-break: break-word; }
 
+      /* Rent ledger summary */
+      .summary-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
+        gap: .5rem;
+        margin-bottom: 1rem;
+      }
+      .summary-tile {
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        padding: .65rem .75rem;
+        background: #f8fafb;
+      }
+      .summary-tile .summary-label {
+        font-size: .72rem;
+        color: var(--text-muted);
+        text-transform: uppercase;
+        letter-spacing: .03em;
+      }
+      .summary-tile .summary-value { font-size: 1.05rem; font-weight: 600; }
+      .summary-tile.credit .summary-value { color: var(--success); }
+      .summary-tile.pending .summary-value { color: var(--warning); }
+      .money { white-space: nowrap; font-variant-numeric: tabular-nums; }
+      .section-title { margin: 1.25rem 0 .5rem; font-size: 1rem; }
+      .alloc-row {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) 9rem auto;
+        gap: .5rem;
+        align-items: end;
+        margin-bottom: .5rem;
+      }
+      .alloc-row select, .alloc-row input {
+        padding: .5rem .6rem;
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        font-size: .85rem;
+        background: var(--surface);
+        width: 100%;
+      }
+      @media (max-width: 640px) {
+        .alloc-row { grid-template-columns: 1fr; }
+      }
+
       @media (max-width: 640px) {
         .form-grid, .detail-grid { grid-template-columns: 1fr; }
         .app-header { flex-direction: column; align-items: flex-start; }
@@ -218,6 +261,7 @@
       <ul>
         <li><a href="#" data-page="tenants" class="active" onclick="showPage('tenants')">Tenants</a></li>
         <li><a href="#" data-page="leases" onclick="showPage('leases')">Leases</a></li>
+        <li><a href="#" data-page="rent" onclick="showPage('rent')">Rent &amp; Payments</a></li>
         <li><a href="#" data-page="health" onclick="showPage('health')">System</a></li>
       </ul>
     </nav>
@@ -302,6 +346,75 @@
               <tbody id="lease-table-body"></tbody>
             </table>
           </div>
+        </div>
+      </div>
+
+      <!-- ======== Rent & Payments Page ======== -->
+      <div id="page-rent" class="page">
+        <div class="card">
+          <div class="card-header">
+            <h2>Rent &amp; Payments</h2>
+            <div style="display:flex;gap:.5rem;flex-wrap:wrap">
+              <button class="btn btn-primary" onclick="openPaymentForm()">+ Record Payment</button>
+              <button class="btn" onclick="generateChargesForPeriod()">Generate Charges</button>
+              <button class="btn" onclick="generateNextMonthCharges()">Generate Next Month</button>
+            </div>
+          </div>
+          <div class="search-bar">
+            <input type="month" id="rp-period" aria-label="Rent period">
+            <select id="rp-status-filter" onchange="loadRentPage()" aria-label="Payment status">
+              <option value="">All payment statuses</option>
+              <option value="UNRECONCILED">Unreconciled</option>
+              <option value="RECONCILED">Reconciled</option>
+              <option value="REVERSED">Reversed</option>
+            </select>
+            <button class="btn" onclick="loadRentPage()">Load period</button>
+          </div>
+          <div id="rp-msg"></div>
+          <div class="summary-grid" id="rp-summary"></div>
+          <div id="rp-loading" class="loading">Loading ledger…</div>
+          <div id="rp-error" class="error-state" style="display:none"></div>
+          <div id="rp-discrepancy"></div>
+
+          <h3 class="section-title">Outstanding balances</h3>
+          <div class="table-wrap" id="rp-balance-wrap" style="display:none">
+            <table>
+              <thead>
+                <tr>
+                  <th>Tenant</th>
+                  <th>Current rent</th>
+                  <th>Approved fees</th>
+                  <th>Older balance</th>
+                  <th>Unapplied credit</th>
+                  <th>Unreconciled</th>
+                  <th>Total due</th>
+                </tr>
+              </thead>
+              <tbody id="rp-balance-body"></tbody>
+            </table>
+          </div>
+          <div id="rp-balance-empty" class="empty-state" style="display:none">No tenants found.</div>
+
+          <h3 class="section-title">Payments</h3>
+          <div class="table-wrap" id="rp-payment-wrap" style="display:none">
+            <table>
+              <thead>
+                <tr>
+                  <th>Payment</th>
+                  <th>Tenant</th>
+                  <th>Date</th>
+                  <th>Amount</th>
+                  <th>Allocated</th>
+                  <th>Unapplied</th>
+                  <th>Status</th>
+                  <th>Periods</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody id="rp-payment-body"></tbody>
+            </table>
+          </div>
+          <div id="rp-payment-empty" class="empty-state" style="display:none">No payments in this period.</div>
         </div>
       </div>
 
@@ -466,6 +579,64 @@
       </div>
     </div>
 
+    <!-- ======== Payment Form Modal ======== -->
+    <div id="payment-modal" class="modal-overlay" style="display:none">
+      <div class="modal">
+        <h3 id="payment-modal-title">Record Payment</h3>
+        <div id="pf-msg"></div>
+        <div class="form-grid">
+          <div class="form-group full">
+            <label for="pf-tenant">Tenant *</label>
+            <select id="pf-tenant" onchange="loadPaymentCharges()">
+              <option value="">Select tenant…</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="pf-amount">Amount (USD) *</label>
+            <input id="pf-amount" type="number" min="0.01" step="0.01" placeholder="e.g. 1100.00">
+          </div>
+          <div class="form-group">
+            <label for="pf-date">Received date *</label>
+            <input id="pf-date" type="date">
+          </div>
+          <div class="form-group full">
+            <label for="pf-reference">Reference *</label>
+            <input id="pf-reference" maxlength="120" placeholder="Check number, transfer ID, note reference">
+          </div>
+          <div class="form-group full">
+            <label for="pf-note">Note</label>
+            <input id="pf-note" maxlength="500">
+          </div>
+          <div class="form-group full" id="pf-reason-group" style="display:none">
+            <label for="pf-reason">Correction reason *</label>
+            <input id="pf-reason" maxlength="500" placeholder="Why the original payment is being replaced">
+          </div>
+        </div>
+
+        <h4 style="margin:1rem 0 .35rem">Explicit charge allocations *</h4>
+        <div id="pf-charge-summary" class="warn-text"></div>
+        <div id="pf-alloc-body"></div>
+        <button class="btn btn-sm" onclick="addAllocationRow()">+ Add allocation</button>
+        <div id="pf-errors" class="error-text" style="margin-top:.75rem"></div>
+
+        <div class="form-actions">
+          <button class="btn btn-primary" id="pf-save-btn" onclick="savePaymentForm()">Save payment</button>
+          <button class="btn" onclick="closePaymentForm()">Cancel</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ======== Tenant Account Modal ======== -->
+    <div id="account-modal" class="modal-overlay" style="display:none">
+      <div class="modal">
+        <h3 id="account-title">Tenant Account</h3>
+        <div id="account-content"></div>
+        <div class="form-actions">
+          <button class="btn btn-sm" onclick="closeModal('account-modal')">Close</button>
+        </div>
+      </div>
+    </div>
+
     <!-- ======== Tenant Detail Modal ======== -->
     <div id="tenant-detail-modal" class="modal-overlay" style="display:none">
       <div class="modal">
@@ -508,6 +679,13 @@
         currentLeaseId: null,
         editingTenantId: null,
         editingLeaseId: null,
+        // INC-03 rent ledger state.
+        rentPeriod: '',
+        outstanding: null,
+        rentPayments: [],
+        paymentCharges: [],
+        paymentAllocationRows: [],
+        replacingPaymentId: null,
         searchTimers: {},
         health: <?!= JSON.stringify(health).replace(/</g, '\\u003c') ?>,
       };
@@ -523,6 +701,7 @@
 
         if (name === 'tenants') loadTenants();
         else if (name === 'leases') loadLeases();
+        else if (name === 'rent') loadRentPage();
         else if (name === 'health') loadSystemInfo();
       }
 
@@ -1193,6 +1372,629 @@
       function editLeaseFromDetail() {
         closeModal('lease-detail-modal');
         openLeaseForm(detailLeaseId);
+      }
+
+      // ============================================================
+      // Rent & Payments (INC-03)
+      // ============================================================
+      function padDatePart(value) {
+        return (value < 10 ? '0' : '') + value;
+      }
+
+      function currentMonthString() {
+        var d = new Date();
+        return d.getFullYear() + '-' + padDatePart(d.getMonth() + 1);
+      }
+
+      function todayDateString() {
+        var d = new Date();
+        return d.getFullYear() + '-' + padDatePart(d.getMonth() + 1) +
+          '-' + padDatePart(d.getDate());
+      }
+
+      /** Convert a dollars input value to integer cents, or null. */
+      function dollarsToCents(value) {
+        if (value === '' || value === null || value === undefined) return null;
+        var dollars = Number(value);
+        if (!isFinite(dollars) || dollars <= 0) return null;
+        var cents = Math.round(dollars * 100);
+        return cents > 0 ? cents : null;
+      }
+
+      function centsToDollars(cents) {
+        return (Number(cents || 0) / 100).toFixed(2);
+      }
+
+      function formatMoney(cents) {
+        var value = Number(cents || 0);
+        var sign = value < 0 ? '-' : '';
+        var abs = Math.abs(value);
+        var dollars = Math.floor(abs / 100);
+        var remainder = abs % 100;
+        return sign + '$' + dollars + '.' + (remainder < 10 ? '0' : '') + remainder;
+      }
+
+      function showRentMessage(kind, text) {
+        var target = document.getElementById('rp-msg');
+        if (!target) return;
+        var css = kind === 'error' ? 'error-state' : 'success-msg';
+        target.innerHTML = '<div class="' + css + '">' + escapeHtml(text) + '</div>';
+      }
+
+      function loadRentPage() {
+        var periodInput = document.getElementById('rp-period');
+        if (!periodInput.value) {
+          periodInput.value = state.rentPeriod || currentMonthString();
+        }
+        state.rentPeriod = periodInput.value;
+        var period = state.rentPeriod;
+        var statusFilter = document.getElementById('rp-status-filter').value;
+
+        document.getElementById('rp-loading').style.display = 'block';
+        document.getElementById('rp-error').style.display = 'none';
+        document.getElementById('rp-msg').innerHTML = '';
+        document.getElementById('rp-discrepancy').innerHTML = '';
+        document.getElementById('rp-balance-wrap').style.display = 'none';
+        document.getElementById('rp-payment-wrap').style.display = 'none';
+
+        serverCall('getOutstandingBalances', [{
+          period: period,
+          activeOnly: true,
+          outstandingOnly: true,
+        }], {
+          success: function (result) {
+            document.getElementById('rp-loading').style.display = 'none';
+            if (!result || result.success === false) {
+              document.getElementById('rp-error').style.display = 'block';
+              document.getElementById('rp-error').textContent =
+                'Error loading balances: ' + ((result && result.errors) || []).join(' ');
+              return;
+            }
+            state.outstanding = result;
+            renderRentSummary(result);
+            renderBalanceTable(result.balances || []);
+          },
+          failure: function (err) {
+            document.getElementById('rp-loading').style.display = 'none';
+            document.getElementById('rp-error').style.display = 'block';
+            document.getElementById('rp-error').textContent = 'Error loading balances: ' + err;
+          }
+        });
+
+        var paymentFilter = { period: period, limit: 250 };
+        if (statusFilter) paymentFilter.status = statusFilter;
+        serverCall('listPayments', [paymentFilter], {
+          success: function (result) {
+            state.rentPayments = (result && result.payments) ? result.payments : [];
+            renderPaymentTable(state.rentPayments);
+          },
+          failure: function (err) {
+            document.getElementById('rp-error').style.display = 'block';
+            document.getElementById('rp-error').textContent = 'Error loading payments: ' + err;
+          }
+        });
+
+        serverCall('detectUnpaidRentDiscrepancies', [period], {
+          success: function (result) {
+            renderDiscrepancy(result);
+          },
+          failure: function (err) {
+            renderDiscrepancy({ success: false, errors: [String(err)] });
+          }
+        });
+      }
+
+      function renderRentSummary(outstanding) {
+        var totals = outstanding.totals || {};
+        var review = outstanding.review_status || 'OPEN';
+        var tiles = [
+          { label: 'Current rent unpaid', value: formatMoney(totals.current_rent_unpaid_cents) },
+          { label: 'Approved fees', value: formatMoney(totals.approved_fee_cents) },
+          { label: 'Older balance', value: formatMoney(totals.prior_balance_cents) },
+          { label: 'Unapplied credit', value: formatMoney(totals.unapplied_credit_cents), cls: 'credit' },
+          { label: 'Unreconciled', value: formatMoney(totals.unreconciled_payment_cents), cls: 'pending' },
+          { label: 'Total due', value: formatMoney(totals.total_due_cents) },
+          { label: 'Review status', value: review }
+        ];
+        var html = '';
+        for (var i = 0; i < tiles.length; i++) {
+          html += '<div class="summary-tile ' + (tiles[i].cls || '') + '">' +
+            '<div class="summary-label">' + escapeHtml(tiles[i].label) + '</div>' +
+            '<div class="summary-value">' + escapeHtml(tiles[i].value) + '</div>' +
+            '</div>';
+        }
+        document.getElementById('rp-summary').innerHTML = html;
+      }
+
+      function renderBalanceTable(balances) {
+        var tbody = document.getElementById('rp-balance-body');
+        tbody.innerHTML = '';
+        if (!balances || balances.length === 0) {
+          document.getElementById('rp-balance-wrap').style.display = 'none';
+          document.getElementById('rp-balance-empty').style.display = 'block';
+          return;
+        }
+        document.getElementById('rp-balance-empty').style.display = 'none';
+        document.getElementById('rp-balance-wrap').style.display = 'block';
+        for (var i = 0; i < balances.length; i++) {
+          var row = balances[i];
+          var tr = document.createElement('tr');
+          tr.innerHTML =
+            '<td class="clickable" onclick="showTenantAccountRow(\'' + escapeHtml(row.tenant_id) + '\')">' +
+              escapeHtml(row.name) +
+              '<br><small>' + escapeHtml(row.tenant_id) + '</small></td>' +
+            '<td class="money">' + escapeHtml(formatMoney(row.current_rent_unpaid_cents)) + '</td>' +
+            '<td class="money">' + escapeHtml(formatMoney(row.approved_fee_cents)) + '</td>' +
+            '<td class="money">' + escapeHtml(formatMoney(row.prior_balance_cents)) + '</td>' +
+            '<td class="money">' + escapeHtml(formatMoney(row.unapplied_credit_cents)) + '</td>' +
+            '<td class="money">' + escapeHtml(formatMoney(row.unreconciled_payment_cents)) + '</td>' +
+            '<td class="money"><strong>' + escapeHtml(formatMoney(row.total_due_cents)) + '</strong></td>';
+          tbody.appendChild(tr);
+        }
+      }
+
+      function showTenantAccountRow(tenantId) {
+        document.getElementById('account-title').textContent = 'Tenant Account ' + tenantId;
+        document.getElementById('account-content').innerHTML = '<div class="loading">Loading account…</div>';
+        showModal('account-modal');
+
+        serverCall('getTenantAccount', [tenantId, state.rentPeriod], {
+          success: function (account) {
+            if (!account || account.success === false) {
+              document.getElementById('account-content').innerHTML =
+                '<div class="error-state">Account unavailable.</div>';
+              return;
+            }
+            document.getElementById('account-title').textContent =
+              account.tenant.name + ' · ' + account.period;
+
+            var html = '<div class="detail-grid">' +
+              '<div class="detail-item"><div class="detail-label">Current rent unpaid</div><div class="detail-value money">' + formatMoney(account.current_rent_unpaid_cents) + '</div></div>' +
+              '<div class="detail-item"><div class="detail-label">Approved fees</div><div class="detail-value money">' + formatMoney(account.approved_fee_cents) + '</div></div>' +
+              '<div class="detail-item"><div class="detail-label">Older balance</div><div class="detail-value money">' + formatMoney(account.prior_balance_cents) + '</div></div>' +
+              '<div class="detail-item"><div class="detail-label">Unapplied credit</div><div class="detail-value money">' + formatMoney(account.unapplied_credit_cents) + '</div></div>' +
+              '<div class="detail-item"><div class="detail-label">Unreconciled payment</div><div class="detail-value money">' + formatMoney(account.unreconciled_payment_cents) + '</div></div>' +
+              '<div class="detail-item"><div class="detail-label">Total due</div><div class="detail-value money"><strong>' + formatMoney(account.total_due_cents) + '</strong></div></div>' +
+              '<div class="detail-item"><div class="detail-label">Review status</div><div class="detail-value">' + escapeHtml(account.review_status || 'OPEN') + '</div></div>' +
+              '</div>';
+
+            if (account.charges && account.charges.length > 0) {
+              html += '<h4 style="margin:1rem 0 .5rem">Charges</h4><div class="table-wrap"><table>' +
+                '<thead><tr><th>Charge</th><th>Period</th><th>Category</th><th>Amount</th><th>Paid</th><th>Unpaid</th></tr></thead><tbody>';
+              for (var c = 0; c < account.charges.length; c++) {
+                var charge = account.charges[c];
+                html += '<tr><td>' + escapeHtml(charge.charge_id) + '</td>' +
+                  '<td>' + escapeHtml(charge.rent_period) + '</td>' +
+                  '<td>' + escapeHtml(charge.category) + '</td>' +
+                  '<td class="money">' + formatMoney(charge.amount_cents) + '</td>' +
+                  '<td class="money">' + formatMoney(charge.allocated_cents) + '</td>' +
+                  '<td class="money">' + formatMoney(charge.unpaid_cents) + '</td></tr>';
+              }
+              html += '</tbody></table></div>';
+            }
+
+            if (account.payments && account.payments.length > 0) {
+              html += '<h4 style="margin:1rem 0 .5rem">Payments</h4><div class="table-wrap"><table>' +
+                '<thead><tr><th>Payment</th><th>Date</th><th>Amount</th><th>Allocated</th><th>Unapplied</th><th>Status</th></tr></thead><tbody>';
+              for (var p = 0; p < account.payments.length; p++) {
+                var payment = account.payments[p];
+                html += '<tr><td>' + escapeHtml(payment.payment_id) + '</td>' +
+                  '<td>' + escapeHtml(payment.received_date) + '</td>' +
+                  '<td class="money">' + formatMoney(payment.amount_cents) + '</td>' +
+                  '<td class="money">' + formatMoney(payment.allocated_cents) + '</td>' +
+                  '<td class="money">' + formatMoney(payment.unapplied_cents) + '</td>' +
+                  '<td>' + escapeHtml(payment.status) + '</td></tr>';
+              }
+              html += '</tbody></table></div>';
+            }
+
+            document.getElementById('account-content').innerHTML = html;
+          },
+          failure: function (err) {
+            document.getElementById('account-content').innerHTML =
+              '<div class="error-state">' + escapeHtml(err) + '</div>';
+          }
+        });
+      }
+
+      function renderPaymentTable(payments) {
+        var tbody = document.getElementById('rp-payment-body');
+        tbody.innerHTML = '';
+        if (!payments || payments.length === 0) {
+          document.getElementById('rp-payment-wrap').style.display = 'none';
+          document.getElementById('rp-payment-empty').style.display = 'block';
+          return;
+        }
+        document.getElementById('rp-payment-empty').style.display = 'none';
+        document.getElementById('rp-payment-wrap').style.display = 'block';
+
+        for (var i = 0; i < payments.length; i++) {
+          var p = payments[i];
+          var statusClass = p.status === 'RECONCILED' ? 'badge-active'
+            : (p.status === 'REVERSED' ? 'badge-inactive' : 'badge-status');
+          var actions = '';
+          if (p.status === 'UNRECONCILED') {
+            actions += '<button class="btn btn-sm" onclick="reconcilePaymentFromUi(\'' +
+              escapeHtml(p.payment_id) + '\')">Reconcile</button> ';
+          }
+          if (p.status !== 'REVERSED') {
+            actions += '<button class="btn btn-sm" onclick="reversePaymentFromUi(\'' +
+              escapeHtml(p.payment_id) + '\')">Reverse</button> ' +
+              '<button class="btn btn-sm" onclick="openPaymentForm(\'' +
+              escapeHtml(p.payment_id) + '\')">Replace</button>';
+          }
+          if (!actions) actions = '<small>—</small>';
+
+          var periods = (p.periods || []).join(', ');
+          var tr = document.createElement('tr');
+          tr.innerHTML =
+            '<td><small>' + escapeHtml(p.payment_id) + '</small><br>' +
+              escapeHtml(p.reference || '') + '</td>' +
+            '<td>' + escapeHtml(p.tenant_name || p.tenant_id) + '</td>' +
+            '<td>' + escapeHtml(p.received_date || '') + '</td>' +
+            '<td class="money">' + escapeHtml(formatMoney(p.amount_cents)) + '</td>' +
+            '<td class="money">' + escapeHtml(formatMoney(p.allocated_cents)) + '</td>' +
+            '<td class="money">' + escapeHtml(formatMoney(p.unapplied_cents)) + '</td>' +
+            '<td><span class="badge ' + statusClass + '">' + escapeHtml(p.status) + '</span></td>' +
+            '<td><small>' + escapeHtml(periods) + '</small></td>' +
+            '<td>' + actions + '</td>';
+          tbody.appendChild(tr);
+        }
+      }
+
+      function renderDiscrepancy(result) {
+        var target = document.getElementById('rp-discrepancy');
+        if (!target) return;
+        if (!result) { target.innerHTML = ''; return; }
+        if (result.success === false) {
+          target.innerHTML = '<div class="error-state">Discrepancy check failed: ' +
+            escapeHtml((result.errors || []).join(' ')) + '</div>';
+          return;
+        }
+        if (result.tabPresent === false) {
+          target.innerHTML = '<div class="warn-text">The read-only Unpaid Rent tab is not present; projection not compared.</div>';
+          return;
+        }
+        if (result.discrepancyFree) {
+          target.innerHTML = '<div class="success-msg">Unpaid Rent projection matches the read-only tab (' +
+            result.rowsCompared + ' rows compared).</div>';
+        } else {
+          target.innerHTML = '<div class="error-state">Projection mismatch: ' +
+            (result.mismatches || []).length + ' field difference(s), ' +
+            (result.missingInTab || []).length + ' missing from tab, ' +
+            (result.missingInProjection || []).length + ' missing from projection.</div>';
+        }
+      }
+
+      function generateChargesForPeriod() {
+        var period = document.getElementById('rp-period').value || state.rentPeriod || currentMonthString();
+        if (!confirm('Generate any missing rent charges for ' + period + '?')) return;
+        serverCall('generateRentCharges', [period], {
+          success: function (result) {
+            if (!result || result.success === false) {
+              showRentMessage('error', ((result && result.errors) || ['Charge generation failed.']).join(' '));
+              return;
+            }
+            showRentMessage('success', 'Created ' + result.created + ' charge(s); skipped ' +
+              result.skipped + ' existing or ineligible lease(s).');
+            loadRentPage();
+          },
+          failure: function (err) { showRentMessage('error', 'Charge generation failed: ' + err); }
+        });
+      }
+
+      function generateNextMonthCharges() {
+        if (!confirm('Generate charges for the month after the property-local today?')) return;
+        serverCall('generateNextMonthCharges', [], {
+          success: function (result) {
+            if (!result || result.success === false) {
+              showRentMessage('error', ((result && result.errors) || ['Charge generation failed.']).join(' '));
+              return;
+            }
+            showRentMessage('success', 'Created ' + result.created + ' charge(s) for ' +
+              result.nextPeriod + '.');
+            document.getElementById('rp-period').value = result.nextPeriod;
+            loadRentPage();
+          },
+          failure: function (err) { showRentMessage('error', 'Charge generation failed: ' + err); }
+        });
+      }
+
+      function populatePaymentTenantSelector() {
+        var select = document.getElementById('pf-tenant');
+        var selected = select.value;
+        select.innerHTML = '<option value="">Select tenant…</option>';
+        var tenants = state.allTenants || [];
+        for (var i = 0; i < tenants.length; i++) {
+          var option = document.createElement('option');
+          option.value = tenants[i].tenant_id;
+          option.textContent = tenants[i].name + ' (' + tenants[i].tenant_id + ')';
+          select.appendChild(option);
+        }
+        if (selected && optionExists(select, selected)) {select.value = selected;}
+      }
+
+      function openPaymentForm(paymentId) {
+        state.replacingPaymentId = paymentId || null;
+        state.paymentCharges = [];
+        state.paymentAllocationRows = [];
+        document.getElementById('pf-alloc-body').innerHTML = '';
+        document.getElementById('pf-charge-summary').textContent = '';
+        document.getElementById('pf-errors').textContent = '';
+        document.getElementById('pf-msg').innerHTML = '';
+        document.getElementById('pf-save-btn').disabled = false;
+        document.getElementById('pf-reason-group').style.display = paymentId ? '' : 'none';
+        document.getElementById('payment-modal-title').textContent =
+          paymentId ? 'Replace Payment ' + paymentId : 'Record Payment';
+
+        ensureTenantSelectors(function () {
+          populatePaymentTenantSelector();
+          if (paymentId) {
+            serverCall('getPayment', [paymentId], {
+              success: function (payment) {
+                if (!payment) {
+                  alert('Payment not found.');
+                  return;
+                }
+                document.getElementById('pf-tenant').value = payment.tenant_id;
+                document.getElementById('pf-amount').value = centsToDollars(payment.amount_cents);
+                document.getElementById('pf-date').value = payment.received_date || todayDateString();
+                document.getElementById('pf-reference').value = payment.reference || '';
+                document.getElementById('pf-note').value = payment.note || '';
+                document.getElementById('pf-reason').value = '';
+                showModal('payment-modal');
+                fetchPaymentCharges(payment.tenant_id, payment.payment_id, function (charges) {
+                  var allocations = payment.allocations || [];
+                  for (var i = 0; i < allocations.length; i++) {
+                    if (allocations[i].status === 'ACTIVE') {
+                      addAllocationRow(allocations[i].charge_id, allocations[i].amount_cents);
+                    }
+                  }
+                });
+              },
+              failure: function (err) { alert('Error loading payment: ' + err); }
+            });
+          } else {
+            document.getElementById('pf-tenant').value = '';
+            document.getElementById('pf-amount').value = '';
+            document.getElementById('pf-date').value = todayDateString();
+            document.getElementById('pf-reference').value = '';
+            document.getElementById('pf-note').value = '';
+            document.getElementById('pf-reason').value = '';
+            showModal('payment-modal');
+          }
+        });
+      }
+
+      function closePaymentForm() {
+        closeModal('payment-modal');
+        state.replacingPaymentId = null;
+        state.paymentAllocationRows = [];
+      }
+
+      function fetchPaymentCharges(tenantId, excludePaymentId, callback) {
+        if (!tenantId) {
+          state.paymentCharges = [];
+          document.getElementById('pf-alloc-body').innerHTML = '';
+          state.paymentAllocationRows = [];
+          document.getElementById('pf-charge-summary').textContent = 'Select a tenant to load charges.';
+          if (callback) callback([]);
+          return;
+        }
+        var filters = {tenantId: tenantId, status: 'POSTED', outstandingOnly: true};
+        if (excludePaymentId) filters.excludePaymentId = excludePaymentId;
+        serverCall('listCharges', [filters], {
+          success: function (result) {
+            state.paymentCharges = (result && result.charges) ? result.charges : [];
+            document.getElementById('pf-alloc-body').innerHTML = '';
+            state.paymentAllocationRows = [];
+            var summary = state.paymentCharges.length === 0
+              ? 'No outstanding charges for this tenant.'
+              : state.paymentCharges.length + ' outstanding charge(s) available.';
+            document.getElementById('pf-charge-summary').textContent = summary;
+            if (callback) callback(state.paymentCharges);
+          },
+          failure: function (err) {
+            document.getElementById('pf-charge-summary').textContent = 'Could not load charges: ' + err;
+            if (callback) callback([]);
+          }
+        });
+      }
+
+      function loadPaymentCharges() {
+        var tenantId = document.getElementById('pf-tenant').value;
+        fetchPaymentCharges(tenantId, state.replacingPaymentId, function (charges) {
+          if (charges.length > 0 && state.paymentAllocationRows.length === 0) {
+            addAllocationRow();
+          }
+        });
+      }
+
+      function addAllocationRow(chargeId, amountCents) {
+        if (!state.paymentCharges || state.paymentCharges.length === 0) return;
+        var body = document.getElementById('pf-alloc-body');
+        var row = document.createElement('div');
+        row.className = 'alloc-row';
+
+        var select = document.createElement('select');
+        var found = false;
+        for (var i = 0; i < state.paymentCharges.length; i++) {
+          var charge = state.paymentCharges[i];
+          var option = document.createElement('option');
+          option.value = charge.charge_id;
+          option.textContent = charge.category + ' ' + charge.rent_period + ' · ' +
+            charge.charge_id + ' · remaining ' + formatMoney(charge.remaining_cents);
+          select.appendChild(option);
+          if (charge.charge_id === chargeId) found = true;
+        }
+        if (chargeId && !found) {
+          var extra = document.createElement('option');
+          extra.value = chargeId;
+          extra.textContent = chargeId + ' (current allocation)';
+          select.appendChild(extra);
+        }
+        select.value = chargeId || (state.paymentCharges[0] && state.paymentCharges[0].charge_id) || '';
+
+        var input = document.createElement('input');
+        input.type = 'number';
+        input.min = '0.01';
+        input.step = '0.01';
+        input.placeholder = 'Amount (USD)';
+        input.value = amountCents ? centsToDollars(amountCents) : '';
+
+        var remove = document.createElement('button');
+        remove.className = 'btn btn-sm';
+        remove.textContent = 'Remove';
+
+        row.appendChild(select);
+        row.appendChild(input);
+        row.appendChild(remove);
+        body.appendChild(row);
+
+        var entry = {element: row, select: select, input: input};
+        remove.addEventListener('click', function () {
+          removeAllocationRow(entry);
+        });
+        state.paymentAllocationRows.push(entry);
+      }
+
+      function removeAllocationRow(entry) {
+        var index = -1;
+        for (var i = 0; i < state.paymentAllocationRows.length; i++) {
+          if (state.paymentAllocationRows[i] === entry) {index = i; break;}
+        }
+        if (index === -1) return;
+        state.paymentAllocationRows.splice(index, 1);
+        var body = document.getElementById('pf-alloc-body');
+        body.innerHTML = '';
+        for (var r = 0; r < state.paymentAllocationRows.length; r++) {
+          body.appendChild(state.paymentAllocationRows[r].element);
+        }
+      }
+
+      function collectPaymentAllocations() {
+        var allocations = [];
+        var errors = [];
+        for (var i = 0; i < state.paymentAllocationRows.length; i++) {
+          var entry = state.paymentAllocationRows[i];
+          var chargeId = entry.select.value;
+          var cents = dollarsToCents(entry.input.value);
+          if (!chargeId) {
+            errors.push('Allocation ' + (i + 1) + ': choose a charge.');
+            continue;
+          }
+          if (cents === null) {
+            errors.push('Allocation ' + (i + 1) + ': enter a positive amount.');
+            continue;
+          }
+          allocations.push({charge_id: chargeId, amount_cents: cents});
+        }
+        if (allocations.length === 0) {errors.push('At least one charge allocation is required.');}
+        return {allocations: allocations, errors: errors};
+      }
+
+      function savePaymentForm() {
+        var errorsTarget = document.getElementById('pf-errors');
+        errorsTarget.textContent = '';
+        var tenantId = document.getElementById('pf-tenant').value;
+        var amountCents = dollarsToCents(document.getElementById('pf-amount').value);
+        var receivedDate = document.getElementById('pf-date').value;
+        var reference = document.getElementById('pf-reference').value.trim();
+
+        if (!tenantId) {errorsTarget.textContent = 'Tenant is required.'; return;}
+        if (amountCents === null) {errorsTarget.textContent = 'Amount must be a positive dollar amount.'; return;}
+        if (!receivedDate) {errorsTarget.textContent = 'Received date is required.'; return;}
+        if (!reference) {errorsTarget.textContent = 'Reference is required.'; return;}
+
+        var collected = collectPaymentAllocations();
+        if (collected.errors.length > 0) {
+          errorsTarget.textContent = collected.errors.join(' ');
+          return;
+        }
+        var allocatedTotal = 0;
+        for (var i = 0; i < collected.allocations.length; i++) {
+          allocatedTotal += collected.allocations[i].amount_cents;
+        }
+        if (allocatedTotal > amountCents) {
+          errorsTarget.textContent = 'Allocations exceed the payment amount.';
+          return;
+        }
+
+        var reason = document.getElementById('pf-reason').value.trim();
+        if (state.replacingPaymentId && !reason) {
+          errorsTarget.textContent = 'A correction reason is required to replace a payment.';
+          return;
+        }
+
+        var payload = {
+          tenant_id: tenantId,
+          amount_cents: amountCents,
+          received_date: receivedDate,
+          reference: reference,
+          note: document.getElementById('pf-note').value.trim(),
+          allocations: collected.allocations,
+        };
+
+        var saveBtn = document.getElementById('pf-save-btn');
+        saveBtn.disabled = true;
+        document.getElementById('pf-msg').innerHTML = '<div class="loading">Saving…</div>';
+
+        var method = state.replacingPaymentId ? 'replacePayment' : 'recordPayment';
+        var wasReplacing = Boolean(state.replacingPaymentId);
+        var args = state.replacingPaymentId
+          ? [state.replacingPaymentId, payload, reason]
+          : [payload];
+
+        serverCall(method, args, {
+          success: function (result) {
+            saveBtn.disabled = false;
+            if (!result || result.success === false) {
+              document.getElementById('pf-msg').innerHTML = '';
+              errorsTarget.textContent = ((result && result.errors) || ['Save failed.']).join(' ');
+              return;
+            }
+            closePaymentForm();
+            showRentMessage('success', (wasReplacing ? 'Payment replaced' : 'Payment recorded') +
+              ': ' + result.payment_id + ' (' + result.status + ')');
+            loadRentPage();
+          },
+          failure: function (err) {
+            saveBtn.disabled = false;
+            document.getElementById('pf-msg').innerHTML = '';
+            errorsTarget.textContent = String(err);
+          }
+        });
+      }
+
+      function reconcilePaymentFromUi(paymentId) {
+        if (!confirm('Mark ' + paymentId + ' as reconciled after verifying the funds cleared?')) return;
+        serverCall('reconcilePayment', [paymentId], {
+          success: function (result) {
+            if (!result || result.success === false) {
+              showRentMessage('error', ((result && result.errors) || ['Reconciliation failed.']).join(' '));
+              return;
+            }
+            showRentMessage('success', paymentId + ' reconciled.');
+            loadRentPage();
+          },
+          failure: function (err) { showRentMessage('error', 'Reconciliation failed: ' + err); }
+        });
+      }
+
+      function reversePaymentFromUi(paymentId) {
+        var reason = prompt('Reason for reversing ' + paymentId + ' (required):');
+        if (reason === null || !reason.trim()) return;
+        serverCall('reversePayment', [paymentId, reason.trim()], {
+          success: function (result) {
+            if (!result || result.success === false) {
+              showRentMessage('error', ((result && result.errors) || ['Reversal failed.']).join(' '));
+              return;
+            }
+            showRentMessage('success', paymentId + ' reversed; history retained.');
+            loadRentPage();
+          },
+          failure: function (err) { showRentMessage('error', 'Reversal failed: ' + err); }
+        });
       }
 
       // ============================================================

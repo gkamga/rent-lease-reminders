@@ -475,6 +475,8 @@ function computePeriodBalances_(charges, payments, allocations) {
         fee_charged_cents: 0,
         fee_allocated_cents: 0,
         fee_credits_cents: 0,
+        opening_charged_cents: 0,
+        opening_allocated_cents: 0,
       };
     }
     var b = balances[periodKey];
@@ -487,6 +489,10 @@ function computePeriodBalances_(charges, payments, allocations) {
     } else if (ch.category === 'LATE_FEE') {
       b.fee_charged_cents += amount;
       b.fee_allocated_cents += allocated;
+    } else if (ch.category === 'OPENING_BALANCE') {
+      // Imported prior balances are distinct from current-period rent.
+      b.opening_charged_cents += amount;
+      b.opening_allocated_cents += allocated;
     } else if (ch.category === 'ADJUSTMENT') {
       // Signed adjustment: negative values are credits (reduce owed amounts)
       // Taking absolute value since the fixture stores credits as negatives
@@ -499,6 +505,7 @@ function computePeriodBalances_(charges, payments, allocations) {
     var b = balances[key];
     b.unpaid_rent_cents = Math.max(0, b.rent_charged_cents - b.rent_allocated_cents);
     b.unpaid_fee_cents = Math.max(0, b.fee_charged_cents - b.fee_allocated_cents - b.fee_credits_cents);
+    b.unpaid_opening_cents = Math.max(0, b.opening_charged_cents - b.opening_allocated_cents);
     b.total_current_cents = b.unpaid_rent_cents + b.unpaid_fee_cents;
   }
 
@@ -515,7 +522,8 @@ function computePriorBalances_(balancesByPeriod, currentPeriod) {
     var b = balancesByPeriod[key];
     if (b.rent_period < currentPeriod) {
       var tid = b.tenant_id;
-      priorBalances[tid] = (priorBalances[tid] || 0) + b.unpaid_rent_cents + b.unpaid_fee_cents;
+      priorBalances[tid] = (priorBalances[tid] || 0) +
+        b.unpaid_rent_cents + b.unpaid_fee_cents + (b.unpaid_opening_cents || 0);
     }
   }
   return priorBalances;
