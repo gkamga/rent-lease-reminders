@@ -484,6 +484,345 @@ test('a policy not yet effective for the period produces no candidate', () => {
 });
 
 // =====================================================================
+// Multi-lease scoping regression (D1) — eligibility and fee base must be
+// computed per lease, never as a portfolio total.
+// =====================================================================
+
+test('D1 regression: a fully paid lease is not eligible when another lease is unpaid', () => {
+  const {context} = setupMinimal({
+    tenants: [
+      tenantRow({tenant_id: 'T-001', name: 'Tenant One'}),
+      tenantRow({tenant_id: 'T-002', name: 'Tenant Two', email: 'two@rent-fixture.test'}),
+    ],
+    leases: [
+      leaseRow({lease_id: 'L-001', tenant_id: 'T-001', rent_cents: '150000'}),
+      leaseRow({lease_id: 'L-002', tenant_id: 'T-002', rent_cents: '185000'}),
+    ],
+    charges: [
+      chargeRow({charge_id: 'C-00001', lease_id: 'L-001', tenant_id: 'T-001', unique_key: 'L-001|2026-12|RENT'}),
+      chargeRow({charge_id: 'C-00002', lease_id: 'L-002', tenant_id: 'T-002', amount_cents: '185000', unique_key: 'L-002|2026-12|RENT'}),
+    ],
+    payments: [
+      paymentRow({payment_id: 'PMT-00001', tenant_id: 'T-001', amount_cents: '150000', received_date: '2026-12-04'}),
+    ],
+    allocations: [
+      allocationRow({allocation_id: 'AL-00001', payment_id: 'PMT-00001', charge_id: 'C-00001', amount_cents: '150000'}),
+    ],
+  });
+  const result = context.generateLateFeeCandidates_('2026-12', {dryRun: true, asOfDate: '2026-12-06'});
+  assert.equal(result.candidates.length, 1, 'only the unpaid lease is eligible');
+  assert.equal(result.candidates[0].lease_id, 'L-002');
+  assert.equal(result.candidates[0].unpaid_rent_at_deadline_cents, 185000);
+  assert.equal(result.candidates[0].fee_amount_cents, 15000);
+});
+
+test('D1 regression: full and partial payment are scoped per lease', () => {
+  const {context} = setupMinimal({
+    tenants: [
+      tenantRow({tenant_id: 'T-001', name: 'Tenant One'}),
+      tenantRow({tenant_id: 'T-002', name: 'Tenant Two', email: 'two@rent-fixture.test'}),
+    ],
+    leases: [
+      leaseRow({lease_id: 'L-001', tenant_id: 'T-001', rent_cents: '150000'}),
+      leaseRow({lease_id: 'L-002', tenant_id: 'T-002', rent_cents: '185000'}),
+    ],
+    charges: [
+      chargeRow({charge_id: 'C-00001', lease_id: 'L-001', tenant_id: 'T-001', unique_key: 'L-001|2026-12|RENT'}),
+      chargeRow({charge_id: 'C-00002', lease_id: 'L-002', tenant_id: 'T-002', amount_cents: '185000', unique_key: 'L-002|2026-12|RENT'}),
+    ],
+    payments: [
+      paymentRow({payment_id: 'PMT-00001', tenant_id: 'T-001', amount_cents: '150000', received_date: '2026-12-03'}),
+      paymentRow({payment_id: 'PMT-00002', tenant_id: 'T-002', amount_cents: '100000', received_date: '2026-12-04'}),
+    ],
+    allocations: [
+      allocationRow({allocation_id: 'AL-00001', payment_id: 'PMT-00001', charge_id: 'C-00001', amount_cents: '150000'}),
+      allocationRow({allocation_id: 'AL-00002', payment_id: 'PMT-00002', charge_id: 'C-00002', amount_cents: '100000'}),
+    ],
+  });
+  const result = context.generateLateFeeCandidates_('2026-12', {dryRun: true, asOfDate: '2026-12-06'});
+  assert.equal(result.candidates.length, 1);
+  assert.equal(result.candidates[0].lease_id, 'L-002');
+  assert.equal(result.candidates[0].unpaid_rent_at_deadline_cents, 85000, 'only the $100k partial counts for L-002');
+  assert.equal(result.candidates[0].fee_amount_cents, 15000);
+});
+
+test('D1 regression: each tenant keeps its own rent amount and unpaid figure', () => {
+  const {context} = setupMinimal({
+    tenants: [
+      tenantRow({tenant_id: 'T-001', name: 'Tenant One'}),
+      tenantRow({tenant_id: 'T-002', name: 'Tenant Two', email: 'two@rent-fixture.test'}),
+      tenantRow({tenant_id: 'T-003', name: 'Tenant Three', email: 'three@rent-fixture.test'}),
+    ],
+    leases: [
+      leaseRow({lease_id: 'L-001', tenant_id: 'T-001', rent_cents: '150000'}),
+      leaseRow({lease_id: 'L-002', tenant_id: 'T-002', rent_cents: '185000'}),
+      leaseRow({lease_id: 'L-003', tenant_id: 'T-003', rent_cents: '120000'}),
+    ],
+    charges: [
+      chargeRow({charge_id: 'C-00001', lease_id: 'L-001', tenant_id: 'T-001', unique_key: 'L-001|2026-12|RENT'}),
+      chargeRow({charge_id: 'C-00002', lease_id: 'L-002', tenant_id: 'T-002', amount_cents: '185000', unique_key: 'L-002|2026-12|RENT'}),
+      chargeRow({charge_id: 'C-00003', lease_id: 'L-003', tenant_id: 'T-003', amount_cents: '120000', unique_key: 'L-003|2026-12|RENT'}),
+    ],
+    payments: [
+      paymentRow({payment_id: 'PMT-00001', tenant_id: 'T-001', amount_cents: '150000', received_date: '2026-12-04'}),
+    ],
+    allocations: [
+      allocationRow({allocation_id: 'AL-00001', payment_id: 'PMT-00001', charge_id: 'C-00001', amount_cents: '150000'}),
+    ],
+  });
+  const result = context.generateLateFeeCandidates_('2026-12', {dryRun: true, asOfDate: '2026-12-06'});
+  assert.equal(result.candidates.length, 2, 'paid lease is excluded; two unpaid leases remain');
+  const byLease = Object.fromEntries(result.candidates.map(c => [c.lease_id, c.unpaid_rent_at_deadline_cents]));
+  assert.equal(byLease['L-002'], 185000);
+  assert.equal(byLease['L-003'], 120000);
+  assert.equal(byLease['L-001'], undefined, 'fully paid lease must not receive a candidate');
+});
+
+test('D1 regression: multiple leases of the same tenant are scoped per lease', () => {
+  const {context} = setupMinimal({
+    tenants: [tenantRow({tenant_id: 'T-001', name: 'Tenant One'})],
+    leases: [
+      leaseRow({lease_id: 'L-001', tenant_id: 'T-001', rent_cents: '150000'}),
+      leaseRow({lease_id: 'L-002', tenant_id: 'T-001', rent_cents: '120000'}),
+    ],
+    charges: [
+      chargeRow({charge_id: 'C-00001', lease_id: 'L-001', tenant_id: 'T-001', unique_key: 'L-001|2026-12|RENT'}),
+      chargeRow({charge_id: 'C-00002', lease_id: 'L-002', tenant_id: 'T-001', amount_cents: '120000', unique_key: 'L-002|2026-12|RENT'}),
+    ],
+    payments: [
+      paymentRow({payment_id: 'PMT-00001', tenant_id: 'T-001', amount_cents: '150000', received_date: '2026-12-04'}),
+    ],
+    allocations: [
+      allocationRow({allocation_id: 'AL-00001', payment_id: 'PMT-00001', charge_id: 'C-00001', amount_cents: '150000'}),
+    ],
+  });
+  const result = context.generateLateFeeCandidates_('2026-12', {dryRun: true, asOfDate: '2026-12-06'});
+  assert.equal(result.candidates.length, 1, 'same tenant, but only the unpaid lease is eligible');
+  assert.equal(result.candidates[0].lease_id, 'L-002');
+  assert.equal(result.candidates[0].unpaid_rent_at_deadline_cents, 120000);
+});
+
+test('D1 regression: a payment split across two leases reduces only the charges it targets', () => {
+  const {context} = setupMinimal({
+    tenants: [
+      tenantRow({tenant_id: 'T-001', name: 'Tenant One'}),
+      tenantRow({tenant_id: 'T-002', name: 'Tenant Two', email: 'two@rent-fixture.test'}),
+    ],
+    leases: [
+      leaseRow({lease_id: 'L-001', tenant_id: 'T-001', rent_cents: '150000'}),
+      leaseRow({lease_id: 'L-002', tenant_id: 'T-002', rent_cents: '120000'}),
+    ],
+    charges: [
+      chargeRow({charge_id: 'C-00001', lease_id: 'L-001', tenant_id: 'T-001', unique_key: 'L-001|2026-12|RENT'}),
+      chargeRow({charge_id: 'C-00002', lease_id: 'L-002', tenant_id: 'T-002', amount_cents: '120000', unique_key: 'L-002|2026-12|RENT'}),
+    ],
+    payments: [
+      paymentRow({payment_id: 'PMT-00001', tenant_id: 'T-001', amount_cents: '270000', received_date: '2026-12-03'}),
+    ],
+    allocations: [
+      allocationRow({allocation_id: 'AL-00001', payment_id: 'PMT-00001', charge_id: 'C-00001', amount_cents: '150000'}),
+      allocationRow({allocation_id: 'AL-00002', payment_id: 'PMT-00001', charge_id: 'C-00002', amount_cents: '120000'}),
+    ],
+  });
+  const result = context.generateLateFeeCandidates_('2026-12', {dryRun: true, asOfDate: '2026-12-06'});
+  assert.equal(result.candidates.length, 0, 'both leases fully covered by the split allocation');
+});
+
+test('D1 regression: a payment for another rent period does not reduce this period', () => {
+  const {context} = setupMinimal({
+    charges: [
+      chargeRow({charge_id: 'C-00001', rent_period: '2026-11', unique_key: 'L-001|2026-11|RENT'}),
+      chargeRow({charge_id: 'C-00002', rent_period: '2026-12', unique_key: 'L-001|2026-12|RENT'}),
+    ],
+    payments: [
+      paymentRow({payment_id: 'PMT-00001', amount_cents: '150000', received_date: '2026-11-04'}),
+    ],
+    allocations: [
+      allocationRow({allocation_id: 'AL-00001', payment_id: 'PMT-00001', charge_id: 'C-00001', amount_cents: '150000'}),
+    ],
+  });
+  const result = context.generateLateFeeCandidates_('2026-12', {dryRun: true, asOfDate: '2026-12-06'});
+  assert.equal(result.candidates.length, 1);
+  assert.equal(result.candidates[0].unpaid_rent_at_deadline_cents, 150000, 'November payment must not cover December rent');
+});
+
+test('D1 regression: received on the 5th vs the 6th is evaluated per lease', () => {
+  const {context} = setupMinimal({
+    tenants: [
+      tenantRow({tenant_id: 'T-001', name: 'Tenant One'}),
+      tenantRow({tenant_id: 'T-002', name: 'Tenant Two', email: 'two@rent-fixture.test'}),
+    ],
+    leases: [
+      leaseRow({lease_id: 'L-001', tenant_id: 'T-001', rent_cents: '150000'}),
+      leaseRow({lease_id: 'L-002', tenant_id: 'T-002', rent_cents: '185000'}),
+    ],
+    charges: [
+      chargeRow({charge_id: 'C-00001', lease_id: 'L-001', tenant_id: 'T-001', unique_key: 'L-001|2026-12|RENT'}),
+      chargeRow({charge_id: 'C-00002', lease_id: 'L-002', tenant_id: 'T-002', amount_cents: '185000', unique_key: 'L-002|2026-12|RENT'}),
+    ],
+    payments: [
+      paymentRow({payment_id: 'PMT-00001', tenant_id: 'T-001', amount_cents: '150000', received_date: '2026-12-05'}),
+      paymentRow({payment_id: 'PMT-00002', tenant_id: 'T-002', amount_cents: '185000', received_date: '2026-12-06'}),
+    ],
+    allocations: [
+      allocationRow({allocation_id: 'AL-00001', payment_id: 'PMT-00001', charge_id: 'C-00001', amount_cents: '150000'}),
+      allocationRow({allocation_id: 'AL-00002', payment_id: 'PMT-00002', charge_id: 'C-00002', amount_cents: '185000'}),
+    ],
+  });
+  const result = context.generateLateFeeCandidates_('2026-12', {dryRun: true, asOfDate: '2026-12-06'});
+  assert.equal(result.candidates.length, 1, 'only the lease paid on the 6th is late');
+  assert.equal(result.candidates[0].lease_id, 'L-002');
+  assert.equal(result.candidates[0].unpaid_rent_at_deadline_cents, 185000);
+});
+
+test('D1 regression: reconciled after the deadline but received before it still counts per lease', () => {
+  const {context} = setupMinimal({
+    tenants: [
+      tenantRow({tenant_id: 'T-001', name: 'Tenant One'}),
+      tenantRow({tenant_id: 'T-002', name: 'Tenant Two', email: 'two@rent-fixture.test'}),
+    ],
+    leases: [
+      leaseRow({lease_id: 'L-001', tenant_id: 'T-001', rent_cents: '150000'}),
+      leaseRow({lease_id: 'L-002', tenant_id: 'T-002', rent_cents: '185000'}),
+    ],
+    charges: [
+      chargeRow({charge_id: 'C-00001', lease_id: 'L-001', tenant_id: 'T-001', unique_key: 'L-001|2026-12|RENT'}),
+      chargeRow({charge_id: 'C-00002', lease_id: 'L-002', tenant_id: 'T-002', amount_cents: '185000', unique_key: 'L-002|2026-12|RENT'}),
+    ],
+    payments: [
+      paymentRow({payment_id: 'PMT-00001', tenant_id: 'T-001', amount_cents: '150000', received_date: '2026-12-04', reconciled_at: '2026-12-10T18:00:00-05:00'}),
+    ],
+    allocations: [
+      allocationRow({allocation_id: 'AL-00001', payment_id: 'PMT-00001', charge_id: 'C-00001', amount_cents: '150000'}),
+    ],
+  });
+  const result = context.generateLateFeeCandidates_('2026-12', {dryRun: true, asOfDate: '2026-12-06'});
+  assert.equal(result.candidates.length, 1);
+  assert.equal(result.candidates[0].lease_id, 'L-002', 'received on the 4th is on time despite late reconciliation');
+});
+
+test('D1 regression: a percentage policy uses the lease-specific rent base', () => {
+  const pctPolicy = feePolicyRow({policy_id: 'FP-PCT5', type: 'PERCENT', amount_or_rate: '0.05'});
+  const {context} = setupMinimal({
+    tenants: [
+      tenantRow({tenant_id: 'T-001', name: 'Tenant One'}),
+      tenantRow({tenant_id: 'T-002', name: 'Tenant Two', email: 'two@rent-fixture.test'}),
+    ],
+    leases: [
+      leaseRow({lease_id: 'L-001', tenant_id: 'T-001', rent_cents: '150000', late_fee_policy_id: 'FP-PCT5'}),
+      leaseRow({lease_id: 'L-002', tenant_id: 'T-002', rent_cents: '185000', late_fee_policy_id: 'FP-PCT5'}),
+    ],
+    charges: [
+      chargeRow({charge_id: 'C-00001', lease_id: 'L-001', tenant_id: 'T-001', unique_key: 'L-001|2026-12|RENT'}),
+      chargeRow({charge_id: 'C-00002', lease_id: 'L-002', tenant_id: 'T-002', amount_cents: '185000', unique_key: 'L-002|2026-12|RENT'}),
+    ],
+    feePolicies: [pctPolicy],
+  });
+  const result = context.generateLateFeeCandidates_('2026-12', {dryRun: true, asOfDate: '2026-12-06'});
+  assert.equal(result.candidates.length, 2);
+  const byLease = Object.fromEntries(result.candidates.map(c => [c.lease_id, c.fee_amount_cents]));
+  assert.equal(byLease['L-001'], 7500, '5% of $1,500');
+  assert.equal(byLease['L-002'], 9250, '5% of $1,850, not 5% of the portfolio total');
+});
+
+test('D1 regression: the fixed $150 policy applies only to eligible leases', () => {
+  const {context} = setupMinimal({
+    tenants: [
+      tenantRow({tenant_id: 'T-001', name: 'Tenant One'}),
+      tenantRow({tenant_id: 'T-002', name: 'Tenant Two', email: 'two@rent-fixture.test'}),
+      tenantRow({tenant_id: 'T-003', name: 'Tenant Three', email: 'three@rent-fixture.test'}),
+    ],
+    leases: [
+      leaseRow({lease_id: 'L-001', tenant_id: 'T-001', rent_cents: '150000'}),
+      leaseRow({lease_id: 'L-002', tenant_id: 'T-002', rent_cents: '185000'}),
+      leaseRow({lease_id: 'L-003', tenant_id: 'T-003', rent_cents: '120000', late_fee_policy_id: ''}),
+    ],
+    charges: [
+      chargeRow({charge_id: 'C-00001', lease_id: 'L-001', tenant_id: 'T-001', unique_key: 'L-001|2026-12|RENT'}),
+      chargeRow({charge_id: 'C-00002', lease_id: 'L-002', tenant_id: 'T-002', amount_cents: '185000', unique_key: 'L-002|2026-12|RENT'}),
+      chargeRow({charge_id: 'C-00003', lease_id: 'L-003', tenant_id: 'T-003', amount_cents: '120000', unique_key: 'L-003|2026-12|RENT'}),
+    ],
+    payments: [
+      paymentRow({payment_id: 'PMT-00001', tenant_id: 'T-001', amount_cents: '150000', received_date: '2026-12-04'}),
+    ],
+    allocations: [
+      allocationRow({allocation_id: 'AL-00001', payment_id: 'PMT-00001', charge_id: 'C-00001', amount_cents: '150000'}),
+    ],
+  });
+  const result = context.generateLateFeeCandidates_('2026-12', {dryRun: true, asOfDate: '2026-12-06'});
+  assert.equal(result.candidates.length, 1, 'only the unpaid, policy-authorized lease gets the fee');
+  assert.equal(result.candidates[0].lease_id, 'L-002');
+  assert.equal(result.candidates[0].fee_amount_cents, 15000);
+  assert.ok(result.excluded.some(e => e.lease_id === 'L-003' && e.reason === 'LEASE_HAS_NO_FEE_POLICY'));
+});
+
+test('D1 regression: duplicate prevention is lease-scoped and idempotent', () => {
+  const {context} = setupMinimal({
+    tenants: [
+      tenantRow({tenant_id: 'T-001', name: 'Tenant One'}),
+      tenantRow({tenant_id: 'T-002', name: 'Tenant Two', email: 'two@rent-fixture.test'}),
+    ],
+    leases: [
+      leaseRow({lease_id: 'L-001', tenant_id: 'T-001', rent_cents: '150000'}),
+      leaseRow({lease_id: 'L-002', tenant_id: 'T-002', rent_cents: '185000'}),
+    ],
+    charges: [
+      chargeRow({charge_id: 'C-00001', lease_id: 'L-001', tenant_id: 'T-001', unique_key: 'L-001|2026-12|RENT'}),
+      chargeRow({charge_id: 'C-00002', lease_id: 'L-002', tenant_id: 'T-002', amount_cents: '185000', unique_key: 'L-002|2026-12|RENT'}),
+    ],
+    payments: [
+      paymentRow({payment_id: 'PMT-00001', tenant_id: 'T-001', amount_cents: '150000', received_date: '2026-12-04'}),
+    ],
+    allocations: [
+      allocationRow({allocation_id: 'AL-00001', payment_id: 'PMT-00001', charge_id: 'C-00001', amount_cents: '150000'}),
+    ],
+  });
+  const first = context.generateLateFeeCandidates_('2026-12', {asOfDate: '2026-12-06'});
+  assert.equal(first.created, 1, 'only the unpaid lease posts a fee');
+  assert.equal(readTab(context, 'Charges').filter(c => c.category === 'LATE_FEE').length, 1);
+
+  const second = context.generateLateFeeCandidates_('2026-12', {asOfDate: '2026-12-06'});
+  assert.equal(second.created, 0, 'no duplicate candidate for the unpaid lease');
+  assert.ok(second.excluded.some(e => e.lease_id === 'L-002' && e.reason === 'FEE_ALREADY_EXISTS'));
+  assert.equal(readTab(context, 'Charges').filter(c => c.category === 'LATE_FEE').length, 1);
+});
+
+test('D1 regression: reversing a payment re-opens only that lease', () => {
+  const {context} = setupMinimal({
+    tenants: [
+      tenantRow({tenant_id: 'T-001', name: 'Tenant One'}),
+      tenantRow({tenant_id: 'T-002', name: 'Tenant Two', email: 'two@rent-fixture.test'}),
+    ],
+    leases: [
+      leaseRow({lease_id: 'L-001', tenant_id: 'T-001', rent_cents: '150000'}),
+      leaseRow({lease_id: 'L-002', tenant_id: 'T-002', rent_cents: '185000'}),
+    ],
+    charges: [
+      chargeRow({charge_id: 'C-00001', lease_id: 'L-001', tenant_id: 'T-001', unique_key: 'L-001|2026-12|RENT'}),
+      chargeRow({charge_id: 'C-00002', lease_id: 'L-002', tenant_id: 'T-002', amount_cents: '185000', unique_key: 'L-002|2026-12|RENT'}),
+    ],
+    payments: [
+      paymentRow({payment_id: 'PMT-00001', tenant_id: 'T-001', amount_cents: '150000', received_date: '2026-12-04'}),
+    ],
+    allocations: [
+      allocationRow({allocation_id: 'AL-00001', payment_id: 'PMT-00001', charge_id: 'C-00001', amount_cents: '150000'}),
+    ],
+  });
+
+  const first = context.generateLateFeeCandidates_('2026-12', {asOfDate: '2026-12-06'});
+  assert.equal(first.created, 1);
+  assert.equal(first.candidates[0].lease_id, 'L-002');
+
+  const reversed = context.reversePayment_('PMT-00001', 'Bank returned the payment');
+  assert.equal(reversed.success, true, JSON.stringify(reversed.errors));
+
+  const second = context.generateLateFeeCandidates_('2026-12', {dryRun: true, asOfDate: '2026-12-06'});
+  assert.equal(second.candidates.length, 1, 'L-001 now eligible; L-002 already has a fee');
+  assert.equal(second.candidates[0].lease_id, 'L-001');
+  assert.equal(second.candidates[0].unpaid_rent_at_deadline_cents, 150000);
+});
+
+// =====================================================================
 // Generation, duplicate prevention, approval, waiver, adjustment
 // =====================================================================
 
@@ -731,14 +1070,32 @@ test('the cutoff is inclusive of the 5th and exclusive of the 6th at the date bo
     [chargeRow()],
     [paymentRow({received_date: '2026-12-05'})],
     [allocationRow()],
-    '2026-12', '2026-12-05'
+    'L-001', '2026-12', '2026-12-05'
   ), 0);
   assert.equal(context.computeUnpaidRentAtDeadline_(
     [chargeRow()],
     [paymentRow({received_date: '2026-12-06'})],
     [allocationRow()],
-    '2026-12', '2026-12-05'
+    'L-001', '2026-12', '2026-12-05'
   ), 150000);
+});
+
+test('computeUnpaidRentAtDeadline_ is scoped to a single lease', () => {
+  const {context} = setupMinimal();
+  const charges = [
+    chargeRow({charge_id: 'C-00001', lease_id: 'L-001', unique_key: 'L-001|2026-12|RENT'}),
+    chargeRow({charge_id: 'C-00002', lease_id: 'L-002', amount_cents: '185000', unique_key: 'L-002|2026-12|RENT'}),
+  ];
+  const payments = [
+    paymentRow({payment_id: 'PMT-00001', amount_cents: '150000', received_date: '2026-12-04'}),
+  ];
+  const allocations = [
+    allocationRow({allocation_id: 'AL-00001', payment_id: 'PMT-00001', charge_id: 'C-00001', amount_cents: '150000'}),
+  ];
+  // L-001 is fully covered by its own allocation, so it owes nothing.
+  assert.equal(context.computeUnpaidRentAtDeadline_(charges, payments, allocations, 'L-001', '2026-12', '2026-12-05'), 0);
+  // L-002 has no allocation of its own, so its full rent remains unpaid.
+  assert.equal(context.computeUnpaidRentAtDeadline_(charges, payments, allocations, 'L-002', '2026-12', '2026-12-05'), 185000);
 });
 
 test('every late-fee mutation writes an audit entry and stays inside the lock', () => {

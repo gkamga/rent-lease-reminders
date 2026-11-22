@@ -336,16 +336,19 @@ function resolveLateFeeAmount_(policy, baseCents) {
 }
 
 /**
- * Reconciled, allocated rent for one period whose effective payment date is on
- * or before the grace deadline. Only POSTED rent charges and RECONCILED
- * payments with ACTIVE allocations count; received_date is the effective date.
+ * Reconciled, allocated rent for one lease and one period whose effective
+ * payment date is on or before the grace deadline. Only POSTED rent charges
+ * belonging to the given lease and period, and RECONCILED payments with ACTIVE
+ * allocations attached to those charges, count; received_date is the effective
+ * date. Other leases, tenants, prior periods and unrelated charges are
+ * excluded so a fully paid lease is never offset by someone else's balance.
  */
-function computeReconciledRentPaidByDeadline_(charges, payments, allocations, period, deadlineDate) {
+function computeReconciledRentPaidByDeadline_(charges, payments, allocations, leaseId, period, deadlineDate) {
   var chargeIds = {};
   for (var c = 0; c < (charges || []).length; c++) {
     var charge = charges[c];
     if (charge.category === 'RENT' && charge.status === 'POSTED' &&
-        charge.rent_period === period) {
+        charge.lease_id === leaseId && charge.rent_period === period) {
       chargeIds[charge.charge_id] = true;
     }
   }
@@ -368,13 +371,13 @@ function computeReconciledRentPaidByDeadline_(charges, payments, allocations, pe
   return total;
 }
 
-/** Total POSTED rent charged for a period (the percentage-fee base). */
-function computeRentChargedForPeriod_(charges, period) {
+/** Total POSTED rent charged for one lease and period (the percentage-fee base). */
+function computeRentChargedForPeriod_(charges, leaseId, period) {
   var rentCharged = 0;
   for (var c = 0; c < (charges || []).length; c++) {
     var charge = charges[c];
     if (charge.category === 'RENT' && charge.status === 'POSTED' &&
-        charge.rent_period === period) {
+        charge.lease_id === leaseId && charge.rent_period === period) {
       rentCharged += parseInt(charge.amount_cents, 10) || 0;
     }
   }
@@ -382,13 +385,18 @@ function computeRentChargedForPeriod_(charges, period) {
 }
 
 /**
- * Rent still unpaid as of the grace deadline. Never includes prior-month
- * balances, existing fees, or unrelated charges (confirmed PRE-04 rule).
+ * Rent still unpaid for one lease as of the grace deadline. Never includes
+ * prior-month balances, existing fees, or unrelated charges, and never mixes
+ * other leases or tenants into the figure (confirmed PRE-04 rule).
+ *
+ * Contract: explicit (leaseId, rentPeriod, cutoff). Only RENT charges belonging
+ * to that lease and period contribute to the base; only reconciled payment
+ * allocations attached to those charges reduce it.
  */
-function computeUnpaidRentAtDeadline_(charges, payments, allocations, period, deadlineDate) {
-  var rentCharged = computeRentChargedForPeriod_(charges, period);
+function computeUnpaidRentAtDeadline_(charges, payments, allocations, leaseId, period, deadlineDate) {
+  var rentCharged = computeRentChargedForPeriod_(charges, leaseId, period);
   var paid = computeReconciledRentPaidByDeadline_(
-    charges, payments, allocations, period, deadlineDate
+    charges, payments, allocations, leaseId, period, deadlineDate
   );
   return Math.max(0, rentCharged - paid);
 }

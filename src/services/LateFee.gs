@@ -110,7 +110,7 @@ function listLateFeeCandidates_(filters) {
 
     var deadline = lateFeeGraceDeadline_(charge.rent_period);
     var unpaidAtDeadline = computeUnpaidRentAtDeadline_(
-      charges, payments, allocations, charge.rent_period, deadline
+      charges, payments, allocations, charge.lease_id, charge.rent_period, deadline
     );
     var tenant = tenantMap[charge.tenant_id];
     var lease = leaseMap[charge.lease_id] || null;
@@ -254,7 +254,7 @@ function generateLateFeeCandidates_(period, options) {
       }
 
       var unpaidAtDeadline = computeUnpaidRentAtDeadline_(
-        charges, payments, allocations, period, deadline
+        charges, payments, allocations, lease.lease_id, period, deadline
       );
       if (unpaidAtDeadline <= 0) {
         excluded.push({
@@ -264,7 +264,7 @@ function generateLateFeeCandidates_(period, options) {
         continue;
       }
 
-      var rentCharged = computeRentChargedForPeriod_(charges, period);
+      var rentCharged = computeRentChargedForPeriod_(charges, lease.lease_id, period);
       var feeAmount = resolveLateFeeAmount_(verification.policy, rentCharged);
       if (feeAmount === null) {
         excluded.push({
