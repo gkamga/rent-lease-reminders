@@ -26,7 +26,7 @@ Synthetic evidence supports foundation tests; it is not landlord approval, payme
 - [x] Both public endpoints deny anonymous, non-owner, and unknown identities in local tests.
 - [x] Owner-only deployment settings, workbook access, and identity scopes documented.
 - [x] INC-02 local implementation verification: 166 Node + 15 Python tests pass; ALLOWALL framing removed; standalone `SHEET_ID` binding and template rendering fixed.
-- [x] INC-04 local implementation verification: lease-scoped $150 late-fee policies, candidate review, dispute holds and the `OPEN/READY` gate implemented; 271 Node + 15 Python tests pass; historical $50 fees and the 194-balance oracle unchanged.
+- [x] INC-04 implementation verification and merge: lease-scoped $150 late-fee policies, candidate review, dispute holds and the `OPEN/READY` gate implemented; 300 Node + 15 Python tests pass; historical $50 fees and the 194-balance oracle unchanged; merged to `main`. PRE-04, PRE-05 and D2 remain outstanding owner decisions.
 - [x] Commit safeguards scan the index, reject forced-add credentials/exports, and block an actual unsafe temporary-repository commit in tests.
 - [x] Landing/health exposes no tenant data, identities, secrets, workbook IDs, or script IDs.
 - [ ] Owner configures actual separate Google projects/private workbooks.
