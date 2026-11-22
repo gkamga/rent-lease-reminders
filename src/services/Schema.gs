@@ -56,6 +56,10 @@ var TAB_SCHEMAS_ = {
     uniqueKeys: ['unique_key'],
     dateColumns: ['due_date'],
     timestampColumns: ['created_at'],
+    textColumns: [
+      'charge_id', 'lease_id', 'tenant_id', 'rent_period', 'category',
+      'policy_id', 'status', 'created_by', 'unique_key', 'note',
+    ],
   },
   Payments: {
     columns: [
@@ -67,12 +71,17 @@ var TAB_SCHEMAS_ = {
     primaryKey: 'payment_id',
     dateColumns: ['received_date'],
     timestampColumns: ['reconciled_at', 'created_at'],
+    textColumns: [
+      'payment_id', 'tenant_id', 'reference', 'status', 'reconciled_by',
+      'reverses_payment_id', 'note',
+    ],
   },
   Allocations: {
     columns: ['allocation_id', 'payment_id', 'charge_id', 'amount_cents', 'status', 'created_at'],
     required: ['allocation_id', 'payment_id', 'charge_id', 'amount_cents', 'status', 'created_at'],
     primaryKey: 'allocation_id',
     timestampColumns: ['created_at'],
+    textColumns: ['allocation_id', 'payment_id', 'charge_id', 'status'],
   },
   FeePolicies: {
     columns: [
@@ -91,6 +100,7 @@ var TAB_SCHEMAS_ = {
     required: ['rent_period', 'status', 'ledger_revision'],
     primaryKey: 'rent_period',
     timestampColumns: ['marked_ready_at', 'invalidated_at'],
+    textColumns: ['rent_period', 'status', 'marked_ready_by', 'note'],
   },
   Holds: {
     columns: [
@@ -100,6 +110,9 @@ var TAB_SCHEMAS_ = {
     required: ['hold_id', 'tenant_id', 'reason', 'active', 'created_at'],
     primaryKey: 'hold_id',
     timestampColumns: ['created_at', 'cleared_at'],
+    // The scope is a YYYY-MM accounting period or a lease_id, and the reason
+    // is free text. Sheets must never parse any of them into a Date or number.
+    textColumns: ['hold_id', 'tenant_id', 'rent_period_or_lease_id', 'reason'],
   },
   Templates: {
     columns: [
@@ -119,6 +132,11 @@ var TAB_SCHEMAS_ = {
     required: ['event_key', 'notice_type', 'status', 'attempted_at'],
     primaryKey: 'event_key',
     timestampColumns: ['attempted_at', 'updated_at'],
+    textColumns: [
+      'event_key', 'run_id', 'notice_type', 'tenant_id', 'lease_id',
+      'rent_period', 'channel', 'recipient_masked', 'template_version',
+      'status', 'provider_id', 'error_code',
+    ],
   },
   RunLog: {
     columns: [
@@ -139,6 +157,10 @@ var TAB_SCHEMAS_ = {
     required: ['audit_id', 'at', 'actor', 'action', 'entity_type', 'entity_id'],
     primaryKey: 'audit_id',
     timestampColumns: ['at'],
+    textColumns: [
+      'audit_id', 'actor', 'action', 'entity_type', 'entity_id',
+      'reason', 'before_redacted', 'after_redacted',
+    ],
   },
   Settings: {
     columns: ['key', 'value', 'updated_at', 'updated_by'],
@@ -226,6 +248,33 @@ function isDateOnlyColumn_(name, column) {
 
 function isTimestampColumn_(name, column) {
   return getTimestampColumns_(name).indexOf(column) !== -1;
+}
+
+/**
+ * Text columns hold identifiers, period strings and user-entered text. They
+ * must never be parsed by Sheets into dates or numbers.
+ */
+function getTextColumns_(name) {
+  var schema = TAB_SCHEMAS_[name];
+  return schema && schema.textColumns ? schema.textColumns.slice() : [];
+}
+
+function isTextColumn_(name, column) {
+  return getTextColumns_(name).indexOf(column) !== -1;
+}
+
+/** Rent periods are stored as YYYY-MM text, never as a date. */
+function isRentPeriodColumn_(column) {
+  return column === 'rent_period';
+}
+
+/**
+ * A Holds scope is either a YYYY-MM accounting period or a lease_id. Anything
+ * Sheets parses into a Date in this column therefore came from a period, but
+ * only the first-of-month form is unambiguous (see normalizeHoldScopeValue_).
+ */
+function isHoldScopeColumn_(column) {
+  return column === 'rent_period_or_lease_id';
 }
 
 // ---- ID validation ----
@@ -465,6 +514,9 @@ function computePeriodBalances_(charges, payments, allocations) {
   var balances = {};
   for (var c = 0; c < charges.length; c++) {
     var ch = charges[c];
+    // Only POSTED charges are authoritative. Proposed or waived late fees are
+    // review/waiver records, never owed amounts (INC-04).
+    if (ch.status !== 'POSTED') {continue;}
     var periodKey = ch.tenant_id + '|' + ch.rent_period;
     if (!balances[periodKey]) {
       balances[periodKey] = {
@@ -475,6 +527,8 @@ function computePeriodBalances_(charges, payments, allocations) {
         fee_charged_cents: 0,
         fee_allocated_cents: 0,
         fee_credits_cents: 0,
+        opening_charged_cents: 0,
+        opening_allocated_cents: 0,
       };
     }
     var b = balances[periodKey];
@@ -487,6 +541,10 @@ function computePeriodBalances_(charges, payments, allocations) {
     } else if (ch.category === 'LATE_FEE') {
       b.fee_charged_cents += amount;
       b.fee_allocated_cents += allocated;
+    } else if (ch.category === 'OPENING_BALANCE') {
+      // Imported prior balances are distinct from current-period rent.
+      b.opening_charged_cents += amount;
+      b.opening_allocated_cents += allocated;
     } else if (ch.category === 'ADJUSTMENT') {
       // Signed adjustment: negative values are credits (reduce owed amounts)
       // Taking absolute value since the fixture stores credits as negatives
@@ -499,6 +557,7 @@ function computePeriodBalances_(charges, payments, allocations) {
     var b = balances[key];
     b.unpaid_rent_cents = Math.max(0, b.rent_charged_cents - b.rent_allocated_cents);
     b.unpaid_fee_cents = Math.max(0, b.fee_charged_cents - b.fee_allocated_cents - b.fee_credits_cents);
+    b.unpaid_opening_cents = Math.max(0, b.opening_charged_cents - b.opening_allocated_cents);
     b.total_current_cents = b.unpaid_rent_cents + b.unpaid_fee_cents;
   }
 
@@ -515,7 +574,8 @@ function computePriorBalances_(balancesByPeriod, currentPeriod) {
     var b = balancesByPeriod[key];
     if (b.rent_period < currentPeriod) {
       var tid = b.tenant_id;
-      priorBalances[tid] = (priorBalances[tid] || 0) + b.unpaid_rent_cents + b.unpaid_fee_cents;
+      priorBalances[tid] = (priorBalances[tid] || 0) +
+        b.unpaid_rent_cents + b.unpaid_fee_cents + (b.unpaid_opening_cents || 0);
     }
   }
   return priorBalances;

@@ -1,4 +1,4 @@
-const APP_VERSION_ = '0.0.0-inc02';
+const APP_VERSION_ = '0.0.0-inc04';
 
 /** Owner-only foundation page. Request parameters confer no authority. */
 function doGet() {
@@ -379,4 +379,137 @@ function getLease(leaseId) {
  */
 function saveLease(data) {
   return saveLease_(data);
+}
+
+// =========================================================================
+// INC-03: Charges, Payments, Allocations and Corrections
+// =========================================================================
+
+/** Generate missing monthly rent charges for a YYYY-MM period. */
+function generateRentCharges(period, options) {
+  return generateRentCharges_(period, options);
+}
+
+/** Generate charges for the month after the property-local as-of date. */
+function generateNextMonthCharges(asOfDate) {
+  return generateNextMonthCharges_(asOfDate);
+}
+
+/** List charges filtered by tenant, period, category or status. */
+function listCharges(filters) {
+  return listCharges_(filters);
+}
+
+/** Get one charge with allocated and unpaid amounts. */
+function getCharge(chargeId) {
+  return getCharge_(chargeId);
+}
+
+/** Record an unreconciled payment with explicit charge allocations. */
+function recordPayment(payload) {
+  return recordPayment_(payload);
+}
+
+/** Mark a payment reconciled after the owner verifies clearance. */
+function reconcilePayment(paymentId) {
+  return reconcilePayment_(paymentId);
+}
+
+/** Reverse a payment with a mandatory reason. */
+function reversePayment(paymentId, reason) {
+  return reversePayment_(paymentId, reason);
+}
+
+/** Atomically reverse a payment and record its replacement. */
+function replacePayment(paymentId, payload, reason) {
+  return replacePayment_(paymentId, payload, reason);
+}
+
+/** List payments with allocations, periods and unapplied credits. */
+function listPayments(filters) {
+  return listPayments_(filters);
+}
+
+/** Get one payment with allocation detail. */
+function getPayment(paymentId) {
+  return getPayment_(paymentId);
+}
+
+/** Tenant account view for one rent period. */
+function getTenantAccount(tenantId, period) {
+  return getTenantAccount_(tenantId, period);
+}
+
+/** Outstanding balances for a rent period, in integer cents. */
+function getOutstandingBalances(filters) {
+  return getOutstandingBalances_(filters);
+}
+
+/** Derived, read-only Unpaid Rent projection. */
+function getUnpaidRentProjection(period) {
+  return getUnpaidRentProjection_(period);
+}
+
+/** Compare the projection with the read-only Unpaid Rent tab. */
+function detectUnpaidRentDiscrepancies(period) {
+  return detectUnpaidRentDiscrepancies_(period);
+}
+
+// =========================================================================
+// INC-04: Late-fee policies, holds and reconciliation
+// =========================================================================
+
+/** List configured late-fee policies. */
+function listFeePolicies() {
+  return listFeePolicies_();
+}
+
+/** List late-fee charges (proposed, posted, waived) for review. */
+function listLateFeeCandidates(filters) {
+  return listLateFeeCandidates_(filters);
+}
+
+/** Generate PROPOSED late-fee candidates for a period (dry-run unless executed). */
+function generateLateFeeCandidates(period, options) {
+  return generateLateFeeCandidates_(period, options);
+}
+
+/** Approve a PROPOSED late fee, posting it to the ledger. */
+function approveLateFee(chargeId) {
+  return approveLateFee_(chargeId);
+}
+
+/** Waive a PROPOSED late fee with a mandatory reason. */
+function waiveLateFee(chargeId, reason) {
+  return waiveLateFee_(chargeId, reason);
+}
+
+/** Adjust a PROPOSED late fee amount with a mandatory reason. */
+function adjustLateFee(chargeId, amountCents, reason) {
+  return adjustLateFee_(chargeId, amountCents, reason);
+}
+
+/** Place a tenant/period dispute hold. */
+function placeHold(payload) {
+  return placeHold_(payload);
+}
+
+/** Clear a dispute hold with a mandatory reason. */
+function clearHold(holdId, reason) {
+  return clearHold_(holdId, reason);
+}
+
+/** List dispute holds. */
+function listHolds(filters) {
+  return listHolds_(filters);
+}
+
+/** Mark a period READY after unresolved payments, holds and fees are resolved. */
+function markPeriodReady(period) {
+  return markPeriodReady_(period);
+}
+
+/** Readiness status, blockers and excluded accounts for a period. */
+function getReconciliationStatus(period) {
+  return getReconciliationStatus_(period);
 }

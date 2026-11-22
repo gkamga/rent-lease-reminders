@@ -254,8 +254,8 @@ function saveTenant_(data) {
   // Write under lock
   withLock_(function () {
     setRows_('Tenants', tenants);
-    // Record audit
-    recordAudit_(
+    // Record audit. The outer lock is already held; do not acquire a second one.
+    recordAuditUnderLock_(
       isNew ? 'TENANT_CREATED' : 'TENANT_UPDATED',
       'TENANT', tenantId,
       before ? JSON.stringify(before) : null,
@@ -297,7 +297,7 @@ function deactivateTenant_(tenantId, reason) {
 
       withLock_(function () {
         setRows_('Tenants', tenants);
-        recordAudit_('TENANT_DEACTIVATED', 'TENANT', tenantId, before, after,
+        recordAuditUnderLock_('TENANT_DEACTIVATED', 'TENANT', tenantId, before, after,
           reason || 'Tenant deactivated');
       });
 
@@ -484,7 +484,7 @@ function saveLease_(data) {
   // Write under lock
   withLock_(function () {
     setRows_('Leases', leases);
-    recordAudit_(
+    recordAuditUnderLock_(
       isNew ? 'LEASE_CREATED' : 'LEASE_UPDATED',
       'LEASE', leaseId,
       before ? JSON.stringify(before) : null,
@@ -646,29 +646,18 @@ function buildLeaseRowFromColumns_(cols, data, leaseId) {
 }
 
 /**
- * Write an audit log entry.
+ * Build an AuditLog row without assigning an audit_id.
+ * Callers must hold the script lock.
  */
-function recordAudit_(action, entityType, entityId, before, after, reason) {
-  var allData = exportAllTabRows_();
-  var audits = allData.AuditLog || [];
-
-  var existingIds = [];
-  for (var i = 0; i < audits.length; i++) {
-    existingIds.push(audits[i].audit_id);
-  }
-
-  var auditId = generateNextId_('audit_id', existingIds);
-
+function buildAuditEntry_(action, entityType, entityId, before, after, reason, actor) {
   var entry = {};
   var cols = TAB_SCHEMAS_.AuditLog.columns;
   for (var i = 0; i < cols.length; i++) {
     var col = cols[i];
-    if (col === 'audit_id') {
-      entry[col] = auditId;
-    } else if (col === 'at') {
+    if (col === 'at') {
       entry[col] = new Date().toISOString();
     } else if (col === 'actor') {
-      entry[col] = 'webapp';
+      entry[col] = actor || currentActor_();
     } else if (col === 'action') {
       entry[col] = action;
     } else if (col === 'entity_type') {
@@ -685,11 +674,46 @@ function recordAudit_(action, entityType, entityId, before, after, reason) {
       entry[col] = '';
     }
   }
+  return entry;
+}
 
-  audits.push(entry);
+/**
+ * Append audit entries while the caller already holds the script lock.
+ * This avoids nesting LockService acquisition inside a mutation.
+ */
+function appendAuditEntriesUnderLock_(entries) {
+  if (!entries || entries.length === 0) {return;}
+  var audits = getSheetByName_('AuditLog') ? (getRows_('AuditLog') || []) : [];
+  var existingIds = [];
+  for (var i = 0; i < audits.length; i++) {
+    existingIds.push(audits[i].audit_id);
+  }
 
-  // Append under lock
+  var newRows = [];
+  for (var e = 0; e < entries.length; e++) {
+    var auditId = generateNextId_('audit_id', existingIds);
+    existingIds.push(auditId);
+    entries[e].audit_id = auditId;
+    newRows.push(entries[e]);
+  }
+
+  // Append only the new audit rows; existing history is never rewritten.
+  appendRows_('AuditLog', newRows);
+}
+
+/** Record one audit entry while the caller already holds the lock. */
+function recordAuditUnderLock_(action, entityType, entityId, before, after, reason, actor) {
+  appendAuditEntriesUnderLock_([
+    buildAuditEntry_(action, entityType, entityId, before, after, reason, actor),
+  ]);
+}
+
+/**
+ * Write an audit log entry and acquire the lock itself.
+ * Use recordAuditUnderLock_ from inside an existing withLock_ block.
+ */
+function recordAudit_(action, entityType, entityId, before, after, reason) {
   withLock_(function () {
-    setRows_('AuditLog', audits);
+    recordAuditUnderLock_(action, entityType, entityId, before, after, reason);
   });
 }

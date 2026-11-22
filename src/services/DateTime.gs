@@ -127,12 +127,61 @@ function formatWallIso_(date) {
 }
 
 /**
+ * Normalize a Holds scope to canonical text.
+ *
+ * A scope is a YYYY-MM accounting period or a lease_id. Sheets parses a
+ * written "2026-12" into a Date for the first of the month, which is the only
+ * unambiguous way a Date can appear here; that form is mapped back to
+ * YYYY-MM. Any other date (for example a legacy "2027-01-15") is preserved as
+ * date-only text so callers can report it instead of silently reinterpreting
+ * it as a period.
+ */
+function normalizeHoldScopeValue_(value) {
+  if (value === null || value === undefined) {return '';}
+  if (typeof value === 'string') {return value.trim();}
+
+  var dateOnly = normalizeDateOnlyValue_(value);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(dateOnly) && dateOnly.slice(8, 10) === '01') {
+    return dateOnly.slice(0, 7);
+  }
+  return dateOnly;
+}
+
+/**
+ * Normalize a value for a text column. Sheets can coerce a period such as
+ * "2026-12" or a reference such as "2026-12" into a Date; convert such cells
+ * back to deterministic text instead of leaking a Date object to callers.
+ * Genuine strings are always returned unchanged.
+ */
+function normalizeTextValue_(tabName, column, value) {
+  if (typeof value !== 'number' && !isDateObject_(value)) {return value;}
+
+  // Holds scope has its own rule: only a first-of-month Date is a period.
+  if (isHoldScopeColumn_(column)) {return normalizeHoldScopeValue_(value);}
+
+  var dateOnly = normalizeDateOnlyValue_(value);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateOnly)) {return value;}
+
+  // Rent periods are always YYYY-MM.
+  if (isRentPeriodColumn_(column)) {return dateOnly.slice(0, 7);}
+
+  // A date-like audit entity is almost always a rent period: Sheets parsed
+  // "2026-12" as the first day of December.
+  if (tabName === 'AuditLog' && column === 'entity_id' && dateOnly.slice(8, 10) === '01') {
+    return dateOnly.slice(0, 7);
+  }
+
+  return dateOnly;
+}
+
+/**
  * Normalize one stored cell according to its schema column type.
  * Unknown columns are returned unchanged.
  */
 function normalizeStoredValue_(tabName, column, value) {
   if (isDateOnlyColumn_(tabName, column)) {return normalizeDateOnlyValue_(value);}
   if (isTimestampColumn_(tabName, column)) {return normalizeTimestampValue_(value);}
+  if (isTextColumn_(tabName, column)) {return normalizeTextValue_(tabName, column, value);}
   return value;
 }
 

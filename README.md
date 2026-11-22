@@ -1,6 +1,6 @@
 # Rent & Lease Reminder Manager
 
-An owner-operated Google Apps Script web application backed by the landlord's existing Google Sheets workbook, designed for approximately 50 tenants. **INC-00 through INC-02 are implemented:** owner-only web dashboard, tenant and lease management interface with search/filter/create/edit/deactivate, E.164 phone validation, lease conflict detection, audit logging, and responsive mobile-friendly UI. Also includes versioned Google Sheets schema, lock-protected storage, synthetic-data import/reconciliation, backup/restore, and audit foundations. Live email, SMS, and automatic fee posting are disabled. Ledger (INC-03+), payment entry, notification scheduling, and delivery channels belong to later increments.
+An owner-operated Google Apps Script web application backed by the landlord's existing Google Sheets workbook, designed for approximately 50 tenants. **INC-00 through INC-04 are implemented:** owner-only web dashboard, tenant and lease management, versioned Google Sheets schema with lock-protected storage, synthetic-data import/reconciliation, backup/restore and audit foundations, a verified rent ledger (charges, payments, allocations, corrections, balances), lease-scoped late-fee policies with candidate review/approval/waiver, dispute holds, and a period-level `OPEN/READY` reconciliation gate. Live email, SMS, and automatic fee posting remain disabled; production fee posting requires verified per-lease authorization.
 
 The approved architecture remains Apps Script HTML Service + Google Sheets, with MailApp and Twilio planned for later increments. There is no application server, external database, AI agent, or additional application cloud infrastructure.
 
@@ -15,6 +15,9 @@ The approved architecture remains Apps Script HTML Service + Google Sheets, with
 - [PRE-01–PRE-10 readiness checklist](docs/READINESS-CHECKLIST.md)
 - [INC-00 verification report](docs/INC-00-REPORT.md)
 - [INC-01 verification report](docs/INC-01-REPORT.md)
+- [INC-02 verification report](docs/INC-02-REPORT.md)
+- [INC-03 verification report](docs/INC-03-REPORT.md)
+- [INC-04 verification report](docs/INC-04-REPORT.md)
 
 ## Repository layout
 
@@ -106,4 +109,4 @@ First follow [deployment instructions](docs/DEPLOYMENT.md) for login, properties
 - The skeleton rejects attempted live-delivery/automatic-fee enablement, including in PROD. No provider adapters or triggers exist.
 - Quotas vary by account and can change. Published limits include 100 email recipients/day for consumer accounts, 1,500/day for Workspace, and six minutes per execution. Overlapping workflows and alerts matter at 50 tenants; future delivery code must preflight quotas. [Current Google quota table](https://developers.google.com/apps-script/guides/services/quotas)
 
-INC-02 deployment verification is **blocked pending owner Google authorization**; see the [INC-02 report](docs/INC-02-REPORT.md). INC-03 has not started. INC-01 migration mapping still requires a redacted sample of the current Sheet (PRE-01); synthetic data supports isolated development only.
+INC-04 is implemented and verified locally (271 Node + 15 Python tests pass); live DEV verification and production fee posting remain gated on owner authorization and verified per-lease fee authorization. INC-01 migration mapping still requires a redacted sample of the current Sheet (PRE-01); synthetic data supports isolated development only.

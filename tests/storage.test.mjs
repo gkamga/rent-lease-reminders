@@ -622,3 +622,66 @@ test('B-01: timestamp normalization accepts serials without shifting wall time',
   );
   assert.equal(context.normalizeTimestampValue_('11/20/2026, 12:00 PM'), '11/20/2026, 12:00 PM');
 });
+
+// =====================================================================
+// INC-03: text-column protection (period strings must never become Dates)
+// =====================================================================
+
+test('INC-03: rent_period and audit entity_id are written as plain text', () => {
+  const ss = new MockSpreadsheet('Test');
+  const { context } = createRuntime(ss);
+  populateSheet(context, ss, 'Charges', []);
+
+  context.appendRows_('Charges', [{
+    charge_id: 'C-00999',
+    lease_id: 'L-001',
+    tenant_id: 'T-001',
+    rent_period: '2027-01',
+    category: 'RENT',
+    amount_cents: '150000',
+    due_date: '2027-01-01',
+    policy_id: '',
+    status: 'POSTED',
+    created_at: '2026-12-20T10:00:00-05:00',
+    created_by: 'landlord@rent-fixture.test',
+    unique_key: 'L-001|2027-01|RENT',
+    note: 'text-column test',
+  }]);
+
+  const sheet = ss.getSheetByName('Charges');
+  const headers = sheet.rows[0];
+  const textFormats = (sheet.numberFormatCalls || [])
+    .filter(call => call.format === '@')
+    .map(call => headers[call.col - 1]);
+  assert.ok(textFormats.includes('rent_period'));
+  assert.ok(textFormats.includes('unique_key'));
+
+  // Simulate Sheets parsing "2027-01" into a Date cell.
+  const rentIndex = headers.indexOf('rent_period');
+  sheet.rows[1][rentIndex] = new Date(2027, 0, 1);
+  const rows = context.getRows_('Charges');
+  assert.equal(rows[0].rent_period, '2027-01');
+  assert.equal(typeof rows[0].rent_period, 'string');
+});
+
+test('INC-03: Date-coerced audit entity_id is normalized to its rent period', () => {
+  const ss = new MockSpreadsheet('Test');
+  const { context } = createRuntime(ss);
+  populateSheet(context, ss, 'AuditLog', [{
+    audit_id: 'AUD-00999',
+    at: '2026-11-22T01:07:20.923Z',
+    actor: 'owner@foundation.test',
+    action: 'RECONCILIATION_INVALIDATED',
+    entity_type: 'RECONCILIATION',
+    entity_id: new Date(2026, 11, 1), // Sheets parsed "2026-12"
+    reason: 'test',
+    before_redacted: '',
+    after_redacted: '',
+  }]);
+
+  const rows = context.getRows_('AuditLog');
+  assert.equal(rows[0].entity_id, '2026-12');
+  assert.equal(typeof rows[0].entity_id, 'string');
+  assert.equal(context.normalizeTextValue_('Payments', 'reference', new Date(2026, 11, 4)), '2026-12-04');
+  assert.equal(context.normalizeTextValue_('Charges', 'rent_period', '2026-12'), '2026-12');
+});
