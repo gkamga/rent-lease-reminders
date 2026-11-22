@@ -162,7 +162,8 @@ function rowsToObjects_(tabName, headers, dataRows) {
       // Normalize date-only and timestamp columns back to their canonical
       // string representation before any caller sees them.
       if (isDateOnlyColumn_(tabName, headers[c]) ||
-          isTimestampColumn_(tabName, headers[c])) {
+          isTimestampColumn_(tabName, headers[c]) ||
+          isTextColumn_(tabName, headers[c])) {
         value = normalizeStoredValue_(tabName, headers[c], value);
       }
       obj[headers[c]] = value;
@@ -213,6 +214,7 @@ function setRows_(tabName, rows) {
   // setValues() parses "yyyy-MM-dd" into a Date and the next read returns a
   // Date object (the original B-01 failure).
   applyDateOnlyColumnFormats_(tabName, sheet, 2, data.length);
+  applyTextColumnFormats_(tabName, sheet, 2, data.length);
   sheet.getRange(2, 1, data.length, cols.length).setValues(data);
 }
 
@@ -237,6 +239,7 @@ function appendRows_(tabName, rows) {
 
   var nextRow = Math.max(sheet.getLastRow(), 1) + 1;
   applyDateOnlyColumnFormats_(tabName, sheet, nextRow, data.length);
+  applyTextColumnFormats_(tabName, sheet, nextRow, data.length);
   sheet.getRange(nextRow, 1, data.length, cols.length).setValues(data);
 }
 
@@ -251,6 +254,25 @@ function applyDateOnlyColumnFormats_(tabName, sheet, startRow, numRows) {
   var cols = getAllTabColumns_(tabName) || [];
   for (var i = 0; i < dateColumns.length; i++) {
     var index = cols.indexOf(dateColumns[i]);
+    if (index === -1) {continue;}
+    var range = sheet.getRange(startRow, index + 1, numRows, 1);
+    if (typeof range.setNumberFormat === 'function') {
+      range.setNumberFormat('@');
+    }
+  }
+}
+
+/**
+ * Force text columns to plain-text format before writing. Without this,
+ * Sheets parses values such as "2026-12" or a numeric reference into a Date
+ * or number, and the next read returns the wrong type.
+ */
+function applyTextColumnFormats_(tabName, sheet, startRow, numRows) {
+  var textColumns = getTextColumns_(tabName);
+  if (!textColumns.length || !numRows || numRows < 1) {return;}
+  var cols = getAllTabColumns_(tabName) || [];
+  for (var i = 0; i < textColumns.length; i++) {
+    var index = cols.indexOf(textColumns[i]);
     if (index === -1) {continue;}
     var range = sheet.getRange(startRow, index + 1, numRows, 1);
     if (typeof range.setNumberFormat === 'function') {
@@ -285,7 +307,13 @@ function findRowNumberByKey_(tabName, keyField, key) {
   if (lastRow < 2) {return -1;}
   var values = sheet.getRange(2, keyIndex + 1, lastRow - 1, 1).getValues();
   for (var i = 0; i < values.length; i++) {
-    if (String(values[i][0]) === String(key)) {return i + 2;}
+    var value = values[i][0];
+    // A key column such as rent_period may have been coerced to a Date by
+    // Sheets. Normalize it before comparing so the row is still found.
+    if (isTextColumn_(tabName, keyField)) {
+      value = normalizeStoredValue_(tabName, keyField, value);
+    }
+    if (String(value) === String(key)) {return i + 2;}
   }
   return -1;
 }
@@ -307,6 +335,7 @@ function updateRowByKey_(tabName, keyField, key, row) {
     values.push(normalized[cols[c]] !== undefined ? normalized[cols[c]] : '');
   }
   applyDateOnlyColumnFormats_(tabName, sheet, rowNumber, 1);
+  applyTextColumnFormats_(tabName, sheet, rowNumber, 1);
   sheet.getRange(rowNumber, 1, 1, cols.length).setValues([values]);
   return true;
 }

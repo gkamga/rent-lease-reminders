@@ -56,6 +56,10 @@ var TAB_SCHEMAS_ = {
     uniqueKeys: ['unique_key'],
     dateColumns: ['due_date'],
     timestampColumns: ['created_at'],
+    textColumns: [
+      'charge_id', 'lease_id', 'tenant_id', 'rent_period', 'category',
+      'policy_id', 'status', 'created_by', 'unique_key', 'note',
+    ],
   },
   Payments: {
     columns: [
@@ -67,12 +71,17 @@ var TAB_SCHEMAS_ = {
     primaryKey: 'payment_id',
     dateColumns: ['received_date'],
     timestampColumns: ['reconciled_at', 'created_at'],
+    textColumns: [
+      'payment_id', 'tenant_id', 'reference', 'status', 'reconciled_by',
+      'reverses_payment_id', 'note',
+    ],
   },
   Allocations: {
     columns: ['allocation_id', 'payment_id', 'charge_id', 'amount_cents', 'status', 'created_at'],
     required: ['allocation_id', 'payment_id', 'charge_id', 'amount_cents', 'status', 'created_at'],
     primaryKey: 'allocation_id',
     timestampColumns: ['created_at'],
+    textColumns: ['allocation_id', 'payment_id', 'charge_id', 'status'],
   },
   FeePolicies: {
     columns: [
@@ -91,6 +100,7 @@ var TAB_SCHEMAS_ = {
     required: ['rent_period', 'status', 'ledger_revision'],
     primaryKey: 'rent_period',
     timestampColumns: ['marked_ready_at', 'invalidated_at'],
+    textColumns: ['rent_period', 'status', 'marked_ready_by', 'note'],
   },
   Holds: {
     columns: [
@@ -119,6 +129,11 @@ var TAB_SCHEMAS_ = {
     required: ['event_key', 'notice_type', 'status', 'attempted_at'],
     primaryKey: 'event_key',
     timestampColumns: ['attempted_at', 'updated_at'],
+    textColumns: [
+      'event_key', 'run_id', 'notice_type', 'tenant_id', 'lease_id',
+      'rent_period', 'channel', 'recipient_masked', 'template_version',
+      'status', 'provider_id', 'error_code',
+    ],
   },
   RunLog: {
     columns: [
@@ -139,6 +154,10 @@ var TAB_SCHEMAS_ = {
     required: ['audit_id', 'at', 'actor', 'action', 'entity_type', 'entity_id'],
     primaryKey: 'audit_id',
     timestampColumns: ['at'],
+    textColumns: [
+      'audit_id', 'actor', 'action', 'entity_type', 'entity_id',
+      'reason', 'before_redacted', 'after_redacted',
+    ],
   },
   Settings: {
     columns: ['key', 'value', 'updated_at', 'updated_by'],
@@ -226,6 +245,24 @@ function isDateOnlyColumn_(name, column) {
 
 function isTimestampColumn_(name, column) {
   return getTimestampColumns_(name).indexOf(column) !== -1;
+}
+
+/**
+ * Text columns hold identifiers, period strings and user-entered text. They
+ * must never be parsed by Sheets into dates or numbers.
+ */
+function getTextColumns_(name) {
+  var schema = TAB_SCHEMAS_[name];
+  return schema && schema.textColumns ? schema.textColumns.slice() : [];
+}
+
+function isTextColumn_(name, column) {
+  return getTextColumns_(name).indexOf(column) !== -1;
+}
+
+/** Rent periods are stored as YYYY-MM text, never as a date. */
+function isRentPeriodColumn_(column) {
+  return column === 'rent_period';
 }
 
 // ---- ID validation ----
