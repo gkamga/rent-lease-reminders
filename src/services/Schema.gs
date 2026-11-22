@@ -110,6 +110,9 @@ var TAB_SCHEMAS_ = {
     required: ['hold_id', 'tenant_id', 'reason', 'active', 'created_at'],
     primaryKey: 'hold_id',
     timestampColumns: ['created_at', 'cleared_at'],
+    // The scope is a YYYY-MM accounting period or a lease_id, and the reason
+    // is free text. Sheets must never parse any of them into a Date or number.
+    textColumns: ['hold_id', 'tenant_id', 'rent_period_or_lease_id', 'reason'],
   },
   Templates: {
     columns: [
@@ -263,6 +266,15 @@ function isTextColumn_(name, column) {
 /** Rent periods are stored as YYYY-MM text, never as a date. */
 function isRentPeriodColumn_(column) {
   return column === 'rent_period';
+}
+
+/**
+ * A Holds scope is either a YYYY-MM accounting period or a lease_id. Anything
+ * Sheets parses into a Date in this column therefore came from a period, but
+ * only the first-of-month form is unambiguous (see normalizeHoldScopeValue_).
+ */
+function isHoldScopeColumn_(column) {
+  return column === 'rent_period_or_lease_id';
 }
 
 // ---- ID validation ----

@@ -29,7 +29,10 @@ function periodsCoveredByLease_(lease) {
 
 /** True when a hold's scope covers a given rent period. */
 function holdCoversPeriod_(hold, period, leases) {
-  var scope = String((hold && hold.rent_period_or_lease_id) || '').trim();
+  if (!isValidRentPeriod_(period)) {return false;}
+  // Read through the canonical scope helper so a raw (legacy or Date-typed)
+  // hold object still matches the period it was written for.
+  var scope = normalizeHoldScopeValue_(hold && hold.rent_period_or_lease_id);
   if (!scope) {return false;}
   if (scope === period) {return true;}
   for (var l = 0; l < (leases || []).length; l++) {
@@ -244,13 +247,21 @@ function placeHold_(payload) {
   }
 
   var tenantId = typeof payload.tenant_id === 'string' ? payload.tenant_id.trim() : '';
-  var scope = typeof payload.rent_period_or_lease_id === 'string'
-    ? payload.rent_period_or_lease_id.trim() : '';
+  var rawScope = payload.rent_period_or_lease_id;
   var reason = typeof payload.reason === 'string' ? payload.reason.trim() : '';
 
   if (!isValidId_('tenant_id', tenantId)) {
     return { success: false, errors: ['tenant_id must be in T-### format.'], hold_id: null };
   }
+  if (typeof rawScope !== 'string') {
+    // A Date or number here would mean a client sent a coerced value. Refuse
+    // and say so rather than guessing which period it was meant to be.
+    return {
+      success: false, hold_id: null,
+      errors: ['rent_period_or_lease_id must be a YYYY-MM period or lease_id text value, not a date or number.'],
+    };
+  }
+  var scope = rawScope.trim();
   if (!scope) {
     return { success: false, errors: ['rent_period_or_lease_id is required.'], hold_id: null };
   }
@@ -362,27 +373,73 @@ function clearHold_(holdId, reason) {
   });
 }
 
+/**
+ * List dispute holds.
+ *
+ * Filters:
+ *   tenantId   exact tenant
+ *   scope      exact canonical scope (YYYY-MM period or lease_id)
+ *   period     holds that apply to that accounting period: period-scoped
+ *              holds for it plus lease-scoped holds whose lease covers it
+ *   activeOnly active holds only
+ *
+ * Values are returned in canonical, JSON-serializable form. A stored scope
+ * that is neither a period nor a known lease is listed with `scope_kind:
+ * 'INVALID'` and reported in `warnings`; it is never guessed into a period.
+ */
 function listHolds_(filters) {
   requireOwner_();
   filters = filters || {};
   var data = readLedgerSnapshot_();
   var holds = data.Holds || [];
   var tenants = ledgerIndex_(data.Tenants || [], 'tenant_id');
+  var leases = data.Leases || [];
+  var leaseById = ledgerIndex_(leases, 'lease_id');
+
+  var warnings = [];
+  if (filters.period !== undefined && filters.period !== '' && !isValidRentPeriod_(filters.period)) {
+    return {
+      holds: [], totalCount: 0, filters: filters,
+      warnings: [{
+        field: 'period', value: String(filters.period),
+        detail: 'Period filter is not a YYYY-MM accounting period.',
+      }],
+    };
+  }
 
   var rows = [];
   for (var i = 0; i < holds.length; i++) {
     var hold = holds[i];
+    var scope = normalizeHoldScopeValue_(hold.rent_period_or_lease_id);
     if (filters.tenantId && hold.tenant_id !== filters.tenantId) {continue;}
-    if (filters.scope && hold.rent_period_or_lease_id !== filters.scope) {continue;}
+    if (filters.scope && scope !== filters.scope) {continue;}
+    if (filters.period && !holdCoversPeriod_(hold, filters.period, leases)) {continue;}
     if (filters.activeOnly === true && !isActiveHold_(hold)) {continue;}
+
+    var scopeKind = 'INVALID';
+    if (isValidRentPeriod_(scope)) {
+      scopeKind = 'PERIOD';
+    } else if (leaseById[scope]) {
+      scopeKind = 'LEASE';
+    }
+    var scopeWarning = '';
+    if (scopeKind === 'INVALID') {
+      scopeWarning = 'Scope "' + scope + '" is not a YYYY-MM period or a known lease.';
+      warnings.push({
+        hold_id: hold.hold_id, field: 'rent_period_or_lease_id',
+        value: scope, detail: scopeWarning,
+      });
+    }
 
     var tenant = tenants[hold.tenant_id];
     rows.push({
       hold_id: hold.hold_id,
       tenant_id: hold.tenant_id,
-      tenant_name: tenant ? tenant.name : '',
-      rent_period_or_lease_id: hold.rent_period_or_lease_id || '',
-      reason: hold.reason || '',
+      tenant_name: tenant ? jsonSafeValue_(tenant.name || '') : '',
+      rent_period_or_lease_id: scope,
+      scope_kind: scopeKind,
+      scope_warning: scopeWarning,
+      reason: jsonSafeValue_(hold.reason || ''),
       active: isActiveHold_(hold),
       created_at: normalizeTimestampValue_(hold.created_at),
       cleared_at: normalizeTimestampValue_(hold.cleared_at),
@@ -395,5 +452,5 @@ function listHolds_(filters) {
     return 0;
   });
 
-  return { holds: rows, totalCount: rows.length, filters: filters };
+  return { holds: rows, totalCount: rows.length, filters: filters, warnings: warnings };
 }

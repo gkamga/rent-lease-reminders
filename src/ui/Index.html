@@ -2128,7 +2128,7 @@
           failure: function () {}
         });
 
-        serverCall('listHolds', [{scope: period}], {
+        serverCall('listHolds', [{period: period}], {
           success: function (result) { renderHolds(result && result.holds ? result.holds : []); },
           failure: function () {}
         });
@@ -2237,11 +2237,22 @@
           var actions = h.active
             ? '<button class="btn btn-sm" onclick="clearHoldFromUi(\'' + escapeHtml(h.hold_id) + '\')">Clear</button>'
             : '<small>—</small>';
+          // A period-scoped hold names the month; a lease-scoped hold names
+          // the lease that covers it. An unrecognized stored scope is shown
+          // as-is with a warning marker rather than hidden.
+          var scopeLabel = escapeHtml(h.rent_period_or_lease_id);
+          if (h.scope_kind === 'PERIOD') {
+            scopeLabel += ' <small>period</small>';
+          } else if (h.scope_kind === 'LEASE') {
+            scopeLabel += ' <small>lease</small>';
+          } else if (h.scope_warning) {
+            scopeLabel += ' <span class="badge badge-inactive">unrecognized</span>';
+          }
           var tr = document.createElement('tr');
           tr.innerHTML =
             '<td><small>' + escapeHtml(h.hold_id) + '</small></td>' +
             '<td>' + escapeHtml(h.tenant_name || h.tenant_id) + '</td>' +
-            '<td>' + escapeHtml(h.rent_period_or_lease_id) + '</td>' +
+            '<td>' + scopeLabel + '</td>' +
             '<td><small>' + escapeHtml(h.reason) + '</small></td>' +
             '<td>' + (h.active ? '<span class="badge badge-active">Active</span>' : '<span class="badge badge-inactive">Cleared</span>') + '</td>' +
             '<td>' + actions + '</td>';

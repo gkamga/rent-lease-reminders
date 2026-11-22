@@ -355,6 +355,31 @@ function verifyTabHeaders_(tabName) {
 
 // ---- Bulk export ----
 
+/**
+ * Final transport guarantee for google.script.run: a returned value must be
+ * JSON-serializable. Typed columns are already normalized on read; this
+ * converts any Date left in an untyped column to a faithful ISO-8601 string
+ * (and a non-finite number to empty text) instead of failing the whole RPC.
+ * It never changes calendar values or reinterprets a period.
+ */
+function jsonSafeValue_(value) {
+  if (isDateObject_(value)) {
+    return isNaN(value.getTime()) ? '' : value.toISOString();
+  }
+  if (typeof value === 'number' && !isFinite(value)) {return '';}
+  return value;
+}
+
+function jsonSafeRow_(row) {
+  var safe = {};
+  for (var key in row) {
+    if (Object.prototype.hasOwnProperty.call(row, key)) {
+      safe[key] = jsonSafeValue_(row[key]);
+    }
+  }
+  return safe;
+}
+
 function exportAllTabRows_() {
   var allData = {};
   var names = getAllTabNames_();
@@ -362,7 +387,7 @@ function exportAllTabRows_() {
     var name = names[i];
     var sheet = getSheetByName_(name);
     if (!sheet) {continue;} // skip missing tabs
-    allData[name] = getRows_(name);
+    allData[name] = getRows_(name).map(jsonSafeRow_);
   }
   return allData;
 }

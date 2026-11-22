@@ -547,3 +547,49 @@ test('INC-04: the Fees page wires the fee, hold and reconciliation RPCs', () => 
     assert.ok(html.includes(marker), `missing UI marker ${marker}`);
   }
 });
+
+test('INC-04: the Fees page requests holds that apply to the selected period', () => {
+  const { context, document, calls } = loadUi({
+    responses: { listHolds: { holds: [], totalCount: 0, warnings: [] } },
+  });
+  document.getElementById('fr-period').value = '2026-12';
+  context.loadFeesPage();
+  const call = calls.find(entry => entry.method === 'listHolds');
+  assert.ok(call, 'the Fees page must load holds');
+  assert.deepEqual(JSON.parse(JSON.stringify(call.args[0])), { period: '2026-12' },
+    'holds are requested by period so lease-scoped holds covering the period are included');
+});
+
+test('INC-04: the holds table distinguishes period, lease and unrecognized scopes', () => {
+  const { context, document } = loadUi();
+  context.renderHolds([
+    {
+      hold_id: 'HLD-003', tenant_id: 'T-005', tenant_name: 'Jordan Example',
+      rent_period_or_lease_id: '2027-01', scope_kind: 'PERIOD', scope_warning: '',
+      reason: 'January dispute', active: true,
+    },
+    {
+      hold_id: 'HLD-004', tenant_id: 'T-005', tenant_name: 'Jordan Example',
+      rent_period_or_lease_id: 'L-005', scope_kind: 'LEASE', scope_warning: '',
+      reason: 'Lease dispute', active: true,
+    },
+    {
+      hold_id: 'HLD-005', tenant_id: 'T-006', tenant_name: 'Legacy Row',
+      rent_period_or_lease_id: '2027-01-15', scope_kind: 'INVALID',
+      scope_warning: 'Scope "2027-01-15" is not a YYYY-MM period or a known lease.',
+      reason: 'Legacy date', active: true,
+    },
+  ]);
+
+  const body = document.getElementById('fr-hold-body');
+  assert.equal(body.children.length, 3);
+  assert.equal(document.getElementById('fr-hold-wrap').style.display, 'block');
+
+  assert.ok(body.children[0].innerHTML.includes('2027-01'));
+  assert.ok(body.children[0].innerHTML.includes('period'));
+  assert.ok(body.children[1].innerHTML.includes('L-005'));
+  assert.ok(body.children[1].innerHTML.includes('lease'));
+  assert.ok(body.children[2].innerHTML.includes('2027-01-15'));
+  assert.ok(body.children[2].innerHTML.includes('unrecognized'));
+  assert.ok(body.children[0].innerHTML.includes('Clear'));
+});
