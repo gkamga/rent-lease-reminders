@@ -1,6 +1,6 @@
 # INC-05 Report — Dashboard and Operator Review Screens
 
-**Date:** 2026-11-22 · **Version:** `0.0.0-inc05` · **Branch:** `feature/` + `inc-05-dashboard` + `operator-review` · **Baseline:** accepted `main` commit `111d1e3` · **Status:** PR #2 updated with the I5-06 correction; merge withheld pending explicit owner approval
+**Date:** 2026-11-22 · **Version:** `0.0.0-inc05` · **Branch:** `feature/` + `inc-05-dashboard` + `operator-review` · **Baseline:** accepted `main` commit `111d1e3` · **Status:** **TECHNICALLY ACCEPTED — merged to `main` (merge commit `df5e9c8`)**
 
 ## 1. Outcome summary
 
@@ -19,9 +19,9 @@
 | Workbook mutation | **NONE — no backup was required because no mutation was performed** |
 | Diff review for unintended changes, security issues and fixture changes | **PASS — no unintended, security or fixture changes found** |
 | Current-tree re-check before commit (`npm run check`) | **PASS (exit 0)** |
-| INC-05 acceptance | **TECHNICALLY ACCEPTED — PR #2 updated for owner review; not merged** |
+| INC-05 acceptance | **TECHNICALLY ACCEPTED — merged to `main` (merge commit `df5e9c8`)** |
 
-No dashboard path writes to the workbook, posts a fee, sends a message, installs a trigger or implements INC-06 scheduling. PRE-01, PRE-04, PRE-05 and D2 remain open.
+No dashboard path writes to the workbook, posts a fee, sends a message, installs a trigger or implements INC-06 scheduling. INC-05 is merged to `main` and technically accepted. PRE-01, PRE-04, PRE-05 and D2 remain open.
 
 ## 2. What was built
 
@@ -358,15 +358,16 @@ No fixture, configuration-secret, deployment or unrelated file is included.
 | I5-06 correction commit | `b30215b` — *Fix I5-06: show REVIEW REQUIRED for stale READY periods* |
 | Pull request | **[#2](https://github.com/gkamga/rent-lease-reminders/pull/2)** — *INC-05: Owner dashboard and operator review screens* |
 | PR target | `main` |
-| Remote branch matches local | **Yes** — `b30215b` verified with `git ls-remote` after push |
-| Documentation finalization | This report is finalized in a follow-up documentation commit on the same branch |
-| Merge performed | **No** |
+| Remote branch matches local | **Yes** — `8cfff30` verified before merge |
+| Documentation finalization | The I5-06 documentation commit `8cfff30` was merged with the branch; this closure record is updated on `main` |
+| Merge performed | **Yes** — merge commit `df5e9c8` (2026-11-22), merge-commit method matching PR #1 |
+| Post-merge check on `main` | **PASS — exit 0, 322 Node + 15 Python tests, data validation and security scan** |
 
 ## 9. Outstanding prerequisites and gates
 
 | Gate | Status |
 |---|---|
-| Owner approval to merge INC-05 | **Pending — required; do not merge without it** |
+| Owner approval to merge INC-05 | **Granted — PR #2 merged to `main` (merge commit `df5e9c8`)** |
 | PRE-01 — actual source workbook sample | **Open.** Only synthetic data was used. |
 | PRE-04 — production fee authorization | **Open.** Production fee posting remains disabled. |
 | PRE-05 — formal reconciliation sign-off | **Open.** The workflow is implemented and verified in isolation. |
@@ -382,7 +383,7 @@ No fixture, configuration-secret, deployment or unrelated file is included.
 - **Diff, security and fixture-integrity review: PASS.**
 - **November READY/HLD-001 finding: explained and resolved — the synthetic seed inconsistency is still surfaced, and the dashboard now presents the period as REVIEW REQUIRED while preserving the stored READY row.**
 - **I5-06: FIXED** — no green READY indicator while active blockers exist; blockers and affected tenants are shown; no workbook write or new financial logic.
-- **Recommendation:** INC-05 is technically ready for the owner acceptance gate. The technical recommendation is to approve and merge into `main` after owner review.
-- **Merge remains withheld** until explicit owner approval. PRE-01, PRE-04, PRE-05 and D2 remain open owner decisions and are unchanged by this increment. INC-06 has not been started.
+- **INC-05 is technically accepted and merged to `main`** (merge commit `df5e9c8`, 2026-11-22). PRE-01, PRE-04, PRE-05 and D2 remain open owner decisions and are unchanged by this increment. INC-06 has not been started.
+- **Post-merge verification: PASS** — `npm run check` on merged `main` exited 0 with all tests, data validation and security checks passing.
 
-Stop here. Do not merge, deploy to PROD, start INC-06, or enable fee posting, email or SMS without explicit owner approval.
+Stop here. Do not start INC-06, deploy to PROD, or enable fee posting, email, SMS or automatic messaging without explicit owner approval. PRE-01, PRE-04, PRE-05 and D2 remain open.
