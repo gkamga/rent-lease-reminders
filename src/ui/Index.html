@@ -147,6 +147,7 @@
       }
       .badge-active { background: #dff0d8; color: var(--success); }
       .badge-inactive { background: #f2dede; color: var(--danger); }
+      .badge-warning { background: var(--warning-bg); color: var(--warning); }
       .badge-status { background: #e8edf1; color: var(--text); }
 
       /* Search */
@@ -1070,9 +1071,14 @@
 
         var readiness = data.readiness || {};
         var badge = document.getElementById('dash-readiness-badge');
-        var ready = readiness.status === 'READY';
-        badge.className = 'badge ' + (ready ? 'badge-active' : 'badge-status');
-        badge.textContent = (readiness.status || 'OPEN') +
+        var displayStatus = readiness.display_status || readiness.status || 'OPEN';
+        var reviewRequired = readiness.review_required === true ||
+          displayStatus === 'REVIEW REQUIRED';
+        var badgeClass = displayStatus === 'READY'
+          ? 'badge-active'
+          : (reviewRequired ? 'badge-warning' : 'badge-status');
+        badge.className = 'badge ' + badgeClass;
+        badge.textContent = displayStatus +
           (readiness.revision ? ' · revision ' + readiness.revision : '');
 
         state.dashboardTenants = data.tenants || [];
@@ -1123,9 +1129,12 @@
           (k.expiring_lease_count_60 || 0) + ' ≤60 days · ' +
           (k.expiring_lease_count_90 || 0) + ' ≤90 days',
           k.expiring_lease_count_60 > 0 ? 'pending' : '');
+        var readinessDisplay = k.readiness_status || 'OPEN';
+        var readinessReview = k.readiness_review_required === true ||
+          readinessDisplay === 'REVIEW REQUIRED';
         html += dashboardTile('Month readiness',
-          (k.readiness_status || 'OPEN') + (k.readiness_revision ? ' · rev ' + k.readiness_revision : ''),
-          k.readiness_status === 'READY' ? 'good' : 'pending');
+          readinessDisplay + (k.readiness_revision ? ' · rev ' + k.readiness_revision : ''),
+          readinessReview ? 'pending' : (readinessDisplay === 'READY' ? 'good' : 'pending'));
         document.getElementById('dash-kpis').innerHTML = html;
         document.getElementById('dash-exception-count').textContent =
           (summary.exception_count || 0) + ' item(s) need review';
@@ -1141,12 +1150,26 @@
         target.innerHTML = html + '</ul></div>';
       }
 
+      function readinessTenantLabels(tenants) {
+        return (tenants || []).map(function (tenant) {
+          return tenant.tenant_id + (tenant.tenant_name ? ' (' + tenant.tenant_name + ')' : '');
+        }).join(', ');
+      }
+
       function renderDashboardReadiness(readiness, period) {
         var target = document.getElementById('dash-readiness');
-        var badgeClass = readiness.status === 'READY' ? 'badge-active' : 'badge-status';
+        var displayStatus = readiness.display_status || readiness.status || 'OPEN';
+        var storedStatus = readiness.stored_status || readiness.status || 'OPEN';
+        var reviewRequired = readiness.review_required === true ||
+          displayStatus === 'REVIEW REQUIRED';
+        var badgeClass = displayStatus === 'READY'
+          ? 'badge-active'
+          : (reviewRequired ? 'badge-warning' : 'badge-status');
         var html = '<div class="detail-grid">' +
-          '<div class="detail-item"><div class="detail-label">Status</div><div class="detail-value">' +
-            '<span class="badge ' + badgeClass + '">' + escapeHtml(readiness.status || 'OPEN') + '</span></div></div>' +
+          '<div class="detail-item"><div class="detail-label">Operational status</div><div class="detail-value">' +
+            '<span class="badge ' + badgeClass + '">' + escapeHtml(displayStatus) + '</span></div></div>' +
+          '<div class="detail-item"><div class="detail-label">Stored reconciliation</div><div class="detail-value">' +
+            '<span class="badge badge-status">' + escapeHtml(storedStatus) + '</span></div></div>' +
           '<div class="detail-item"><div class="detail-label">Ready</div><div class="detail-value">' +
             (readiness.ready ? 'Yes' : 'No') + '</div></div>' +
           '<div class="detail-item"><div class="detail-label">Ledger revision</div><div class="detail-value">' +
@@ -1155,10 +1178,23 @@
             escapeHtml(readiness.marked_ready_at_display || '—') + '</div></div>' +
           '</div>';
 
+        if (reviewRequired) {
+          html += '<div class="warn-text"><strong>Review required.</strong> ' +
+            'The stored reconciliation status is READY, but current blockers invalidate ' +
+            'its operational readiness. The stored reconciliation record has not been changed.</div>';
+        }
+
         if (readiness.blockers && readiness.blockers.length > 0) {
-          html += '<div class="error-state"><strong>Blockers preventing READY</strong><ul>';
+          html += '<div class="error-state"><strong>' +
+            (reviewRequired ? 'Current blockers invalidating READY'
+              : 'Blockers preventing READY') + '</strong><ul>';
           for (var b = 0; b < readiness.blockers.length; b++) {
-            html += '<li>' + escapeHtml(readiness.blockers[b].detail) + '</li>';
+            var blocker = readiness.blockers[b];
+            var tenants = readinessTenantLabels(blocker.affected_tenants);
+            html += '<li>' + escapeHtml(blocker.detail) +
+              (tenants ? '<div class="warn-text">Affected tenants: ' +
+                escapeHtml(tenants) + '</div>' : '') +
+              '</li>';
           }
           html += '</ul></div>';
         } else {

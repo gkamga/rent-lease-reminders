@@ -13,9 +13,15 @@ function dashboardFixture(overrides = {}) {
     today: '2026-11-22',
     property_time_zone: 'America/New_York',
     readiness: {
-      status: 'OPEN', ready: false, revision: 12,
+      status: 'OPEN', stored_status: 'OPEN', display_status: 'OPEN',
+      review_required: false, effective_ready: false, ready: false, revision: 12,
       marked_ready_at_display: '—',
-      blockers: [{type: 'UNRECONCILED_PAYMENT', detail: 'Unreconciled payments allocated to 2026-12: PMT-00002'}],
+      blockers: [{
+        type: 'UNRECONCILED_PAYMENT',
+        detail: 'Unreconciled payments allocated to 2026-12: PMT-00002',
+        affected_tenants: [{tenant_id: 'T-002', tenant_name: 'Beta Tenant'}],
+      }],
+      affected_tenants: [{tenant_id: 'T-002', tenant_name: 'Beta Tenant'}],
       excluded_accounts: [{tenant_id: 'T-002', reason: 'Dispute over December payment'}],
     },
     kpis: {
@@ -42,6 +48,8 @@ function dashboardFixture(overrides = {}) {
       tenants_with_balance_count: 3,
       tenants_paid_in_full_count: 0,
       readiness_status: 'OPEN',
+      readiness_stored_status: 'OPEN',
+      readiness_review_required: false,
       readiness_revision: 12,
     },
     tenants: [
@@ -768,8 +776,11 @@ test('INC-05: the dashboard is the landing page and renders period KPIs', () => 
   assert.ok(kpis.includes('Unreconciled'));
   assert.ok(kpis.includes('Proposed fees'));
   assert.ok(kpis.includes('Posted fees'));
-  assert.equal(document.getElementById('dash-readiness-badge').textContent,
-    'OPEN · revision 12');
+  const readinessBadge = document.getElementById('dash-readiness-badge');
+  assert.equal(readinessBadge.textContent, 'OPEN · revision 12');
+  assert.ok(readinessBadge.className.includes('badge-status'),
+    'OPEN stays visually distinct from READY and REVIEW REQUIRED');
+  assert.equal(readinessBadge.className.includes('badge-active'), false);
   assert.equal(document.getElementById('dash-content').style.display, 'block');
   assert.equal(document.getElementById('dash-loading').style.display, 'none');
 
@@ -823,6 +834,105 @@ test('INC-05: payment history distinguishes states and the queue routes to workf
 
   context.navigateDashboard('rent', '2026-11');
   assert.equal(document.getElementById('rp-period').value, '2026-11');
+});
+
+test('INC-05: READY with no blockers stays green', () => {
+  const base = dashboardFixture();
+  const ready = dashboardFixture({
+    readiness: {
+      status: 'READY', stored_status: 'READY', display_status: 'READY',
+      review_required: false, effective_ready: true, ready: true, revision: 108,
+      marked_ready_at_display: '12/06/2026, 08:00 AM',
+      blockers: [], affected_tenants: [], excluded_accounts: [],
+    },
+    kpis: {
+      ...base.kpis,
+      readiness_status: 'READY', readiness_stored_status: 'READY',
+      readiness_review_required: false, readiness_revision: 108,
+    },
+  });
+  const { context, document } = loadUi({ responses: { getDashboard: ready } });
+  context.loadDashboard();
+
+  const badge = document.getElementById('dash-readiness-badge');
+  assert.equal(badge.textContent, 'READY · revision 108');
+  assert.ok(badge.className.includes('badge-active'));
+  assert.equal(badge.className.includes('badge-warning'), false);
+
+  const kpis = document.getElementById('dash-kpis').innerHTML;
+  assert.ok(kpis.includes(
+    'summary-tile good"><div class="summary-label">Month readiness</div>' +
+    '<div class="summary-value">READY · rev 108'),
+    'a blocker-free READY period stays green');
+
+  const panel = document.getElementById('dash-readiness').innerHTML;
+  assert.ok(panel.includes('No readiness blockers.'));
+  assert.equal(panel.includes('Review required'), false);
+});
+
+test('INC-05: READY with active blockers displays REVIEW REQUIRED and names affected tenants', () => {
+  const base = dashboardFixture();
+  const readyWithHold = dashboardFixture({
+    readiness: {
+      status: 'READY', stored_status: 'READY', display_status: 'REVIEW REQUIRED',
+      review_required: true, effective_ready: false, ready: false, revision: 91,
+      marked_ready_at_display: '11/20/2026, 06:00 PM',
+      blockers: [{
+        type: 'ACTIVE_HOLD',
+        detail: 'Active dispute holds block 2026-11: HLD-001',
+        holdIds: ['HLD-001'],
+        affected_tenants: [{tenant_id: 'T-012', tenant_name: 'Jamie Trial'}],
+      }],
+      affected_tenants: [{tenant_id: 'T-012', tenant_name: 'Jamie Trial'}],
+      excluded_accounts: [{
+        tenant_id: 'T-012', hold_id: 'HLD-001', scope: '2026-11',
+        reason: 'Payment dispute, November only',
+      }],
+    },
+    kpis: {
+      ...base.kpis,
+      readiness_status: 'REVIEW REQUIRED', readiness_stored_status: 'READY',
+      readiness_review_required: true, readiness_revision: 91,
+    },
+    exceptions: [{
+      type: 'MONTH_REVIEW_REQUIRED', severity: 'HIGH',
+      title: '2026-11 needs review before it is operational',
+      detail: 'Stored reconciliation status is READY, but current blockers invalidate its operational readiness: ACTIVE_HOLD',
+      action_page: 'fees', period: '2026-11',
+    }],
+  });
+  const { context, document } = loadUi({ responses: { getDashboard: readyWithHold } });
+  context.loadDashboard();
+
+  const badge = document.getElementById('dash-readiness-badge');
+  assert.equal(badge.textContent, 'REVIEW REQUIRED · revision 91');
+  assert.ok(badge.className.includes('badge-warning'));
+  assert.equal(badge.className.includes('badge-active'), false,
+    'REVIEW REQUIRED must never be shown as green READY');
+
+  const kpis = document.getElementById('dash-kpis').innerHTML;
+  assert.ok(kpis.includes(
+    'summary-tile pending"><div class="summary-label">Month readiness</div>' +
+    '<div class="summary-value">REVIEW REQUIRED · rev 91'));
+  assert.equal(kpis.includes(
+    'summary-tile good"><div class="summary-label">Month readiness'), false);
+
+  const panel = document.getElementById('dash-readiness').innerHTML;
+  assert.ok(panel.includes('REVIEW REQUIRED'));
+  assert.ok(panel.includes('Stored reconciliation'));
+  assert.ok(panel.includes('READY'));
+  assert.ok(panel.includes('stored reconciliation status is READY'),
+    'the panel explains the stored READY gate');
+  assert.ok(panel.includes('current blockers invalidate'));
+  assert.ok(panel.includes('has not been changed'));
+  assert.ok(panel.includes('Current blockers invalidating READY'));
+  assert.ok(panel.includes('HLD-001'));
+  assert.ok(panel.includes('T-012'));
+  assert.ok(panel.includes('Jamie Trial'));
+
+  const exceptions = document.getElementById('dash-exceptions').innerHTML;
+  assert.ok(exceptions.includes('needs review before it is operational'));
+  assert.ok(exceptions.includes('Review in Fees'));
 });
 
 test('INC-05: a failed dashboard load shows an error state instead of a blank page', () => {

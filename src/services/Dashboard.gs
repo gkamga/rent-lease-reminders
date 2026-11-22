@@ -364,16 +364,25 @@ function buildDashboardExceptions_(period, data, readiness, unreconciledPayments
   }
 
   // 4. Month-level readiness summary (the blocker detail lives in the panel).
-  if (readiness.status !== 'READY') {
-    var types = [];
-    for (var b = 0; b < (readiness.blockers || []).length; b++) {
-      types.push(readiness.blockers[b].type);
-    }
+  var blockerTypes = [];
+  for (var b = 0; b < (readiness.blockers || []).length; b++) {
+    blockerTypes.push(readiness.blockers[b].type);
+  }
+  if (readiness.review_required) {
+    exceptions.push(dashboardException_(
+      'MONTH_REVIEW_REQUIRED', 'HIGH',
+      period + ' needs review before it is operational',
+      'Stored reconciliation status is READY, but current blockers invalidate ' +
+        'its operational readiness: ' + blockerTypes.join(', '),
+      'fees',
+      { period: period }
+    ));
+  } else if (readiness.status !== 'READY') {
     exceptions.push(dashboardException_(
       'MONTH_NOT_READY', 'MEDIUM',
       period + ' is not READY',
       (readiness.blockers || []).length + ' blocker(s)' +
-        (types.length ? ': ' + types.join(', ') : ''),
+        (blockerTypes.length ? ': ' + blockerTypes.join(', ') : ''),
       'fees',
       { period: period }
     ));
@@ -443,6 +452,53 @@ function buildDashboardExceptions_(period, data, readiness, unreconciledPayments
 // Readiness
 // ---------------------------------------------------------------------------
 
+/**
+ * Tenants whose money is touched by one readiness blocker. This only maps the
+ * existing blocker ids back to their tenant rows; it adds no financial rule.
+ */
+function dashboardBlockerTenants_(blocker, indexes) {
+  var ids = [];
+  var lookup = {};
+  if (blocker.type === 'UNRECONCILED_PAYMENT') {
+    ids = blocker.paymentIds || [];
+    lookup = indexes.payments;
+  } else if (blocker.type === 'ACTIVE_HOLD') {
+    ids = blocker.holdIds || [];
+    lookup = indexes.holds;
+  } else if (blocker.type === 'PENDING_FEE_REVIEW') {
+    ids = blocker.chargeIds || [];
+    lookup = indexes.charges;
+  }
+
+  var seen = {};
+  var tenants = [];
+  for (var i = 0; i < ids.length; i++) {
+    var row = lookup[ids[i]];
+    if (!row || !row.tenant_id || seen[row.tenant_id]) {continue;}
+    seen[row.tenant_id] = true;
+    var tenant = indexes.tenants[row.tenant_id] || {};
+    tenants.push({
+      tenant_id: row.tenant_id,
+      tenant_name: jsonSafeValue_(tenant.name || ''),
+    });
+  }
+  tenants.sort(function (a, b) {
+    if (a.tenant_id < b.tenant_id) {return -1;}
+    if (a.tenant_id > b.tenant_id) {return 1;}
+    return 0;
+  });
+  return tenants;
+}
+
+function sortTenantRefs_(tenants) {
+  tenants.sort(function (a, b) {
+    if (a.tenant_id < b.tenant_id) {return -1;}
+    if (a.tenant_id > b.tenant_id) {return 1;}
+    return 0;
+  });
+  return tenants;
+}
+
 function buildDashboardReadiness_(data, period) {
   var assessment = computeReconciliationBlockers_(data, period);
   var status = reconciliationStatusForPeriod_(data.Reconciliation || [], period);
@@ -455,17 +511,57 @@ function buildDashboardReadiness_(data, period) {
   }
   var revision = reconRow ? (parseInt(reconRow.ledger_revision, 10) || 0) : 0;
   var markedReadyAt = reconRow ? normalizeTimestampValue_(reconRow.marked_ready_at) : '';
+
+  var indexes = {
+    tenants: ledgerIndex_(data.Tenants || [], 'tenant_id'),
+    payments: ledgerIndex_(data.Payments || [], 'payment_id'),
+    charges: ledgerIndex_(data.Charges || [], 'charge_id'),
+    holds: ledgerIndex_(data.Holds || [], 'hold_id'),
+  };
+  var blockers = [];
+  var affectedTenants = [];
+  var seenTenants = {};
+  for (var b = 0; b < (assessment.blockers || []).length; b++) {
+    var source = assessment.blockers[b];
+    var blocker = {};
+    for (var key in source) {
+      if (hasOwn_(source, key)) {blocker[key] = source[key];}
+    }
+    blocker.affected_tenants = dashboardBlockerTenants_(source, indexes);
+    blockers.push(blocker);
+    for (var t = 0; t < blocker.affected_tenants.length; t++) {
+      var tenant = blocker.affected_tenants[t];
+      if (seenTenants[tenant.tenant_id]) {continue;}
+      seenTenants[tenant.tenant_id] = true;
+      affectedTenants.push({
+        tenant_id: tenant.tenant_id,
+        tenant_name: tenant.tenant_name,
+      });
+    }
+  }
+  sortTenantRefs_(affectedTenants);
+
+  var storedStatus = status || 'OPEN';
+  // A stored READY gate is only operationally ready when the current ledger
+  // has no blockers. Keep both facts: the stored gate and the effective state.
+  var reviewRequired = storedStatus === 'READY' && assessment.ready === false;
+
   return {
-    status: status,
+    status: storedStatus,
+    stored_status: storedStatus,
+    display_status: reviewRequired ? 'REVIEW REQUIRED' : storedStatus,
+    review_required: reviewRequired,
+    effective_ready: storedStatus === 'READY' && assessment.ready,
     ready: assessment.ready,
     revision: revision,
     marked_ready_at: markedReadyAt,
     marked_ready_at_display: markedReadyAt
       ? formatAuditTimestamp_(markedReadyAt, getConfiguredTimeZone_())
       : '—',
-    blockers: assessment.blockers,
+    blockers: blockers,
+    affected_tenants: affectedTenants,
     excluded_accounts: assessment.excludedAccounts,
-    pending_fee_review_count: (assessment.blockers || []).reduce(function (count, blocker) {
+    pending_fee_review_count: blockers.reduce(function (count, blocker) {
       return count + (blocker.type === 'PENDING_FEE_REVIEW' ? (blocker.chargeIds || []).length : 0);
     }, 0),
   };
@@ -615,7 +711,9 @@ function getDashboard_(period, options) {
       active_tenant_count: activeTenantCount,
       tenants_with_balance_count: tenantsWithBalance,
       tenants_paid_in_full_count: tenantsPaidInFull,
-      readiness_status: readiness.status,
+      readiness_status: readiness.display_status,
+      readiness_stored_status: readiness.stored_status,
+      readiness_review_required: readiness.review_required,
       readiness_revision: readiness.revision,
     },
     tenants: tenantRows,

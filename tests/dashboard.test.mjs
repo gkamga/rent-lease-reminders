@@ -478,12 +478,21 @@ test('readiness exposes blockers, holds and excluded accounts', () => {
   const dashboard = context.getDashboard_('2026-12', {today: TODAY});
 
   assert.equal(dashboard.readiness.status, 'OPEN');
+  assert.equal(dashboard.readiness.display_status, 'OPEN',
+    'an OPEN period remains distinguishable even with blockers');
+  assert.equal(dashboard.readiness.review_required, false);
   assert.equal(dashboard.readiness.ready, false);
   assert.equal(dashboard.readiness.revision, 12);
   const blockerTypes = plain(dashboard.readiness.blockers.map(blocker => blocker.type)).sort();
   assert.deepEqual(blockerTypes, ['ACTIVE_HOLD', 'PENDING_FEE_REVIEW', 'UNRECONCILED_PAYMENT']);
   assert.equal(dashboard.readiness.excluded_accounts.length, 2);
+  assert.deepEqual(
+    plain(dashboard.readiness.blockers.map(blocker => blocker.affected_tenants.map(t => t.tenant_id))),
+    [['T-002'], ['T-002', 'T-003'], ['T-002']],
+    'each blocker names the tenants whose money it touches'
+  );
   assert.equal(dashboard.kpis.active_hold_count, 2);
+  assert.equal(dashboard.kpis.readiness_status, 'OPEN');
 
   const exceptionTypes = dashboard.exceptions.map(item => item.type);
   assert.ok(exceptionTypes.includes('UNRECONCILED_PAYMENT'));
@@ -493,6 +502,94 @@ test('readiness exposes blockers, holds and excluded accounts', () => {
   assert.ok(exceptionTypes.includes('LEASE_EXPIRING'));
   assert.equal(dashboard.exceptions.filter(item => item.type === 'ACTIVE_HOLD').length, 2);
   assert.equal(dashboard.exceptions.filter(item => item.type === 'MISSING_RENT_CHARGE').length, 0);
+});
+
+test('a stored READY period with no blockers keeps the green READY state', () => {
+  const {context, shared} = setupMinimal({
+    Tenants: [tenantRow()],
+    Leases: [leaseRow()],
+    Charges: [chargeRow()],
+    Reconciliation: [reconciliationRow({status: 'READY', ledger_revision: '13'})],
+  });
+  const dashboard = context.getDashboard_('2026-12', {today: TODAY});
+
+  assert.equal(dashboard.readiness.status, 'READY');
+  assert.equal(dashboard.readiness.stored_status, 'READY');
+  assert.equal(dashboard.readiness.display_status, 'READY');
+  assert.equal(dashboard.readiness.review_required, false);
+  assert.equal(dashboard.readiness.ready, true);
+  assert.equal(dashboard.readiness.effective_ready, true);
+  assert.deepEqual(plain(dashboard.readiness.blockers), []);
+  assert.equal(dashboard.kpis.readiness_status, 'READY');
+  assert.equal(dashboard.kpis.readiness_review_required, false);
+  assert.equal(shared.writes, 0);
+});
+
+test('a stored READY period with active blockers displays REVIEW REQUIRED without changing the record', () => {
+  const workbook = controlledWorkbook();
+  workbook.Reconciliation = [reconciliationRow({status: 'READY', ledger_revision: '12'})];
+  const {context, shared, ss} = setupMinimal(workbook);
+  const dashboard = context.getDashboard_('2026-12', {today: TODAY});
+
+  assert.equal(dashboard.readiness.status, 'READY', 'the stored gate is reported as-is');
+  assert.equal(dashboard.readiness.stored_status, 'READY');
+  assert.equal(dashboard.readiness.display_status, 'REVIEW REQUIRED');
+  assert.equal(dashboard.readiness.review_required, true);
+  assert.equal(dashboard.readiness.ready, false);
+  assert.equal(dashboard.readiness.effective_ready, false);
+  assert.equal(dashboard.kpis.readiness_status, 'REVIEW REQUIRED');
+  assert.equal(dashboard.kpis.readiness_stored_status, 'READY');
+  assert.equal(dashboard.kpis.readiness_review_required, true);
+
+  const blockerTypes = plain(dashboard.readiness.blockers.map(blocker => blocker.type));
+  assert.deepEqual(blockerTypes, ['UNRECONCILED_PAYMENT', 'ACTIVE_HOLD', 'PENDING_FEE_REVIEW']);
+  assert.deepEqual(
+    plain(dashboard.readiness.affected_tenants.map(tenant => tenant.tenant_id)),
+    ['T-002', 'T-003'],
+    'the readiness panel names every affected tenant once'
+  );
+  assert.equal(dashboard.readiness.excluded_accounts.length, 2);
+
+  const review = dashboard.exceptions.filter(item => item.type === 'MONTH_REVIEW_REQUIRED');
+  assert.equal(review.length, 1);
+  assert.equal(review[0].severity, 'HIGH');
+  assert.match(review[0].detail, /stored reconciliation status is READY/i);
+  assert.equal(dashboard.exceptions.some(item => item.type === 'MONTH_NOT_READY'), false);
+
+  assert.equal(shared.writes, 0, 'the dashboard must not rewrite the stored reconciliation row');
+  const sheet = ss.getSheetByName('Reconciliation');
+  const statusIndex = sheet.rows[0].indexOf('status');
+  assert.equal(sheet.rows[1][statusIndex], 'READY', 'the stored READY row is untouched');
+});
+
+test('the November 2026 synthetic HLD-001 state is REVIEW REQUIRED', () => {
+  const shared = {writes: 0};
+  const ss = new MockSpreadsheet('synthetic-november', shared);
+  const {context} = createRuntime(ss);
+  for (const tabName of context.getAllTabNames_()) {
+    populateSheet(context, ss, tabName, loadSyntheticCsv(tabName));
+  }
+
+  const dashboard = context.getDashboard_('2026-11', {today: TODAY});
+  assert.equal(dashboard.success, true, JSON.stringify(dashboard.errors));
+  assert.equal(dashboard.readiness.status, 'READY', 'the seeded gate row remains READY');
+  assert.equal(dashboard.readiness.display_status, 'REVIEW REQUIRED');
+  assert.equal(dashboard.readiness.review_required, true);
+  assert.equal(dashboard.readiness.ready, false);
+  assert.equal(dashboard.kpis.readiness_status, 'REVIEW REQUIRED');
+
+  const holdBlocker = dashboard.readiness.blockers.find(blocker => blocker.type === 'ACTIVE_HOLD');
+  assert.ok(holdBlocker, 'HLD-001 must block November readiness');
+  assert.deepEqual(plain(holdBlocker.holdIds), ['HLD-001']);
+  assert.deepEqual(
+    plain(holdBlocker.affected_tenants),
+    [{tenant_id: 'T-012', tenant_name: 'Jamie Trial'}]
+  );
+  assert.ok(dashboard.readiness.excluded_accounts.some(account =>
+    account.tenant_id === 'T-012' && account.hold_id === 'HLD-001'));
+  assert.equal(dashboard.kpis.active_hold_count, 1);
+  assert.ok(dashboard.exceptions.some(item => item.type === 'MONTH_REVIEW_REQUIRED'));
+  assert.equal(shared.writes, 0);
 });
 
 test('expiring leases use the 60/90-day windows and the latest run is selected', () => {
