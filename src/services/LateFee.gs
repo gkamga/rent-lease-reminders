@@ -86,11 +86,13 @@ function decorateFeeCharge_(charge, allocatedCents, tenantName, lease, unpaidAtD
   };
 }
 
-/** List LATE_FEE charges (proposed, posted, and waived) for review. */
-function listLateFeeCandidates_(filters) {
-  requireOwner_();
+/**
+ * Build LATE_FEE candidate rows from an already-read snapshot. Callers that
+ * need several derived views (for example the dashboard) use this so the
+ * workbook is read once; the public RPC below remains the owner-gated entry.
+ */
+function buildLateFeeCandidates_(data, filters) {
   filters = filters || {};
-  var data = readLedgerSnapshot_();
   var charges = data.Charges || [];
   var payments = data.Payments || [];
   var allocations = data.Allocations || [];
@@ -129,6 +131,12 @@ function listLateFeeCandidates_(filters) {
   });
 
   return { candidates: rows, totalCount: rows.length, filters: filters };
+}
+
+/** List LATE_FEE charges (proposed, posted, and waived) for review. */
+function listLateFeeCandidates_(filters) {
+  requireOwner_();
+  return buildLateFeeCandidates_(readLedgerSnapshot_(), filters);
 }
 
 // ---------------------------------------------------------------------------

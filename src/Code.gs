@@ -1,4 +1,4 @@
-const APP_VERSION_ = '0.0.0-inc04';
+const APP_VERSION_ = '0.0.0-inc05';
 
 /** Owner-only foundation page. Request parameters confer no authority. */
 function doGet() {
@@ -512,4 +512,13 @@ function markPeriodReady(period) {
 /** Readiness status, blockers and excluded accounts for a period. */
 function getReconciliationStatus(period) {
   return getReconciliationStatus_(period);
+}
+
+// =========================================================================
+// INC-05: Owner dashboard and operator review (read-only)
+// =========================================================================
+
+/** Owner-only dashboard for one rent period. Never writes to the workbook. */
+function getDashboard(period) {
+  return getDashboard_(period);
 }

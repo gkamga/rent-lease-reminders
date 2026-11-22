@@ -1,6 +1,6 @@
 # Readiness and risk-gate record
 
-**Recorded:** 2026-11-20 · **Scope:** INC-00 through INC-04 · **Production sending:** disabled
+**Recorded:** 2026-11-20 · **Updated:** 2026-11-22 · **Scope:** INC-00 through INC-05 · **Production sending:** disabled
 
 Synthetic evidence supports foundation tests; it is not landlord approval, payment verification, legal review, or production migration evidence. No actual Google IDs, credentials, tenant records, or account approvals were supplied. The landlord/operator owns these decisions.
 
@@ -27,6 +27,7 @@ Synthetic evidence supports foundation tests; it is not landlord approval, payme
 - [x] Owner-only deployment settings, workbook access, and identity scopes documented.
 - [x] INC-02 local implementation verification: 166 Node + 15 Python tests pass; ALLOWALL framing removed; standalone `SHEET_ID` binding and template rendering fixed.
 - [x] INC-04 implementation verification and merge: lease-scoped $150 late-fee policies, candidate review, dispute holds and the `OPEN/READY` gate implemented; 300 Node + 15 Python tests pass; historical $50 fees and the 194-balance oracle unchanged; merged to `main`. PRE-04, PRE-05 and D2 remain outstanding owner decisions.
+- [x] INC-05 implementation and live verification: read-only owner dashboard composing the existing ledger, fee, hold and reconciliation services; 322 Node + 15 Python tests pass; 56/56 full read-only DEV checks plus 40/40 focused I5-06 checks passed on temporary deployments that were removed and the DEV project restored to main. I5-06 is fixed: a stored READY period with active blockers displays REVIEW REQUIRED with the blockers and affected tenants, and the stored reconciliation row is unchanged. INC-05 is not merged; PRE-01, PRE-04, PRE-05 and D2 remain open.
 - [x] Commit safeguards scan the index, reject forced-add credentials/exports, and block an actual unsafe temporary-repository commit in tests.
 - [x] Landing/health exposes no tenant data, identities, secrets, workbook IDs, or script IDs.
 - [ ] Owner configures actual separate Google projects/private workbooks.

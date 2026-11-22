@@ -4,6 +4,159 @@ import test from 'node:test';
 import vm from 'node:vm';
 import { root } from './helpers/apps-script.mjs';
 
+/** Minimal INC-05 dashboard response used by the UI tests. */
+function dashboardFixture(overrides = {}) {
+  return {
+    success: true,
+    period: '2026-12',
+    generated_at: '2026-11-22T12:00:00.000Z',
+    today: '2026-11-22',
+    property_time_zone: 'America/New_York',
+    readiness: {
+      status: 'OPEN', stored_status: 'OPEN', display_status: 'OPEN',
+      review_required: false, effective_ready: false, ready: false, revision: 12,
+      marked_ready_at_display: '—',
+      blockers: [{
+        type: 'UNRECONCILED_PAYMENT',
+        detail: 'Unreconciled payments allocated to 2026-12: PMT-00002',
+        affected_tenants: [{tenant_id: 'T-002', tenant_name: 'Beta Tenant'}],
+      }],
+      affected_tenants: [{tenant_id: 'T-002', tenant_name: 'Beta Tenant'}],
+      excluded_accounts: [{tenant_id: 'T-002', reason: 'Dispute over December payment'}],
+    },
+    kpis: {
+      rent_charged_cents: 370000,
+      reconciled_payments_applied_cents: 130000,
+      current_unpaid_rent_cents: 240000,
+      approved_unpaid_fee_cents: 4000,
+      prior_balance_cents: 150000,
+      unapplied_credit_cents: 5000,
+      total_due_cents: 394000,
+      net_due_after_credit_cents: 389000,
+      unreconciled_payment_count: 1,
+      unreconciled_payment_cents: 120000,
+      proposed_fee_count: 1,
+      proposed_fee_cents: 7000,
+      posted_fee_count: 1,
+      posted_fee_cents: 5000,
+      waived_fee_count: 1,
+      active_hold_count: 1,
+      expiring_lease_count_60: 1,
+      expiring_lease_count_90: 2,
+      tenant_count: 3,
+      active_tenant_count: 2,
+      tenants_with_balance_count: 3,
+      tenants_paid_in_full_count: 0,
+      readiness_status: 'OPEN',
+      readiness_stored_status: 'OPEN',
+      readiness_review_required: false,
+      readiness_revision: 12,
+    },
+    tenants: [
+      {
+        tenant_id: 'T-001', name: 'Alpha Tenant', property: 'Test Property', unit: 'Unit-1',
+        active: true, current_rent_charged_cents: 150000, rent_reconciled_cents: 110000,
+        current_rent_unpaid_cents: 40000, approved_fee_cents: 4000,
+        prior_balance_cents: 150000, unapplied_credit_cents: 0,
+        unreconciled_payment_cents: 0, total_due_cents: 194000,
+        net_due_after_credit_cents: 194000, payment_status: 'PARTIAL',
+        balance_status: 'OWING', has_prior_debt: true, has_fee_balance: true,
+        has_unreconciled: false, has_credit: false,
+      },
+      {
+        tenant_id: 'T-002', name: 'Beta Tenant', property: 'Test Property', unit: 'Unit-2',
+        active: true, current_rent_charged_cents: 120000, rent_reconciled_cents: 0,
+        current_rent_unpaid_cents: 120000, approved_fee_cents: 0,
+        prior_balance_cents: 0, unapplied_credit_cents: 0,
+        unreconciled_payment_cents: 120000, total_due_cents: 120000,
+        net_due_after_credit_cents: 120000, payment_status: 'UNPAID',
+        balance_status: 'OWING', has_prior_debt: false, has_fee_balance: false,
+        has_unreconciled: true, has_credit: false,
+      },
+      {
+        tenant_id: 'T-003', name: 'Gamma Tenant', property: 'Test Property', unit: 'Unit-3',
+        active: false, current_rent_charged_cents: 100000, rent_reconciled_cents: 20000,
+        current_rent_unpaid_cents: 80000, approved_fee_cents: 0,
+        prior_balance_cents: 0, unapplied_credit_cents: 5000,
+        unreconciled_payment_cents: 0, total_due_cents: 80000,
+        net_due_after_credit_cents: 75000, payment_status: 'PARTIAL',
+        balance_status: 'OWING', has_prior_debt: false, has_fee_balance: false,
+        has_unreconciled: false, has_credit: true,
+      },
+    ],
+    payments: [
+      {
+        payment_id: 'PMT-00001', tenant_id: 'T-001', tenant_name: 'Alpha Tenant',
+        received_date: '2026-12-03', amount_cents: 110000, allocated_cents: 110000,
+        unapplied_cents: 0, status: 'RECONCILED', reference: 'CLEARED-REF',
+        reconciled_at: '2026-12-03T12:00:00-05:00', periods: ['2026-12'],
+      },
+      {
+        payment_id: 'PMT-00002', tenant_id: 'T-002', tenant_name: 'Beta Tenant',
+        received_date: '2026-12-04', amount_cents: 120000, allocated_cents: 120000,
+        unapplied_cents: 0, status: 'UNRECONCILED', reference: 'PENDING-REF',
+        reconciled_at: '', periods: ['2026-12'],
+      },
+      {
+        payment_id: 'PMT-00003', tenant_id: 'T-003', tenant_name: 'Gamma Tenant',
+        received_date: '2026-12-05', amount_cents: 50000, allocated_cents: 0,
+        unapplied_cents: 50000, status: 'REVERSED', reference: 'REVERSED-REF',
+        reconciled_at: '', periods: ['2026-12'],
+      },
+    ],
+    payment_history_total_count: 3,
+    holds: [{
+      hold_id: 'HLD-001', tenant_id: 'T-002', tenant_name: 'Beta Tenant',
+      rent_period_or_lease_id: '2026-12', scope_kind: 'PERIOD', scope_warning: '',
+      reason: 'Dispute over December payment', active: true,
+    }],
+    fees: {proposed: [], posted: [], waived: [], proposed_count: 1,
+      proposed_total_cents: 7000, posted_count: 1, posted_total_cents: 5000, waived_count: 1},
+    expiring_leases: {
+      within_60_count: 1, within_90_count: 2,
+      leases: [{
+        lease_id: 'L-002', tenant_id: 'T-002', tenant_name: 'Beta Tenant',
+        property: 'Test Property', unit: 'Unit-2', end_date: '2026-12-20',
+        days_remaining: 28, within_60_days: true, renewal_status: 'PENDING',
+        superseded_by_lease_id: '', renewal_action_needed: true, rent_cents: 120000,
+      }],
+    },
+    latest_run: {
+      run_id: 'RUN-002', job_name: 'LEASE_RENEWAL', scheduled_for: '2026-11-20',
+      started_at: '2026-11-20T09:00:00-05:00', ended_at: '2026-11-20T09:06:00-05:00',
+      status: 'COMPLETED_TEST', eligible_count: 2, sent_count: 2,
+      held_count: 0, failed_count: 0, error_summary: '', scheduler_configured: false,
+    },
+    exceptions: [
+      {
+        type: 'UNRECONCILED_PAYMENT', severity: 'HIGH',
+        title: 'Unreconciled payment PMT-00002',
+        detail: 'Beta Tenant · $1200.00 received 2026-12-04 is not yet trusted as paid',
+        action_page: 'rent', payment_id: 'PMT-00002', tenant_id: 'T-002',
+        amount_cents: 120000, period: '2026-12',
+      },
+      {
+        type: 'ACTIVE_HOLD', severity: 'HIGH', title: 'Active dispute hold HLD-001',
+        detail: 'Beta Tenant · scope 2026-12 · Dispute over December payment',
+        action_page: 'fees', hold_id: 'HLD-001', tenant_id: 'T-002', period: '2026-12',
+      },
+      {
+        type: 'LEASE_EXPIRING', severity: 'INFO', title: 'Lease L-002 expires in 28 days',
+        detail: 'Beta Tenant · ends 2026-12-20 · renewal PENDING',
+        action_page: 'leases', lease_id: 'L-002', tenant_id: 'T-002',
+        end_date: '2026-12-20', days_remaining: 28, period: '2026-12',
+      },
+    ],
+    summary: {
+      tenant_count: 3, active_tenant_count: 2, tenants_with_balance_count: 3,
+      tenants_paid_in_full_count: 0, exception_count: 3, data_quality_warning_count: 0,
+    },
+    data_quality_warnings: [],
+    errors: [],
+    ...overrides,
+  };
+}
+
 /**
  * Load the inline UI script with a minimal DOM and a fake google.script.run.
  * Server calls are recorded and resolved synchronously, which lets the tests
@@ -32,6 +185,7 @@ function loadUi(options = {}) {
     getAuditLog: [],
     listCharges: { charges: [] },
     listPayments: { payments: [] },
+    getDashboard: dashboardFixture(),
     getOutstandingBalances: {
       success: true,
       period: '2026-12',
@@ -592,4 +746,234 @@ test('INC-04: the holds table distinguishes period, lease and unrecognized scope
   assert.ok(body.children[2].innerHTML.includes('2027-01-15'));
   assert.ok(body.children[2].innerHTML.includes('unrecognized'));
   assert.ok(body.children[0].innerHTML.includes('Clear'));
+});
+
+// =====================================================================
+// INC-05: dashboard and operator review
+// =====================================================================
+
+test('INC-05: the dashboard is the landing page and renders period KPIs', () => {
+  const { context, document, calls } = loadUi({
+    responses: { getDashboard: dashboardFixture() },
+  });
+
+  document.getElementById('dash-period').value = '2026-12';
+  context.loadDashboard();
+  const dashboardCalls = calls.filter(call => call.method === 'getDashboard');
+  assert.deepEqual(dashboardCalls[dashboardCalls.length - 1].args, ['2026-12']);
+
+  const kpis = document.getElementById('dash-kpis').innerHTML;
+  assert.ok(kpis.includes('Rent charged'));
+  assert.ok(kpis.includes('$3700.00'));
+  assert.ok(kpis.includes('Reconciled payments applied'));
+  assert.ok(kpis.includes('$1300.00'));
+  assert.ok(kpis.includes('Current unpaid rent'));
+  assert.ok(kpis.includes('$2400.00'));
+  assert.ok(kpis.includes('Prior-period debt'));
+  assert.ok(kpis.includes('$1500.00'));
+  assert.ok(kpis.includes('Total due'));
+  assert.ok(kpis.includes('$3940.00'));
+  assert.ok(kpis.includes('Unreconciled'));
+  assert.ok(kpis.includes('Proposed fees'));
+  assert.ok(kpis.includes('Posted fees'));
+  const readinessBadge = document.getElementById('dash-readiness-badge');
+  assert.equal(readinessBadge.textContent, 'OPEN · revision 12');
+  assert.ok(readinessBadge.className.includes('badge-status'),
+    'OPEN stays visually distinct from READY and REVIEW REQUIRED');
+  assert.equal(readinessBadge.className.includes('badge-active'), false);
+  assert.equal(document.getElementById('dash-content').style.display, 'block');
+  assert.equal(document.getElementById('dash-loading').style.display, 'none');
+
+  const body = document.getElementById('dash-tenant-body');
+  assert.equal(body.children.length, 3, 'all tenants render, highest amount due first');
+  assert.ok(body.children[0].innerHTML.includes('Alpha Tenant'));
+  assert.ok(body.children[0].innerHTML.includes('$1940.00'));
+  assert.ok(body.children[0].innerHTML.includes('$1500.00'), 'prior debt is separate');
+  assert.ok(body.children[0].innerHTML.includes('$400.00'), 'current unpaid rent is separate');
+  assert.ok(body.children[1].innerHTML.includes('$1200.00'), 'unreconciled amount is visible');
+
+  document.getElementById('dash-status-filter').value = 'prior';
+  context.renderDashboardTenants();
+  assert.equal(body.children.length, 1);
+  assert.ok(body.children[0].innerHTML.includes('Alpha Tenant'));
+
+  document.getElementById('dash-status-filter').value = 'all';
+  document.getElementById('dash-search').value = 'beta';
+  context.renderDashboardTenants();
+  assert.equal(body.children.length, 1);
+  assert.ok(body.children[0].innerHTML.includes('Beta Tenant'));
+  assert.equal(document.getElementById('dash-tenant-count').textContent,
+    'Showing 1 of 3 tenants');
+});
+
+test('INC-05: payment history distinguishes states and the queue routes to workflows', () => {
+  const { context, document } = loadUi({
+    responses: { getDashboard: dashboardFixture() },
+  });
+
+  const paymentBody = document.getElementById('dash-payment-body');
+  assert.equal(paymentBody.children.length, 3);
+  const paymentHtml = paymentBody.children.map(row => row.innerHTML).join(' ');
+  assert.ok(paymentHtml.includes('RECONCILED'));
+  assert.ok(paymentHtml.includes('UNRECONCILED'));
+  assert.ok(paymentHtml.includes('REVERSED'));
+  assert.ok(paymentHtml.includes('PMT-00002'));
+
+  const exceptions = document.getElementById('dash-exceptions').innerHTML;
+  assert.ok(exceptions.includes('Unreconciled payment PMT-00002'));
+  assert.ok(exceptions.includes('Active dispute hold HLD-001'));
+  assert.ok(exceptions.includes('Lease L-002 expires in 28 days'));
+  assert.ok(exceptions.includes('Open Rent &amp; Payments'));
+  assert.ok(exceptions.includes('Review in Fees'));
+  assert.ok(exceptions.includes('Open Leases'));
+  assert.equal(document.getElementById('dash-exception-count').textContent,
+    '3 item(s) need review');
+
+  context.navigateDashboard('fees', '2026-12');
+  assert.equal(document.getElementById('fr-period').value, '2026-12');
+
+  context.navigateDashboard('rent', '2026-11');
+  assert.equal(document.getElementById('rp-period').value, '2026-11');
+});
+
+test('INC-05: READY with no blockers stays green', () => {
+  const base = dashboardFixture();
+  const ready = dashboardFixture({
+    readiness: {
+      status: 'READY', stored_status: 'READY', display_status: 'READY',
+      review_required: false, effective_ready: true, ready: true, revision: 108,
+      marked_ready_at_display: '12/06/2026, 08:00 AM',
+      blockers: [], affected_tenants: [], excluded_accounts: [],
+    },
+    kpis: {
+      ...base.kpis,
+      readiness_status: 'READY', readiness_stored_status: 'READY',
+      readiness_review_required: false, readiness_revision: 108,
+    },
+  });
+  const { context, document } = loadUi({ responses: { getDashboard: ready } });
+  context.loadDashboard();
+
+  const badge = document.getElementById('dash-readiness-badge');
+  assert.equal(badge.textContent, 'READY · revision 108');
+  assert.ok(badge.className.includes('badge-active'));
+  assert.equal(badge.className.includes('badge-warning'), false);
+
+  const kpis = document.getElementById('dash-kpis').innerHTML;
+  assert.ok(kpis.includes(
+    'summary-tile good"><div class="summary-label">Month readiness</div>' +
+    '<div class="summary-value">READY · rev 108'),
+    'a blocker-free READY period stays green');
+
+  const panel = document.getElementById('dash-readiness').innerHTML;
+  assert.ok(panel.includes('No readiness blockers.'));
+  assert.equal(panel.includes('Review required'), false);
+});
+
+test('INC-05: READY with active blockers displays REVIEW REQUIRED and names affected tenants', () => {
+  const base = dashboardFixture();
+  const readyWithHold = dashboardFixture({
+    readiness: {
+      status: 'READY', stored_status: 'READY', display_status: 'REVIEW REQUIRED',
+      review_required: true, effective_ready: false, ready: false, revision: 91,
+      marked_ready_at_display: '11/20/2026, 06:00 PM',
+      blockers: [{
+        type: 'ACTIVE_HOLD',
+        detail: 'Active dispute holds block 2026-11: HLD-001',
+        holdIds: ['HLD-001'],
+        affected_tenants: [{tenant_id: 'T-012', tenant_name: 'Jamie Trial'}],
+      }],
+      affected_tenants: [{tenant_id: 'T-012', tenant_name: 'Jamie Trial'}],
+      excluded_accounts: [{
+        tenant_id: 'T-012', hold_id: 'HLD-001', scope: '2026-11',
+        reason: 'Payment dispute, November only',
+      }],
+    },
+    kpis: {
+      ...base.kpis,
+      readiness_status: 'REVIEW REQUIRED', readiness_stored_status: 'READY',
+      readiness_review_required: true, readiness_revision: 91,
+    },
+    exceptions: [{
+      type: 'MONTH_REVIEW_REQUIRED', severity: 'HIGH',
+      title: '2026-11 needs review before it is operational',
+      detail: 'Stored reconciliation status is READY, but current blockers invalidate its operational readiness: ACTIVE_HOLD',
+      action_page: 'fees', period: '2026-11',
+    }],
+  });
+  const { context, document } = loadUi({ responses: { getDashboard: readyWithHold } });
+  context.loadDashboard();
+
+  const badge = document.getElementById('dash-readiness-badge');
+  assert.equal(badge.textContent, 'REVIEW REQUIRED · revision 91');
+  assert.ok(badge.className.includes('badge-warning'));
+  assert.equal(badge.className.includes('badge-active'), false,
+    'REVIEW REQUIRED must never be shown as green READY');
+
+  const kpis = document.getElementById('dash-kpis').innerHTML;
+  assert.ok(kpis.includes(
+    'summary-tile pending"><div class="summary-label">Month readiness</div>' +
+    '<div class="summary-value">REVIEW REQUIRED · rev 91'));
+  assert.equal(kpis.includes(
+    'summary-tile good"><div class="summary-label">Month readiness'), false);
+
+  const panel = document.getElementById('dash-readiness').innerHTML;
+  assert.ok(panel.includes('REVIEW REQUIRED'));
+  assert.ok(panel.includes('Stored reconciliation'));
+  assert.ok(panel.includes('READY'));
+  assert.ok(panel.includes('stored reconciliation status is READY'),
+    'the panel explains the stored READY gate');
+  assert.ok(panel.includes('current blockers invalidate'));
+  assert.ok(panel.includes('has not been changed'));
+  assert.ok(panel.includes('Current blockers invalidating READY'));
+  assert.ok(panel.includes('HLD-001'));
+  assert.ok(panel.includes('T-012'));
+  assert.ok(panel.includes('Jamie Trial'));
+
+  const exceptions = document.getElementById('dash-exceptions').innerHTML;
+  assert.ok(exceptions.includes('needs review before it is operational'));
+  assert.ok(exceptions.includes('Review in Fees'));
+});
+
+test('INC-05: a failed dashboard load shows an error state instead of a blank page', () => {
+  const { context, document } = loadUi({ failures: { getDashboard: 'server unavailable' } });
+  context.loadDashboard();
+  assert.equal(document.getElementById('dash-error').style.display, 'block');
+  assert.ok(document.getElementById('dash-error').textContent.includes('server unavailable'));
+  assert.equal(document.getElementById('dash-content').style.display, 'none');
+  assert.equal(document.getElementById('dash-loading').style.display, 'none');
+});
+
+test('INC-05: the dashboard source is accessible, mobile-ready and read-only', () => {
+  const html = readFileSync(`${root}src/ui/Index.html`, 'utf8');
+  for (const marker of [
+    'data-page="dashboard"',
+    'id="page-dashboard" class="page active"',
+    'aria-label="Rent period"',
+    'aria-current="page"',
+    'class="sr-only"',
+    ':focus-visible',
+    'class="table-wrap"',
+    'onchange="loadDashboard()"',
+    'loadDashboard();',
+  ]) {
+    assert.ok(html.includes(marker), `missing dashboard marker ${marker}`);
+  }
+  assert.equal(html.includes('id="page-tenants" class="page active"'), false,
+    'the dashboard, not the tenant list, is the default page');
+
+  const start = html.indexOf('// Dashboard (INC-05)');
+  const end = html.indexOf('// Tenant CRUD');
+  assert.ok(start > -1 && end > start, 'dashboard script block must be identifiable');
+  const dashboardScript = html.slice(start, end);
+  assert.ok(dashboardScript.includes("serverCall('getDashboard'"));
+  for (const forbidden of [
+    "serverCall('recordPayment'", "serverCall('reconcilePayment'",
+    "serverCall('reversePayment'", "serverCall('approveLateFee'",
+    "serverCall('waiveLateFee'", "serverCall('placeHold'",
+    "serverCall('markPeriodReady'", "serverCall('importData'",
+  ]) {
+    assert.equal(dashboardScript.includes(forbidden), false,
+      `dashboard must not call mutation RPC ${forbidden}`);
+  }
 });

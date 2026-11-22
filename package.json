@@ -1,6 +1,6 @@
 {
   "name": "rent-lease-reminders",
-  "version": "0.0.0-inc04",
+  "version": "0.0.0-inc05",
   "private": true,
   "description": "Google Apps Script foundation for the Rent & Lease Reminder Manager",
   "type": "module",
