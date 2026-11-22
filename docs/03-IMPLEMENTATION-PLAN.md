@@ -123,6 +123,8 @@ The following inputs are **required from the landlord or operator**. Missing inp
 
 **Depends on:** INC-03 and PRE-04/PRE-05 landlord policy approvals. **Implements:** FR-08–09, AT-04–07.
 
+> **Status: implemented (local).** Confirmed policy — fixed $150, due 1st, grace through the 5th, eligibility 6th — encoded in `src/services/LateFee.gs` and `src/services/Reconciliation.gs`; fee candidates are reviewed and approved/waived/adjusted, duplicate posting is prevented, and the `OPEN/READY` gate refuses READY while unresolved payments, holds, or pending fee reviews exist. Live DEV verification remains pending owner authorization. See [`INC-04-REPORT.md`](INC-04-REPORT.md).
+
 **Build tasks**
 
 - Configure lease-scoped fixed/percent fee rules, grace date, eligible base, one-time policy key and effective period.

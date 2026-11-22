@@ -262,6 +262,7 @@
         <li><a href="#" data-page="tenants" class="active" onclick="showPage('tenants')">Tenants</a></li>
         <li><a href="#" data-page="leases" onclick="showPage('leases')">Leases</a></li>
         <li><a href="#" data-page="rent" onclick="showPage('rent')">Rent &amp; Payments</a></li>
+        <li><a href="#" data-page="fees" onclick="showPage('fees')">Fees &amp; Recon</a></li>
         <li><a href="#" data-page="health" onclick="showPage('health')">System</a></li>
       </ul>
     </nav>
@@ -415,6 +416,80 @@
             </table>
           </div>
           <div id="rp-payment-empty" class="empty-state" style="display:none">No payments in this period.</div>
+        </div>
+      </div>
+
+      <!-- ======== Fees & Reconciliation Page (INC-04) ======== -->
+      <div id="page-fees" class="page">
+        <div class="card">
+          <div class="card-header">
+            <h2>Late Fees &amp; Reconciliation</h2>
+            <div style="display:flex;gap:.5rem;flex-wrap:wrap">
+              <button class="btn btn-primary" onclick="generateFeeCandidatesFromUi()">Generate Fee Candidates</button>
+              <button class="btn" onclick="markPeriodReadyFromUi()">Mark Period READY</button>
+            </div>
+          </div>
+          <div class="search-bar">
+            <input type="month" id="fr-period" aria-label="Rent period">
+            <input type="date" id="fr-asof" aria-label="As-of date">
+            <button class="btn" onclick="loadFeesPage()">Load period</button>
+          </div>
+          <div id="fr-msg"></div>
+
+          <h3 class="section-title">Reconciliation status</h3>
+          <div id="fr-recon-status"></div>
+
+          <h3 class="section-title">Late-fee candidates</h3>
+          <div class="table-wrap" id="fr-candidate-wrap" style="display:none">
+            <table>
+              <thead>
+                <tr>
+                  <th>Charge</th><th>Tenant</th><th>Unpaid at deadline</th><th>Fee</th>
+                  <th>Policy</th><th>Status</th><th>Actions</th>
+                </tr>
+              </thead>
+              <tbody id="fr-candidate-body"></tbody>
+            </table>
+          </div>
+          <div id="fr-candidate-empty" class="empty-state" style="display:none">No late-fee candidates for this period.</div>
+
+          <h3 class="section-title">Fee policies</h3>
+          <div class="table-wrap" id="fr-policy-wrap" style="display:none">
+            <table>
+              <thead>
+                <tr><th>Policy</th><th>Type</th><th>Amount/Rate</th><th>Effective</th><th>Active</th></tr>
+              </thead>
+              <tbody id="fr-policy-body"></tbody>
+            </table>
+          </div>
+
+          <h3 class="section-title">Dispute holds</h3>
+          <div class="form-grid" style="margin-bottom:.75rem">
+            <div class="form-group">
+              <label for="fh-tenant">Tenant *</label>
+              <select id="fh-tenant"><option value="">Select tenant…</option></select>
+            </div>
+            <div class="form-group">
+              <label for="fh-scope">Scope (YYYY-MM or lease ID) *</label>
+              <input id="fh-scope" placeholder="e.g. 2026-12">
+            </div>
+            <div class="form-group full">
+              <label for="fh-reason">Reason *</label>
+              <input id="fh-reason" maxlength="500">
+            </div>
+            <div class="form-actions">
+              <button class="btn btn-primary" onclick="placeHoldFromUi()">Place hold</button>
+            </div>
+          </div>
+          <div class="table-wrap" id="fr-hold-wrap" style="display:none">
+            <table>
+              <thead>
+                <tr><th>Hold</th><th>Tenant</th><th>Scope</th><th>Reason</th><th>Active</th><th>Actions</th></tr>
+              </thead>
+              <tbody id="fr-hold-body"></tbody>
+            </table>
+          </div>
+          <div id="fr-hold-empty" class="empty-state" style="display:none">No holds.</div>
         </div>
       </div>
 
@@ -686,6 +761,8 @@
         paymentCharges: [],
         paymentAllocationRows: [],
         replacingPaymentId: null,
+        // INC-04 fees & reconciliation state.
+        feesPeriod: '',
         searchTimers: {},
         health: <?!= JSON.stringify(health).replace(/</g, '\\u003c') ?>,
       };
@@ -702,6 +779,7 @@
         if (name === 'tenants') loadTenants();
         else if (name === 'leases') loadLeases();
         else if (name === 'rent') loadRentPage();
+        else if (name === 'fees') loadFeesPage();
         else if (name === 'health') loadSystemInfo();
       }
 
@@ -871,14 +949,17 @@
       function populateTenantSelectors() {
         var tenantSel = document.getElementById('lf-tenant');
         var leaseFilter = document.getElementById('lease-tenant-filter');
+        var holdSel = document.getElementById('fh-tenant');
 
         // Preserve an in-progress edit and the active lease filter across
         // selector refreshes (for example after a tenant is created).
         var selectedTenant = tenantSel.value;
         var selectedFilter = leaseFilter.value;
+        var selectedHold = holdSel.value;
 
         tenantSel.innerHTML = '<option value="">Select tenant…</option>';
         leaseFilter.innerHTML = '<option value="">All tenants</option>';
+        holdSel.innerHTML = '<option value="">Select tenant…</option>';
 
         var tenants = state.allTenants || [];
         for (var i = 0; i < tenants.length; i++) {
@@ -891,6 +972,11 @@
           opt2.value = tenants[i].tenant_id;
           opt2.textContent = tenants[i].name + ' (' + tenants[i].tenant_id + ')';
           leaseFilter.appendChild(opt2);
+
+          var opt3 = document.createElement('option');
+          opt3.value = tenants[i].tenant_id;
+          opt3.textContent = tenants[i].name + ' (' + tenants[i].tenant_id + ')';
+          holdSel.appendChild(opt3);
         }
 
         if (selectedTenant && optionExists(tenantSel, selectedTenant)) {
@@ -898,6 +984,9 @@
         }
         if (selectedFilter && optionExists(leaseFilter, selectedFilter)) {
           leaseFilter.value = selectedFilter;
+        }
+        if (selectedHold && optionExists(holdSel, selectedHold)) {
+          holdSel.value = selectedHold;
         }
       }
 
@@ -1994,6 +2083,294 @@
             loadRentPage();
           },
           failure: function (err) { showRentMessage('error', 'Reversal failed: ' + err); }
+        });
+      }
+
+      // ============================================================
+      // Fees & Reconciliation (INC-04)
+      // ============================================================
+      function feesPeriodValue() {
+        var input = document.getElementById('fr-period');
+        if (!input.value) input.value = state.feesPeriod || currentMonthString();
+        state.feesPeriod = input.value;
+        return state.feesPeriod;
+      }
+
+      function showFeesMessage(kind, text) {
+        var target = document.getElementById('fr-msg');
+        if (!target) return;
+        var css = kind === 'error' ? 'error-state' : 'success-msg';
+        target.innerHTML = '<div class="' + css + '">' + escapeHtml(text) + '</div>';
+      }
+
+      function loadFeesPage() {
+        var period = feesPeriodValue();
+        document.getElementById('fr-msg').innerHTML = '';
+        document.getElementById('fr-recon-status').innerHTML = '<div class="loading">Loading…</div>';
+        document.getElementById('fr-candidate-wrap').style.display = 'none';
+        document.getElementById('fr-candidate-empty').style.display = 'none';
+        document.getElementById('fr-policy-wrap').style.display = 'none';
+        document.getElementById('fr-hold-wrap').style.display = 'none';
+        document.getElementById('fr-hold-empty').style.display = 'none';
+
+        serverCall('getReconciliationStatus', [period], {
+          success: function (result) { renderFeeReconStatus(result); },
+          failure: function (err) { renderFeeReconStatus({success: false, errors: [String(err)]}); }
+        });
+
+        serverCall('listLateFeeCandidates', [{period: period}], {
+          success: function (result) { renderFeeCandidates(result); },
+          failure: function (err) { showFeesMessage('error', 'Failed to load candidates: ' + err); }
+        });
+
+        serverCall('listFeePolicies', [], {
+          success: function (policies) { renderFeePolicies(policies || []); },
+          failure: function () {}
+        });
+
+        serverCall('listHolds', [{scope: period}], {
+          success: function (result) { renderHolds(result && result.holds ? result.holds : []); },
+          failure: function () {}
+        });
+      }
+
+      function renderFeeReconStatus(result) {
+        var target = document.getElementById('fr-recon-status');
+        if (!target) return;
+        if (!result || result.success === false) {
+          target.innerHTML = '<div class="error-state">' +
+            escapeHtml(((result && result.errors) || ['Unavailable']).join(' ')) + '</div>';
+          return;
+        }
+        var badge = result.status === 'READY' ? 'badge-active' : 'badge-status';
+        var html = '<div class="detail-grid" style="margin-bottom:.5rem">' +
+          '<div class="detail-item"><div class="detail-label">Status</div><div class="detail-value"><span class="badge ' + badge + '">' +
+            escapeHtml(result.status) + '</span></div></div>' +
+          '<div class="detail-item"><div class="detail-label">Ready</div><div class="detail-value">' +
+            (result.ready ? 'Yes' : 'No') + '</div></div>' +
+          '</div>';
+
+        if (result.blockers && result.blockers.length > 0) {
+          html += '<div class="error-state">Blockers preventing READY:<ul>' +
+            result.blockers.map(function (b) { return '<li>' + escapeHtml(b.detail) + '</li>'; }).join('') +
+            '</ul></div>';
+        }
+        if (result.excludedAccounts && result.excludedAccounts.length > 0) {
+          html += '<div class="warn-text">Excluded accounts: ' +
+            result.excludedAccounts.map(function (a) {
+              return escapeHtml(a.tenant_id) + ' (' + escapeHtml(a.reason) + ')';
+            }).join('; ') + '</div>';
+        }
+        target.innerHTML = html;
+      }
+
+      function renderFeeCandidates(result) {
+        var body = document.getElementById('fr-candidate-body');
+        body.innerHTML = '';
+        var candidates = (result && result.candidates) ? result.candidates : [];
+        if (candidates.length === 0) {
+          document.getElementById('fr-candidate-wrap').style.display = 'none';
+          document.getElementById('fr-candidate-empty').style.display = 'block';
+          return;
+        }
+        document.getElementById('fr-candidate-empty').style.display = 'none';
+        document.getElementById('fr-candidate-wrap').style.display = 'block';
+
+        for (var i = 0; i < candidates.length; i++) {
+          var c = candidates[i];
+          var statusClass = c.status === 'POSTED' ? 'badge-active'
+            : (c.status === 'WAIVED' ? 'badge-inactive' : 'badge-status');
+          var actions = '';
+          if (c.status === 'PROPOSED') {
+            actions += '<button class="btn btn-sm" onclick="approveFeeFromUi(\'' + escapeHtml(c.charge_id) + '\')">Approve</button> ' +
+              '<button class="btn btn-sm" onclick="adjustFeeFromUi(\'' + escapeHtml(c.charge_id) + '\')">Adjust</button> ' +
+              '<button class="btn btn-sm btn-danger" onclick="waiveFeeFromUi(\'' + escapeHtml(c.charge_id) + '\')">Waive</button>';
+          } else {
+            actions = '<small>—</small>';
+          }
+          var tr = document.createElement('tr');
+          tr.innerHTML =
+            '<td><small>' + escapeHtml(c.charge_id) + '</small></td>' +
+            '<td>' + escapeHtml(c.tenant_name || c.tenant_id) + '</td>' +
+            '<td class="money">' + escapeHtml(formatMoney(c.unpaid_rent_at_deadline_cents)) + '</td>' +
+            '<td class="money"><strong>' + escapeHtml(formatMoney(c.amount_cents)) + '</strong></td>' +
+            '<td><small>' + escapeHtml(c.policy_id) + '</small></td>' +
+            '<td><span class="badge ' + statusClass + '">' + escapeHtml(c.status) + '</span></td>' +
+            '<td>' + actions + '</td>';
+          body.appendChild(tr);
+        }
+      }
+
+      function renderFeePolicies(policies) {
+        var body = document.getElementById('fr-policy-body');
+        body.innerHTML = '';
+        if (!policies || policies.length === 0) {
+          document.getElementById('fr-policy-wrap').style.display = 'none';
+          return;
+        }
+        document.getElementById('fr-policy-wrap').style.display = 'block';
+        for (var i = 0; i < policies.length; i++) {
+          var p = policies[i];
+          var tr = document.createElement('tr');
+          tr.innerHTML =
+            '<td><small>' + escapeHtml(p.policy_id) + '</small></td>' +
+            '<td>' + escapeHtml(p.type) + '</td>' +
+            '<td>' + escapeHtml(p.amount_or_rate) + '</td>' +
+            '<td>' + escapeHtml(p.effective_from) + '</td>' +
+            '<td>' + (p.active ? '<span class="badge badge-active">Active</span>' : '<span class="badge badge-inactive">Inactive</span>') + '</td>';
+          body.appendChild(tr);
+        }
+      }
+
+      function renderHolds(holds) {
+        var body = document.getElementById('fr-hold-body');
+        body.innerHTML = '';
+        if (!holds || holds.length === 0) {
+          document.getElementById('fr-hold-wrap').style.display = 'none';
+          document.getElementById('fr-hold-empty').style.display = 'block';
+          return;
+        }
+        document.getElementById('fr-hold-empty').style.display = 'none';
+        document.getElementById('fr-hold-wrap').style.display = 'block';
+        for (var i = 0; i < holds.length; i++) {
+          var h = holds[i];
+          var actions = h.active
+            ? '<button class="btn btn-sm" onclick="clearHoldFromUi(\'' + escapeHtml(h.hold_id) + '\')">Clear</button>'
+            : '<small>—</small>';
+          var tr = document.createElement('tr');
+          tr.innerHTML =
+            '<td><small>' + escapeHtml(h.hold_id) + '</small></td>' +
+            '<td>' + escapeHtml(h.tenant_name || h.tenant_id) + '</td>' +
+            '<td>' + escapeHtml(h.rent_period_or_lease_id) + '</td>' +
+            '<td><small>' + escapeHtml(h.reason) + '</small></td>' +
+            '<td>' + (h.active ? '<span class="badge badge-active">Active</span>' : '<span class="badge badge-inactive">Cleared</span>') + '</td>' +
+            '<td>' + actions + '</td>';
+          body.appendChild(tr);
+        }
+      }
+
+      function generateFeeCandidatesFromUi() {
+        var period = feesPeriodValue();
+        var asOf = document.getElementById('fr-asof').value || todayDateString();
+        if (!confirm('Generate late-fee candidates for ' + period + ' as of ' + asOf + '?')) return;
+        serverCall('generateLateFeeCandidates', [period, {asOfDate: asOf}], {
+          success: function (result) {
+            if (!result || result.success === false) {
+              showFeesMessage('error', ((result && result.errors) || ['Generation failed.']).join(' '));
+              return;
+            }
+            showFeesMessage('success', 'Generated ' + result.created + ' candidate(s); skipped ' +
+              (result.excluded || []).length + ' ineligible/unverified lease(s).');
+            loadFeesPage();
+          },
+          failure: function (err) { showFeesMessage('error', 'Generation failed: ' + err); }
+        });
+      }
+
+      function approveFeeFromUi(chargeId) {
+        if (!confirm('Approve and post late fee ' + chargeId + '?')) return;
+        serverCall('approveLateFee', [chargeId], {
+          success: function (result) {
+            if (!result || result.success === false) {
+              showFeesMessage('error', ((result && result.errors) || ['Approval failed.']).join(' '));
+              return;
+            }
+            showFeesMessage('success', chargeId + ' approved and posted.');
+            loadFeesPage();
+          },
+          failure: function (err) { showFeesMessage('error', 'Approval failed: ' + err); }
+        });
+      }
+
+      function waiveFeeFromUi(chargeId) {
+        var reason = prompt('Reason for waiving ' + chargeId + ' (required):');
+        if (reason === null || !reason.trim()) return;
+        serverCall('waiveLateFee', [chargeId, reason.trim()], {
+          success: function (result) {
+            if (!result || result.success === false) {
+              showFeesMessage('error', ((result && result.errors) || ['Waiver failed.']).join(' '));
+              return;
+            }
+            showFeesMessage('success', chargeId + ' waived.');
+            loadFeesPage();
+          },
+          failure: function (err) { showFeesMessage('error', 'Waiver failed: ' + err); }
+        });
+      }
+
+      function adjustFeeFromUi(chargeId) {
+        var amount = prompt('New fee amount in USD for ' + chargeId + ' (e.g. 75.00):');
+        if (amount === null) return;
+        var cents = dollarsToCents(amount);
+        if (cents === null) { showFeesMessage('error', 'Enter a positive dollar amount.'); return; }
+        var reason = prompt('Reason for adjusting ' + chargeId + ' (required):');
+        if (reason === null || !reason.trim()) return;
+        serverCall('adjustLateFee', [chargeId, cents, reason.trim()], {
+          success: function (result) {
+            if (!result || result.success === false) {
+              showFeesMessage('error', ((result && result.errors) || ['Adjustment failed.']).join(' '));
+              return;
+            }
+            showFeesMessage('success', chargeId + ' adjusted.');
+            loadFeesPage();
+          },
+          failure: function (err) { showFeesMessage('error', 'Adjustment failed: ' + err); }
+        });
+      }
+
+      function markPeriodReadyFromUi() {
+        var period = feesPeriodValue();
+        if (!confirm('Mark ' + period + ' READY after reviewing payments, holds and fees?')) return;
+        serverCall('markPeriodReady', [period], {
+          success: function (result) {
+            if (!result || result.success === false) {
+              showFeesMessage('error', 'Cannot mark READY: ' +
+                (((result && result.errors) || ['blocked']).join(' ')));
+              loadFeesPage();
+              return;
+            }
+            showFeesMessage('success', period + ' marked READY.');
+            loadFeesPage();
+          },
+          failure: function (err) { showFeesMessage('error', 'Mark READY failed: ' + err); }
+        });
+      }
+
+      function placeHoldFromUi() {
+        var tenantId = document.getElementById('fh-tenant').value;
+        var scope = document.getElementById('fh-scope').value.trim();
+        var reason = document.getElementById('fh-reason').value.trim();
+        if (!tenantId) { showFeesMessage('error', 'Tenant is required.'); return; }
+        if (!scope) { showFeesMessage('error', 'Scope (period or lease) is required.'); return; }
+        if (!reason) { showFeesMessage('error', 'A reason is required.'); return; }
+        serverCall('placeHold', [{tenant_id: tenantId, rent_period_or_lease_id: scope, reason: reason}], {
+          success: function (result) {
+            if (!result || result.success === false) {
+              showFeesMessage('error', ((result && result.errors) || ['Place hold failed.']).join(' '));
+              return;
+            }
+            document.getElementById('fh-scope').value = '';
+            document.getElementById('fh-reason').value = '';
+            showFeesMessage('success', 'Hold placed: ' + result.hold_id);
+            loadFeesPage();
+          },
+          failure: function (err) { showFeesMessage('error', 'Place hold failed: ' + err); }
+        });
+      }
+
+      function clearHoldFromUi(holdId) {
+        var reason = prompt('Reason for clearing ' + holdId + ' (required):');
+        if (reason === null || !reason.trim()) return;
+        serverCall('clearHold', [holdId, reason.trim()], {
+          success: function (result) {
+            if (!result || result.success === false) {
+              showFeesMessage('error', ((result && result.errors) || ['Clear hold failed.']).join(' '));
+              return;
+            }
+            showFeesMessage('success', holdId + ' cleared.');
+            loadFeesPage();
+          },
+          failure: function (err) { showFeesMessage('error', 'Clear hold failed: ' + err); }
         });
       }
 

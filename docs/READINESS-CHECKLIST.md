@@ -1,6 +1,6 @@
 # Readiness and risk-gate record
 
-**Recorded:** 2026-11-20 · **Scope:** INC-00 through INC-02 · **Production sending:** disabled
+**Recorded:** 2026-11-20 · **Scope:** INC-00 through INC-04 · **Production sending:** disabled
 
 Synthetic evidence supports foundation tests; it is not landlord approval, payment verification, legal review, or production migration evidence. No actual Google IDs, credentials, tenant records, or account approvals were supplied. The landlord/operator owns these decisions.
 
@@ -9,8 +9,8 @@ Synthetic evidence supports foundation tests; it is not landlord approval, payme
 | PRE-01 | Redacted current Sheet, columns, example rows | **Partial:** validated synthetic CSVs/workbook/dictionary available; all 194 expected balances verified against computed ledger; actual source layout missing | Production mapping/migration blocked; develop against synthetic copy only |
 | PRE-02 | Actual roster, units, contacts, permissions, active status | **Pending:** 50 fictional tenants only | No real recipient selection/import; flag missing fields later |
 | PRE-03 | Signed lease dates, due days, monthly rent | **Pending:** synthetic terms only | No production charges or guessed rent/lease terms |
-| PRE-04 | Lease/jurisdiction fee policy and approved wording | **Pending:** test policies only | No fee posting or fee-inclusive notices; automatic fees rejected in INC-00 |
-| PRE-05 | Cleared-payment/reconciliation procedure | **Pending:** fixture READY is simulated; reconciliation engine verified against 194 expected balances | No production overdue sending; readiness gate still required |
+| PRE-04 | Lease/jurisdiction fee policy and approved wording | **Amount/timing confirmed:** fixed $150, due 1st, grace through the 5th, eligibility 6th (`America/New_York`); per-lease authorization still subject to verification | Candidate review only; fee posting disabled for leases without an authorized active policy |
+| PRE-05 | Cleared-payment/reconciliation procedure | **Implemented:** `OPEN/READY` gate refuses READY while unresolved payments, active holds, or pending fee reviews exist; formal landlord sign-off still pending | No production overdue sending; gate enforced in code |
 | PRE-06 | Sending account, display name, reply/contact details | **Pending:** no approved actual account/test contact | Email disabled; adapter deferred to INC-07 |
 | PRE-07 | Twilio account, registered sender/campaign, opt-in/out process | **Pending:** no credentials/registration/consent | SMS disabled; adapter deferred to INC-08 |
 | PRE-08 | Approved property timezone/sending-hour window | **Pending:** New York timezone matches fixtures only | No schedule installed; confirm before live scheduling |
@@ -26,6 +26,7 @@ Synthetic evidence supports foundation tests; it is not landlord approval, payme
 - [x] Both public endpoints deny anonymous, non-owner, and unknown identities in local tests.
 - [x] Owner-only deployment settings, workbook access, and identity scopes documented.
 - [x] INC-02 local implementation verification: 166 Node + 15 Python tests pass; ALLOWALL framing removed; standalone `SHEET_ID` binding and template rendering fixed.
+- [x] INC-04 local implementation verification: lease-scoped $150 late-fee policies, candidate review, dispute holds and the `OPEN/READY` gate implemented; 271 Node + 15 Python tests pass; historical $50 fees and the 194-balance oracle unchanged.
 - [x] Commit safeguards scan the index, reject forced-add credentials/exports, and block an actual unsafe temporary-repository commit in tests.
 - [x] Landing/health exposes no tenant data, identities, secrets, workbook IDs, or script IDs.
 - [ ] Owner configures actual separate Google projects/private workbooks.

@@ -277,3 +277,118 @@ function paymentRentPeriods_(paymentId, allocations, chargeMap) {
   result.sort();
   return result;
 }
+
+// ---- Late-fee deadline and eligibility math (INC-04) ----
+//
+// Confirmed landlord policy (PRE-04): rent due the 1st, grace through the 5th
+// at 11:59:59 PM America/New_York, late-fee eligibility begins the 6th. The
+// grace deadline is inclusive: a reconciled payment whose received_date falls
+// on or before the 5th counts as on time.
+
+var LATE_FEE_GRACE_DAY_ = 5;
+var LATE_FEE_ELIGIBILITY_DAY_ = 6;
+var LATE_FEE_TIME_ZONE_ = 'America/New_York';
+
+/** Inclusive grace deadline as a YYYY-MM-DD date inside the period. */
+function lateFeeGraceDeadline_(period, graceDay) {
+  if (!isValidRentPeriod_(period)) {return null;}
+  var day = parseInt(graceDay, 10);
+  if (isNaN(day) || day < 1) {day = LATE_FEE_GRACE_DAY_;}
+  var lastDay = lastDayOfPeriod_(period);
+  if (day > lastDay) {day = lastDay;}
+  return period + '-' + pad2_(day);
+}
+
+/** First day late-fee eligibility begins for a period (the 6th by default). */
+function lateFeeEligibilityDate_(period, eligibilityDay) {
+  if (!isValidRentPeriod_(period)) {return null;}
+  var day = parseInt(eligibilityDay, 10);
+  if (isNaN(day) || day < 1) {day = LATE_FEE_ELIGIBILITY_DAY_;}
+  var lastDay = lastDayOfPeriod_(period);
+  if (day > lastDay) {day = lastDay;}
+  return period + '-' + pad2_(day);
+}
+
+/** Stable duplicate-prevention key for a recurring late-fee charge. */
+function buildLateFeeUniqueKey_(leaseId, period, policyId) {
+  return leaseId + '|' + period + '|' + (policyId || '') + '|LATE_FEE';
+}
+
+/**
+ * Resolve a fee policy's amount in integer cents for a given base.
+ * FIXED policies carry the amount directly; PERCENT policies apply their rate
+ * to the base and round half-up to integer cents (no binary float drift).
+ */
+function resolveLateFeeAmount_(policy, baseCents) {
+  if (!policy) {return null;}
+  var type = String(policy.type || '').toUpperCase();
+  if (type === 'FIXED') {
+    return parsePositiveCents_(policy.amount_or_rate);
+  }
+  if (type === 'PERCENT') {
+    var rate = parseFloat(String(policy.amount_or_rate || '').trim());
+    if (!isFinite(rate) || rate <= 0) {return null;}
+    var base = parseInt(baseCents, 10);
+    if (isNaN(base) || base < 0) {return null;}
+    return Math.round(base * rate);
+  }
+  return null;
+}
+
+/**
+ * Reconciled, allocated rent for one period whose effective payment date is on
+ * or before the grace deadline. Only POSTED rent charges and RECONCILED
+ * payments with ACTIVE allocations count; received_date is the effective date.
+ */
+function computeReconciledRentPaidByDeadline_(charges, payments, allocations, period, deadlineDate) {
+  var chargeIds = {};
+  for (var c = 0; c < (charges || []).length; c++) {
+    var charge = charges[c];
+    if (charge.category === 'RENT' && charge.status === 'POSTED' &&
+        charge.rent_period === period) {
+      chargeIds[charge.charge_id] = true;
+    }
+  }
+  var paymentMap = {};
+  for (var p = 0; p < (payments || []).length; p++) {
+    paymentMap[payments[p].payment_id] = payments[p];
+  }
+  var total = 0;
+  for (var a = 0; a < (allocations || []).length; a++) {
+    var allocation = allocations[a];
+    if (!chargeIds[allocation.charge_id]) {continue;}
+    if (allocation.status !== 'ACTIVE') {continue;}
+    var payment = paymentMap[allocation.payment_id];
+    if (!payment || payment.status !== 'RECONCILED') {continue;}
+    var received = normalizeDateOnlyValue_(payment.received_date);
+    if (received && received <= deadlineDate) {
+      total += parseInt(allocation.amount_cents, 10) || 0;
+    }
+  }
+  return total;
+}
+
+/** Total POSTED rent charged for a period (the percentage-fee base). */
+function computeRentChargedForPeriod_(charges, period) {
+  var rentCharged = 0;
+  for (var c = 0; c < (charges || []).length; c++) {
+    var charge = charges[c];
+    if (charge.category === 'RENT' && charge.status === 'POSTED' &&
+        charge.rent_period === period) {
+      rentCharged += parseInt(charge.amount_cents, 10) || 0;
+    }
+  }
+  return rentCharged;
+}
+
+/**
+ * Rent still unpaid as of the grace deadline. Never includes prior-month
+ * balances, existing fees, or unrelated charges (confirmed PRE-04 rule).
+ */
+function computeUnpaidRentAtDeadline_(charges, payments, allocations, period, deadlineDate) {
+  var rentCharged = computeRentChargedForPeriod_(charges, period);
+  var paid = computeReconciledRentPaidByDeadline_(
+    charges, payments, allocations, period, deadlineDate
+  );
+  return Math.max(0, rentCharged - paid);
+}

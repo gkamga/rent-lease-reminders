@@ -495,3 +495,55 @@ test('INC-03: the UI source wires the ledger RPCs and never writes Unpaid Rent',
   assert.equal(html.includes("setRows_('Unpaid Rent'"), false);
   assert.equal(html.includes('saveUnpaidRent'), false);
 });
+
+// =====================================================================
+// INC-04: fees and reconciliation
+// =====================================================================
+
+test('INC-04: the Fees page renders reconciliation status, blockers and excluded accounts', () => {
+  const { context, document } = loadUi({
+    responses: {
+      getReconciliationStatus: {
+        success: true, period: '2026-12', status: 'OPEN', ready: false,
+        blockers: [{ type: 'UNRECONCILED_PAYMENT', detail: 'Unreconciled payments allocated to 2026-12: PMT-00190' }],
+        excludedAccounts: [{ tenant_id: 'T-012', reason: 'Payment dispute, November only', hold_id: 'HLD-001' }],
+        pendingFeeReviews: [],
+      },
+      listLateFeeCandidates: { candidates: [], totalCount: 0 },
+      listFeePolicies: [],
+      listHolds: { holds: [], totalCount: 0 },
+    },
+  });
+  document.getElementById('fr-period').value = '2026-12';
+  context.loadFeesPage();
+  const status = document.getElementById('fr-recon-status').innerHTML;
+  assert.ok(status.includes('OPEN'));
+  assert.ok(status.includes('PMT-00190'));
+  assert.ok(status.includes('T-012'));
+});
+
+test('INC-04: PROPOSED candidates expose approve, adjust and waive actions', () => {
+  const { context, document } = loadUi();
+  context.renderFeeCandidates({ candidates: [{
+    charge_id: 'C-00211', tenant_id: 'T-001', tenant_name: 'Jordan Example',
+    unpaid_rent_at_deadline_cents: 40000, amount_cents: 15000,
+    policy_id: 'FP-FIX150', status: 'PROPOSED',
+  }]});
+  const html = document.getElementById('fr-candidate-body').children[0].innerHTML;
+  assert.ok(html.includes('Approve'));
+  assert.ok(html.includes('Adjust'));
+  assert.ok(html.includes('Waive'));
+  assert.ok(html.includes('$150.00'));
+  assert.ok(html.includes('PROPOSED'));
+});
+
+test('INC-04: the Fees page wires the fee, hold and reconciliation RPCs', () => {
+  const html = readFileSync(`${root}src/ui/Index.html`, 'utf8');
+  for (const marker of [
+    'data-page="fees"', 'generateLateFeeCandidates', 'approveLateFee', 'waiveLateFee',
+    'adjustLateFee', 'placeHold', 'clearHold', 'markPeriodReady', 'getReconciliationStatus',
+    'listLateFeeCandidates', 'listFeePolicies',
+  ]) {
+    assert.ok(html.includes(marker), `missing UI marker ${marker}`);
+  }
+});

@@ -502,6 +502,9 @@ function computePeriodBalances_(charges, payments, allocations) {
   var balances = {};
   for (var c = 0; c < charges.length; c++) {
     var ch = charges[c];
+    // Only POSTED charges are authoritative. Proposed or waived late fees are
+    // review/waiver records, never owed amounts (INC-04).
+    if (ch.status !== 'POSTED') {continue;}
     var periodKey = ch.tenant_id + '|' + ch.rent_period;
     if (!balances[periodKey]) {
       balances[periodKey] = {
