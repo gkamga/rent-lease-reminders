@@ -667,6 +667,15 @@ function buildNotificationSettingsForMode_(settingsRows, scriptProperties, tenan
         ? smsConfig.conflicts
         : [{ key: 'SMS_SEND_MODE', source: 'CONFIG', value: smsConfig.reasonCode }]);
     }
+  } else {
+    // SMS is DISABLED while email may still be TEST/LIVE: reject contradictory
+    // SMS flags from the Settings tab (and Script Properties) so an
+    // email-enabled preview cannot silently accept an unsafe SMS flag.
+    var smsDisabledConflicts = smsEnabledModeConflicts_(map, properties);
+    if (smsDisabledConflicts.length > 0) {
+      ok = false;
+      conflicts = conflicts.concat(smsDisabledConflicts);
+    }
   }
 
   return {

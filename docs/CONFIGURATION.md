@@ -130,7 +130,7 @@ Flag consistency: `DISABLED` requires `SMS_ENABLED=false`, `SMS_LIVE_SEND_ENABLE
 | `SMS_ALLOWED_COUNTRY_CODES` | Comma-separated; default `1` | No | US-only recipient policy. |
 | `SMS_PILOT_TENANT_IDS` | 0–5 `T-###` | No | First-live-cycle pilot. |
 | `SMS_ENROLLMENT_REQUIRED` | `true`/`false`; default `true` | No | `false` requires `SMS_ENROLLMENT_EXEMPTION_REF`. |
-| Per-run/day/month caps, budget, inbound-sync and status-sync keys | Bounded integers/decimals | No | `SMS_MAX_RECIPIENTS_PER_RUN` (≤50), `SMS_MAX_SEGMENTS_PER_RUN` (≤100), `SMS_MAX_RECIPIENTS_PER_DAY` (≤75), `SMS_MAX_SEGMENTS_PER_DAY` (≤150), `SMS_MAX_SEGMENTS_PER_MONTH` (≤450), `SMS_MONTHLY_BUDGET_USD` (default 15.00), `SMS_RUN_TIME_BUDGET_MS`, inbound overlap/page/record/staleness/backfill and status-sync settings. |
+| Per-run/day/month caps, budget, inbound-sync and status-sync keys | Bounded integers/decimals | No | `SMS_MAX_RECIPIENTS_PER_RUN` (≤50), `SMS_MAX_SEGMENTS_PER_RUN` (≤100), `SMS_MAX_RECIPIENTS_PER_DAY` (≤75), `SMS_MAX_SEGMENTS_PER_DAY` (≤150), `SMS_MAX_SEGMENTS_PER_MONTH` (≤450), `SMS_MONTHLY_BUDGET_USD` (≤15.00, default 15.00), `SMS_RUN_TIME_BUDGET_MS`, inbound overlap/page/record/staleness/backfill and status-sync settings. These are the approved operational ceilings; configuration may be set lower but never higher. |
 
 No Twilio account, number, credential, registration, provider call or scope is added by Step 1; the `TWILIO_*` keys are validated for presence only. `getHealth()` adds `smsDeliveryMode`, `smsEnabled`, `smsKillSwitch`, `smsBrandClass`, `smsBrandClassVerified`, `smsConsentSync` (`NOT_CONFIGURED`) and `smsCaps` — none of which contain a secret, an EIN, a SID or a phone number.
 

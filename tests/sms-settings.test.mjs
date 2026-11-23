@@ -192,12 +192,38 @@ test('per-run, per-day and per-month caps and budget are bounded with safe defau
 
   assert.equal(build(smsTestProps({ SMS_MAX_RECIPIENTS_PER_RUN: '0' })).reasonCode, 'SMS_CONFIG_INVALID');
   assert.equal(build(smsTestProps({ SMS_MAX_RECIPIENTS_PER_RUN: '51' })).reasonCode, 'SMS_CONFIG_INVALID');
-  assert.equal(build(smsTestProps({ SMS_MAX_SEGMENTS_PER_MONTH: '601' })).reasonCode, 'SMS_CONFIG_INVALID');
+  assert.equal(build(smsTestProps({ SMS_MAX_SEGMENTS_PER_RUN: '101' })).reasonCode, 'SMS_CONFIG_INVALID');
+  assert.equal(build(smsTestProps({ SMS_MAX_RECIPIENTS_PER_DAY: '76' })).reasonCode, 'SMS_CONFIG_INVALID');
+  assert.equal(build(smsTestProps({ SMS_MAX_SEGMENTS_PER_DAY: '151' })).reasonCode, 'SMS_CONFIG_INVALID');
+  assert.equal(build(smsTestProps({ SMS_MAX_SEGMENTS_PER_MONTH: '451' })).reasonCode, 'SMS_CONFIG_INVALID');
   assert.equal(build(smsTestProps({ SMS_RUN_TIME_BUDGET_MS: '59999' })).reasonCode, 'SMS_CONFIG_INVALID');
   assert.equal(build(smsTestProps({ SMS_MONTHLY_BUDGET_USD: '0.5' })).reasonCode, 'SMS_CONFIG_INVALID');
+  assert.equal(build(smsTestProps({ SMS_MONTHLY_BUDGET_USD: '15.01' })).reasonCode, 'SMS_CONFIG_INVALID');
+  assert.equal(build(smsTestProps({ SMS_MONTHLY_BUDGET_USD: '16' })).reasonCode, 'SMS_CONFIG_INVALID');
   assert.equal(build(smsTestProps({ SMS_MONTHLY_BUDGET_USD: 'abc' })).reasonCode, 'SMS_CONFIG_INVALID');
   assert.equal(build(smsTestProps({ SMS_INBOUND_MAX_RECORDS: '49' })).reasonCode, 'SMS_CONFIG_INVALID');
   assert.equal(build(smsTestProps({ SMS_INBOUND_OVERLAP_HOURS: '0' })).reasonCode, 'SMS_CONFIG_INVALID');
+
+  // The approved ceilings are accepted, and lower values stay configurable.
+  const atCeiling = build(smsTestProps({
+    SMS_MAX_SEGMENTS_PER_RUN: '100',
+    SMS_MAX_SEGMENTS_PER_MONTH: '450',
+    SMS_MONTHLY_BUDGET_USD: '15',
+  }));
+  assert.equal(atCeiling.ok, true);
+  assert.equal(atCeiling.caps.maxSegmentsPerRun, 100);
+  assert.equal(atCeiling.caps.maxSegmentsPerMonth, 450);
+  assert.equal(atCeiling.caps.monthlyBudgetUsd, 15);
+
+  const belowCeiling = build(smsTestProps({
+    SMS_MAX_SEGMENTS_PER_RUN: '80',
+    SMS_MAX_SEGMENTS_PER_MONTH: '300',
+    SMS_MONTHLY_BUDGET_USD: '10',
+  }));
+  assert.equal(belowCeiling.ok, true);
+  assert.equal(belowCeiling.caps.maxSegmentsPerRun, 80);
+  assert.equal(belowCeiling.caps.maxSegmentsPerMonth, 300);
+  assert.equal(belowCeiling.caps.monthlyBudgetUsd, 10);
 });
 
 test('the brand-class tree follows the verified EIN/legal-status rules', () => {
@@ -315,6 +341,33 @@ test('email and SMS compose independently across every mode combination', () => 
     ...smsTestProps({ APP_ENV: 'DEV', ADMIN_EMAIL: OWNER, APP_TIME_ZONE: TZ }),
   }, []);
   assert.equal(emailDisabledSmsTest.ok, true);
+});
+
+test('email TEST with SMS DISABLED rejects contradictory Settings-tab SMS flags', () => {
+  // LIVE shares the same composed-preview branch (emailMode !== DISABLED,
+  // smsMode === DISABLED); TEST is used here because it is window-independent.
+  const emailTestSmsDisabled = {
+    APP_ENV: 'DEV', ADMIN_EMAIL: OWNER, APP_TIME_ZONE: TZ,
+    EMAIL_SEND_MODE: 'TEST', EMAIL_ENABLED: 'true', LIVE_SEND_ENABLED: 'false',
+    DRY_RUN_DEFAULT: 'true', FEE_AUTO_POST_ENABLED: 'false',
+    SMS_ENABLED: 'false', SMS_LIVE_SEND_ENABLED: 'false', SMS_DRY_RUN_DEFAULT: 'true',
+    EMAIL_FROM_NAME: 'Synthetic Rent Manager', EMAIL_REPLY_TO: OWNER,
+    EMAIL_ALERT_RECIPIENT: OWNER, EMAIL_TEST_RECIPIENTS: 'tester@example.test',
+  };
+
+  // A valid DISABLED SMS configuration composes cleanly with email TEST.
+  assert.equal(P.buildNotificationSettingsForMode_([], emailTestSmsDisabled, []).ok, true);
+
+  for (const row of [
+    { key: 'SMS_ENABLED', value: 'true' },
+    { key: 'SMS_LIVE_SEND_ENABLED', value: 'true' },
+    { key: 'SMS_DRY_RUN_DEFAULT', value: 'false' },
+  ]) {
+    const result = P.buildNotificationSettingsForMode_([row], emailTestSmsDisabled, []);
+    assert.equal(result.ok, false, JSON.stringify(row));
+    assert.ok(result.conflicts.some(conflict => conflict.key === row.key),
+      `expected a ${row.key} conflict, got ${JSON.stringify(result.conflicts)}`);
+  }
 });
 
 test('health is additive, derived from the mode and secret-free', () => {

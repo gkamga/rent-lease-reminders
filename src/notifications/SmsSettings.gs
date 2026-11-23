@@ -458,14 +458,16 @@ function buildSmsDeliverySettings_(settingsRows, scriptProperties, now, options)
     return smsRefusal_('SMS_CONFIG_CONFLICT', 'SMS flags are inconsistent with SMS_SEND_MODE.', { mode: mode, conflicts: conflicts });
   }
 
-  // Numeric caps, budget and inbound/status-sync configuration.
+  // Numeric caps, budget and inbound/status-sync configuration. The per-run,
+  // per-day, per-month and monthly-budget maximums are the approved INC-08
+  // operational ceilings; configuration may not raise them above these bounds.
   var numeric = {};
   var numericSpecs = [
     ['SMS_MAX_RECIPIENTS_PER_RUN', SMS_DEFAULT_MAX_RECIPIENTS_PER_RUN_, 1, 50, 'SMS_MAX_RECIPIENTS_PER_RUN'],
-    ['SMS_MAX_SEGMENTS_PER_RUN', SMS_DEFAULT_MAX_SEGMENTS_PER_RUN_, 1, 200, 'SMS_MAX_SEGMENTS_PER_RUN'],
+    ['SMS_MAX_SEGMENTS_PER_RUN', SMS_DEFAULT_MAX_SEGMENTS_PER_RUN_, 1, 100, 'SMS_MAX_SEGMENTS_PER_RUN'],
     ['SMS_MAX_RECIPIENTS_PER_DAY', SMS_DEFAULT_MAX_RECIPIENTS_PER_DAY_, 1, 75, 'SMS_MAX_RECIPIENTS_PER_DAY'],
     ['SMS_MAX_SEGMENTS_PER_DAY', SMS_DEFAULT_MAX_SEGMENTS_PER_DAY_, 1, 150, 'SMS_MAX_SEGMENTS_PER_DAY'],
-    ['SMS_MAX_SEGMENTS_PER_MONTH', SMS_DEFAULT_MAX_SEGMENTS_PER_MONTH_, 1, 600, 'SMS_MAX_SEGMENTS_PER_MONTH'],
+    ['SMS_MAX_SEGMENTS_PER_MONTH', SMS_DEFAULT_MAX_SEGMENTS_PER_MONTH_, 1, 450, 'SMS_MAX_SEGMENTS_PER_MONTH'],
     ['SMS_RUN_TIME_BUDGET_MS', SMS_DEFAULT_TIME_BUDGET_MS_, 60000, 300000, 'SMS_RUN_TIME_BUDGET_MS'],
     ['SMS_TEST_MAX_PER_DAY', SMS_DEFAULT_TEST_MAX_PER_DAY_, 1, 5, 'SMS_TEST_MAX_PER_DAY'],
     ['SMS_INTER_MESSAGE_DELAY_MS', SMS_DEFAULT_INTER_MESSAGE_DELAY_MS_, 0, 5000, 'SMS_INTER_MESSAGE_DELAY_MS'],
@@ -489,7 +491,7 @@ function buildSmsDeliverySettings_(settingsRows, scriptProperties, now, options)
 
   var budget = {};
   var budgetSpecs = [
-    ['SMS_MONTHLY_BUDGET_USD', SMS_DEFAULT_MONTHLY_BUDGET_USD_, 1, 1000000, 'SMS_MONTHLY_BUDGET_USD'],
+    ['SMS_MONTHLY_BUDGET_USD', SMS_DEFAULT_MONTHLY_BUDGET_USD_, 1, 15, 'SMS_MONTHLY_BUDGET_USD'],
     ['SMS_ESTIMATED_COST_PER_SEGMENT_USD', SMS_DEFAULT_ESTIMATED_COST_PER_SEGMENT_USD_, 0, 100, 'SMS_ESTIMATED_COST_PER_SEGMENT_USD'],
     ['SMS_MIN_BALANCE_USD', SMS_DEFAULT_MIN_BALANCE_USD_, 0, 1000000, 'SMS_MIN_BALANCE_USD'],
   ];

@@ -104,21 +104,39 @@ function buildNotificationSettings_(settingsRows, scriptProperties) {
 }
 
 /**
- * SMS_ENABLED consistency for the INC-06 baseline validator. When SMS is
- * configured (TEST/LIVE), the flag is owned by the SMS settings module and is
- * not treated as an email conflict. When SMS is unconfigured, SMS_ENABLED must
- * be absent or exactly "false" in both sources.
+ * DISABLED-mode SMS flag consistency for the INC-06 baseline validator and the
+ * composed preview. When SMS is configured (TEST/LIVE), the flags are owned by
+ * the SMS settings module and are not treated as email conflicts. When SMS is
+ * DISABLED, SMS_ENABLED and SMS_LIVE_SEND_ENABLED must be absent or exactly
+ * "false", and SMS_DRY_RUN_DEFAULT must be absent or exactly "true", in both
+ * Script Properties and the Settings tab.
  */
 function smsEnabledModeConflicts_(settings, properties) {
   if (resolveSmsMode_(properties) !== SMS_MODE_DISABLED_) { return []; }
   var conflicts = [];
-  var propertyValue = properties.SMS_ENABLED;
-  if (propertyValue !== undefined && propertyValue !== null && !isExplicitFalse_(propertyValue)) {
-    conflicts.push({ key: 'SMS_ENABLED', source: 'SCRIPT_PROPERTY', value: String(propertyValue) });
+  var absentOrFalseKeys = ['SMS_ENABLED', 'SMS_LIVE_SEND_ENABLED'];
+  for (var i = 0; i < absentOrFalseKeys.length; i++) {
+    conflicts = conflicts.concat(
+      smsDisabledFlagConflicts_(settings, properties, absentOrFalseKeys[i], false)
+    );
   }
-  var settingsValue = settings.SMS_ENABLED;
-  if (settingsValue !== undefined && settingsValue !== '' && !isExplicitFalse_(settingsValue)) {
-    conflicts.push({ key: 'SMS_ENABLED', source: 'SETTINGS', value: String(settingsValue) });
+  conflicts = conflicts.concat(
+    smsDisabledFlagConflicts_(settings, properties, 'SMS_DRY_RUN_DEFAULT', true)
+  );
+  return conflicts;
+}
+
+/** Collect Script-Property and Settings-tab conflicts for one DISABLED SMS flag. */
+function smsDisabledFlagConflicts_(settings, properties, key, conservativeIsTrue) {
+  var conflicts = [];
+  var accepts = conservativeIsTrue ? isExplicitTrue_ : isExplicitFalse_;
+  var propertyValue = properties[key];
+  if (propertyValue !== undefined && propertyValue !== null && !accepts(propertyValue)) {
+    conflicts.push({ key: key, source: 'SCRIPT_PROPERTY', value: String(propertyValue) });
+  }
+  var settingsValue = settings[key];
+  if (settingsValue !== undefined && settingsValue !== '' && !accepts(settingsValue)) {
+    conflicts.push({ key: key, source: 'SETTINGS', value: String(settingsValue) });
   }
   return conflicts;
 }
