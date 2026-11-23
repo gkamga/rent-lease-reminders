@@ -320,6 +320,18 @@ function buildNotificationPreviewFromWorkbook_(runDate, options, record) {
     };
   }
 
+  // A recorded run must read the workbook for the first time *after* it owns
+  // the lock. Otherwise an execution can take its snapshot before a competing
+  // run writes and then append duplicate evidence from stale rows.
+  if (record) {
+    return withLock_(function () {
+      return computeNotificationPreview_(runDate, options, true);
+    }, 120000);
+  }
+  return computeNotificationPreview_(runDate, options, false);
+}
+
+function computeNotificationPreview_(runDate, options, recordInsideLock) {
   var data = options.snapshot || readLedgerSnapshot_();
   var sources = notificationTimezoneSources_(data);
   var resolved = resolveNotificationRunDate_(runDate, sources.timeZone);
@@ -341,10 +353,8 @@ function buildNotificationPreviewFromWorkbook_(runDate, options, record) {
   var runRows = safeGetRows_('RunLog');
   attachRunEvidenceIds_(preview, runRows);
 
-  if (record) {
-    var evidence = withLock_(function () {
-      return recordDryRunEvidence_(preview, options, safeGetRows_('RunLog'));
-    });
+  if (recordInsideLock) {
+    var evidence = recordDryRunEvidence_(preview, options, safeGetRows_('RunLog'));
     for (var type in evidence.recorded) {
       if (!Object.prototype.hasOwnProperty.call(evidence.recorded, type)) {continue;}
       if (type !== 'NONE' && preview.workflows[type]) {
@@ -471,5 +481,7 @@ function dailyDispatcher_() {
       errors: [resolved.error], warnings: [], workflows: {}, due_types: [],
     };
   }
-  return buildNotificationPreviewFromWorkbook_(resolved.date, { snapshot: data }, true);
+  // Re-read inside the locked recorded path so a concurrent manual run cannot
+  // make this trigger record evidence from a pre-write snapshot.
+  return buildNotificationPreviewFromWorkbook_(resolved.date, {}, true);
 }

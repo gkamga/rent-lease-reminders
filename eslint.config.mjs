@@ -389,6 +389,7 @@ export default [
         attachRunEvidenceIds_: 'readonly',
         recordDryRunEvidence_: 'readonly',
         buildNotificationPreviewFromWorkbook_: 'readonly',
+        computeNotificationPreview_: 'readonly',
         requireScheduledOwner_: 'readonly',
         // Apps Script built-ins
         SpreadsheetApp: 'readonly',

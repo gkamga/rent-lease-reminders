@@ -824,13 +824,13 @@ function createWorkbookRuntime(options = {}) {
   const sandbox = {
     LockService: {
       getScriptLock: () => ({
-        tryLock: () => true,
+        tryLock: () => { shared.events.push('lock'); return true; },
         releaseLock: () => shared.events.push('release'),
       }),
     },
     SpreadsheetApp: {
-      getActiveSpreadsheet: () => ss,
-      openById: () => ss,
+      getActiveSpreadsheet: () => { shared.events.push('open'); return ss; },
+      openById: () => { shared.events.push('open'); return ss; },
       flush: () => shared.events.push('flush'),
     },
     PropertiesService: {
@@ -926,6 +926,17 @@ test('concurrent-safe evidence: writes are flushed before the lock is released',
     `flush must follow the evidence writes: ${JSON.stringify(shared.events)}`);
   assert.ok(release > flush,
     `flush must happen while the lock is still held: ${JSON.stringify(shared.events)}`);
+});
+
+test('recorded runs acquire the lock before the first workbook read', () => {
+  const { context, shared } = createWorkbookRuntime();
+  context.runNotificationDryRun('2026-12-06');
+
+  const lock = shared.events.indexOf('lock');
+  const firstOpen = shared.events.indexOf('open');
+  assert.ok(lock !== -1, 'the recorded run takes the script lock');
+  assert.ok(firstOpen > lock,
+    `the snapshot must be read inside the lock: ${JSON.stringify(shared.events.slice(0, 6))}`);
 });
 
 test('forced dry runs require a reason and still cannot send', () => {
