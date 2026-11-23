@@ -1,4 +1,4 @@
-const APP_VERSION_ = '0.0.0-inc06';
+const APP_VERSION_ = '0.0.0-inc07';
 
 /** Owner-only foundation page. Request parameters confer no authority. */
 function doGet() {
@@ -13,14 +13,16 @@ function doGet() {
 /** Health endpoint. Safe for owner-only access. */
 function getHealth() {
   const config = requireOwner_();
+  const deliveryMode = config.emailMode || 'DISABLED';
   return {
     status: 'OK',
     version: APP_VERSION_,
     environment: config.environment,
-    dryRun: true,
-    liveSendEnabled: false,
-    emailEnabled: false,
+    dryRun: deliveryMode !== 'LIVE',
+    liveSendEnabled: deliveryMode === 'LIVE',
+    emailEnabled: deliveryMode !== 'DISABLED',
     smsEnabled: false,
+    deliveryMode: deliveryMode,
   };
 }
 

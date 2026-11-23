@@ -1006,7 +1006,7 @@ function notificationStatusFixture() {
   };
 }
 
-test('INC-06: the Notifications page exposes preview and record controls only', () => {
+test('INC-06/INC-07: the Notifications page exposes dry-run and email controls', () => {
   const html = readFileSync(`${root}src/ui/Index.html`, 'utf8');
   for (const marker of [
     'data-page="notifications"',
@@ -1025,6 +1025,14 @@ test('INC-06: the Notifications page exposes preview and record controls only', 
     'id="nt-filter-reason"',
     'class="table-wrap"',
     'no send, retry, provider, trigger',
+    'id="nt-email-card"',
+    'id="nt-delivery-badge"',
+    'id="nt-kill-banner"',
+    'id="nt-test-controls"',
+    'id="nt-recovery-controls"',
+    'id="nt-email-exception-body"',
+    'id="nt-email-plan-body"',
+    'ACCEPTED means accepted by Google',
   ]) {
     assert.ok(html.includes(marker), `missing notifications marker ${marker}`);
   }
@@ -1196,4 +1204,159 @@ test('INC-05: the dashboard source is accessible, mobile-ready and read-only', (
     assert.equal(dashboardScript.includes(forbidden), false,
       `dashboard must not call mutation RPC ${forbidden}`);
   }
+});
+
+// ---------------------------------------------------------------------------
+// INC-07 email delivery panel
+// ---------------------------------------------------------------------------
+
+function emailDeliveryFixture(overrides = {}) {
+  return {
+    success: true,
+    mode: 'TEST',
+    environment: 'DEV',
+    kill_switch: false,
+    configuration_ok: true,
+    configuration_reason: '',
+    quota_configured_reserve: 2,
+    quota: { ok: true, remaining: 42 },
+    runs: [],
+    exceptions: [{
+      event_key: 'OVERDUE_RENT|T-001|2026-12|EMAIL',
+      notice_type: 'OVERDUE_RENT',
+      recipient_masked: 'te***@rent-fixture.test',
+      amount_snapshot_cents: 45000,
+      status: 'FAILED',
+      error_code: 'EMAIL_PROVIDER_REJECTED',
+    }],
+    scheduler_installed: false,
+    ...overrides,
+  };
+}
+
+test('INC-07: the delivery panel shows mode-specific controls and a kill-switch banner', () => {
+  const testUi = loadUi({
+    responses: {
+      getNotificationScheduleStatus: notificationStatusFixture(),
+      getEmailDeliveryStatus: emailDeliveryFixture(),
+    },
+  });
+  testUi.context.showPage('notifications');
+  assert.equal(testUi.document.getElementById('nt-delivery-badge').textContent, 'TEST');
+  assert.equal(testUi.document.getElementById('nt-test-controls').style.display, 'block');
+  assert.equal(testUi.document.getElementById('nt-recovery-controls').style.display, 'none');
+  assert.equal(testUi.document.getElementById('nt-kill-banner').style.display, 'none');
+
+  const liveUi = loadUi({
+    responses: {
+      getNotificationScheduleStatus: notificationStatusFixture(),
+      getEmailDeliveryStatus: emailDeliveryFixture({ mode: 'LIVE' }),
+    },
+  });
+  liveUi.context.showPage('notifications');
+  assert.equal(liveUi.document.getElementById('nt-test-controls').style.display, 'none');
+  assert.equal(liveUi.document.getElementById('nt-recovery-controls').style.display, 'block');
+
+  const killed = loadUi({
+    responses: {
+      getNotificationScheduleStatus: notificationStatusFixture(),
+      getEmailDeliveryStatus: emailDeliveryFixture({ mode: 'LIVE', kill_switch: true }),
+    },
+  });
+  killed.context.showPage('notifications');
+  assert.equal(killed.document.getElementById('nt-kill-banner').style.display, 'block');
+  assert.equal(killed.document.getElementById('nt-test-controls').style.display, 'none');
+  assert.equal(killed.document.getElementById('nt-recovery-controls').style.display, 'none');
+});
+
+test('INC-07: delivery exceptions are rendered masked and escape HTML', () => {
+  const { context, document } = loadUi({
+    responses: {
+      getNotificationScheduleStatus: notificationStatusFixture(),
+      getEmailDeliveryStatus: emailDeliveryFixture({
+        exceptions: [{
+          event_key: '<img src=x onerror=alert(1)>',
+          notice_type: 'OVERDUE_RENT',
+          recipient_masked: 'te***@rent-fixture.test',
+          amount_snapshot_cents: 45000,
+          status: 'UNKNOWN_REVIEW',
+          error_code: 'EMAIL_PROVIDER_OUTCOME_UNKNOWN',
+        }],
+      }),
+    },
+  });
+  context.showPage('notifications');
+  const body = document.getElementById('nt-email-exception-body');
+  assert.equal(body.children.length, 1);
+  const rendered = body.children[0].innerHTML;
+  assert.ok(rendered.includes('te***@rent-fixture.test'));
+  assert.equal(rendered.includes('<img'), false, 'event keys are escaped');
+  assert.ok(rendered.includes('&lt;img'));
+  assert.ok(rendered.includes('UNKNOWN_REVIEW'));
+});
+
+test('INC-07: owner email actions send the exact RPC arguments and confirmations', () => {
+  const { context, document, calls } = loadUi({
+    responses: {
+      getNotificationScheduleStatus: notificationStatusFixture(),
+      getEmailDeliveryStatus: emailDeliveryFixture(),
+      previewEmailDispatch: {
+        success: true, mode: 'TEST', run_date: '2026-12-06', recipients: 1,
+        items: [{
+          event_key: 'OVERDUE_RENT|T-001|2026-12|EMAIL',
+          notice_type: 'OVERDUE_RENT',
+          recipient_masked: 'te***@example.test',
+          amount_snapshot_cents: 45000,
+          payload_digest: 'digest-from-preview',
+        }],
+      },
+      sendTestEmail: { success: true, outcome: 'ACCEPTED_BY_GOOGLE',
+        tester_masked: 'te***@example.test', delivery_note: 'Accepted by Google.' },
+      runTestEmailDispatch: { success: true, counts: { sent: 1 },
+        delivery_note: 'ACCEPTED means accepted by Google.' },
+      retryFailedEmailEvent: { success: true, outcome: 'ACCEPTED_BY_GOOGLE',
+        delivery_note: 'Accepted by Google.' },
+      resolveUnknownEmailEvent: { success: true, resolution: 'CONFIRMED_SENT' },
+    },
+  });
+  context.showPage('notifications');
+
+  document.getElementById('nt-test-notice-type').value = 'OVERDUE_RENT';
+  document.getElementById('nt-test-confirm').value = 'SEND TEST EMAIL';
+  context.sendTestEmailAction();
+
+  document.getElementById('nt-test-date').value = '2026-12-06';
+  document.getElementById('nt-test-dispatch-max').value = '2';
+  document.getElementById('nt-test-dispatch-confirm').value = 'RUN TEST DISPATCH';
+  context.runTestDispatchAction();
+
+  document.getElementById('nt-retry-event-key').value = 'OVERDUE_RENT|T-001|2026-12|EMAIL';
+  document.getElementById('nt-retry-digest').value = 'digest';
+  document.getElementById('nt-retry-reason').value = 'owner review';
+  document.getElementById('nt-retry-confirm').value = 'RETRY FAILED EMAIL';
+  context.retryFailedEmailAction();
+
+  document.getElementById('nt-resolve-event-key').value = 'OVERDUE_RENT|T-001|2026-12|EMAIL';
+  document.getElementById('nt-resolve-resolution').value = 'CONFIRMED_SENT';
+  document.getElementById('nt-resolve-evidence').value = 'checked Gmail Sent';
+  document.getElementById('nt-resolve-reason').value = 'owner review';
+  document.getElementById('nt-resolve-confirm').value = 'RESOLVE UNKNOWN EMAIL';
+  context.resolveUnknownEmailAction();
+
+  context.previewEmailPlan();
+
+  const byMethod = method => calls.filter(call => call.method === method);
+  assert.deepEqual(JSON.parse(JSON.stringify(byMethod('sendTestEmail')[0].args)),
+    ['OVERDUE_RENT', 'SEND TEST EMAIL']);
+  assert.deepEqual(JSON.parse(JSON.stringify(byMethod('runTestEmailDispatch')[0].args)),
+    ['2026-12-06', '2', 'RUN TEST DISPATCH']);
+  assert.deepEqual(JSON.parse(JSON.stringify(byMethod('retryFailedEmailEvent')[0].args)),
+    ['OVERDUE_RENT|T-001|2026-12|EMAIL', 'digest', 'owner review', 'RETRY FAILED EMAIL']);
+  assert.deepEqual(JSON.parse(JSON.stringify(byMethod('resolveUnknownEmailEvent')[0].args)),
+    ['OVERDUE_RENT|T-001|2026-12|EMAIL', 'CONFIRMED_SENT', 'checked Gmail Sent',
+      'owner review', 'RESOLVE UNKNOWN EMAIL']);
+  assert.equal(byMethod('previewEmailDispatch').length, 1);
+  const planBody = document.getElementById('nt-email-plan-body');
+  assert.equal(planBody.children.length, 1);
+  assert.ok(planBody.children[0].innerHTML.includes('digest-from-preview'));
 });

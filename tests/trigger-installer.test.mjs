@@ -438,6 +438,7 @@ test('the manifest adds only the trigger-management scope', () => {
     'https://www.googleapis.com/auth/drive.file',
     'https://www.googleapis.com/auth/script.locale',
     'https://www.googleapis.com/auth/script.scriptapp',
+    'https://www.googleapis.com/auth/script.send_mail',
     'https://www.googleapis.com/auth/spreadsheets',
     'https://www.googleapis.com/auth/userinfo.email',
   ]);

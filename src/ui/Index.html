@@ -773,6 +773,119 @@
             <div id="nt-detail"></div>
           </div>
         </div>
+
+        <div class="card" id="nt-email-card">
+          <div class="card-header">
+            <h2>Email delivery</h2>
+            <span class="badge badge-status" id="nt-delivery-badge">Checking mode…</span>
+          </div>
+          <div id="nt-kill-banner" class="error-state" style="display:none">
+            EMAIL KILL SWITCH ACTIVE — no email is submitted.
+          </div>
+          <div class="scope-note">
+            ACCEPTED means accepted by Google — delivery is not confirmed. There is no live
+            batch control here; a LIVE batch runs only from the scheduled trigger.
+          </div>
+          <div id="nt-email-error" class="error-state" style="display:none"></div>
+          <div class="summary-grid" id="nt-email-summary"></div>
+          <div id="nt-email-msg" aria-live="polite"></div>
+
+          <div class="dashboard-section-head">
+            <h3 class="section-title">Delivery exceptions</h3>
+            <span id="nt-email-exception-count" class="dash-count"></span>
+          </div>
+          <div class="table-wrap" id="nt-email-exception-wrap" style="display:none">
+            <table>
+              <thead>
+                <tr>
+                  <th>Event key</th>
+                  <th>Workflow</th>
+                  <th>Recipient</th>
+                  <th>Amount</th>
+                  <th>Status</th>
+                  <th>Error</th>
+                </tr>
+              </thead>
+              <tbody id="nt-email-exception-body"></tbody>
+            </table>
+          </div>
+          <div id="nt-email-exception-empty" class="empty-state">No delivery exceptions.</div>
+
+          <div id="nt-email-plan-wrap" class="table-wrap" style="display:none">
+            <table>
+              <thead>
+                <tr>
+                  <th>Planned event</th>
+                  <th>Workflow</th>
+                  <th>Recipient</th>
+                  <th>Amount</th>
+                  <th>Payload digest</th>
+                </tr>
+              </thead>
+              <tbody id="nt-email-plan-body"></tbody>
+            </table>
+          </div>
+
+          <div id="nt-test-controls" style="display:none">
+            <h3 class="section-title">TEST controls — DEV only, allowlisted recipients</h3>
+            <div class="search-bar">
+              <label class="sr-only" for="nt-test-notice-type">Test notice type</label>
+              <select id="nt-test-notice-type">
+                <option value="UPCOMING_RENT">Upcoming rent</option>
+                <option value="OVERDUE_RENT">Overdue rent</option>
+                <option value="LEASE_RENEWAL">Lease renewal</option>
+              </select>
+              <label class="sr-only" for="nt-test-confirm">Test send confirmation</label>
+              <input id="nt-test-confirm" placeholder="Type SEND TEST EMAIL">
+              <button class="btn btn-primary" id="nt-send-test" onclick="sendTestEmailAction()">Send test email</button>
+            </div>
+            <div class="search-bar">
+              <label class="sr-only" for="nt-test-date">Test dispatch date</label>
+              <input type="date" id="nt-test-date">
+              <label class="sr-only" for="nt-test-dispatch-max">Maximum test sends</label>
+              <input type="number" id="nt-test-dispatch-max" min="1" max="3" value="1">
+              <label class="sr-only" for="nt-test-dispatch-confirm">Test dispatch confirmation</label>
+              <input id="nt-test-dispatch-confirm" placeholder="Type RUN TEST DISPATCH">
+              <button class="btn" id="nt-run-test-dispatch" onclick="runTestDispatchAction()">Run test dispatch</button>
+            </div>
+          </div>
+
+          <div id="nt-recovery-controls" style="display:none">
+            <h3 class="section-title">Event recovery — one event at a time</h3>
+            <div class="search-bar">
+              <label class="sr-only" for="nt-retry-event-key">Retry event key</label>
+              <input id="nt-retry-event-key" placeholder="Event key">
+              <label class="sr-only" for="nt-retry-digest">Retry payload digest</label>
+              <input id="nt-retry-digest" placeholder="Payload digest">
+              <label class="sr-only" for="nt-retry-reason">Retry reason</label>
+              <input id="nt-retry-reason" placeholder="Reason">
+              <label class="sr-only" for="nt-retry-confirm">Retry confirmation</label>
+              <input id="nt-retry-confirm" placeholder="Type RETRY FAILED EMAIL">
+              <button class="btn" id="nt-retry" onclick="retryFailedEmailAction()">Retry failed</button>
+            </div>
+            <div class="search-bar">
+              <label class="sr-only" for="nt-resolve-event-key">Resolve event key</label>
+              <input id="nt-resolve-event-key" placeholder="Event key">
+              <label class="sr-only" for="nt-resolve-resolution">Resolution</label>
+              <select id="nt-resolve-resolution">
+                <option value="CONFIRMED_SENT">Confirmed sent</option>
+                <option value="CONFIRMED_NOT_SENT">Confirmed not sent</option>
+              </select>
+              <label class="sr-only" for="nt-resolve-evidence">Evidence note</label>
+              <input id="nt-resolve-evidence" placeholder="Evidence (for example, checked Gmail Sent)">
+              <label class="sr-only" for="nt-resolve-reason">Resolution reason</label>
+              <input id="nt-resolve-reason" placeholder="Reason">
+              <label class="sr-only" for="nt-resolve-confirm">Resolution confirmation</label>
+              <input id="nt-resolve-confirm" placeholder="Type RESOLVE UNKNOWN EMAIL">
+              <button class="btn" id="nt-resolve" onclick="resolveUnknownEmailAction()">Resolve unknown</button>
+            </div>
+          </div>
+
+          <div class="search-bar">
+            <button class="btn" id="nt-plan-preview" onclick="previewEmailPlan()">Preview email plan</button>
+            <button class="btn" id="nt-refresh-email" onclick="loadEmailDelivery()">Refresh delivery status</button>
+          </div>
+        </div>
       </div>
 
       <!-- ======== System Page ======== -->
@@ -1079,7 +1192,7 @@
         else if (name === 'leases') loadLeases();
         else if (name === 'rent') loadRentPage();
         else if (name === 'fees') loadFeesPage();
-        else if (name === 'notifications') loadNotificationScheduleStatus();
+        else if (name === 'notifications') { loadNotificationScheduleStatus(); loadEmailDelivery(); }
         else if (name === 'health') loadSystemInfo();
       }
 
@@ -3166,7 +3279,8 @@
         document.getElementById('sys-version').textContent = state.health.version;
         document.getElementById('sys-env').textContent = state.health.environment;
         document.getElementById('sys-status').textContent = state.health.status;
-        document.getElementById('sys-mode').textContent = state.health.dryRun ? 'Dry run' : 'Live';
+        document.getElementById('sys-mode').textContent =
+          state.health.deliveryMode || (state.health.dryRun ? 'Dry run' : 'Live');
         document.getElementById('sys-email').textContent = state.health.emailEnabled ? 'Enabled' : 'Disabled';
         document.getElementById('sys-sms').textContent = state.health.smsEnabled ? 'Enabled' : 'Disabled';
 
@@ -3437,6 +3551,212 @@
         });
         document.getElementById('nt-count').textContent =
           'Showing ' + visible.length + ' of ' + (state.notificationDecisions || []).length + ' decisions';
+      }
+
+      // ============================================================
+      // INC-07 email delivery panel and owner actions
+      // ============================================================
+      function emailModeBadgeClass(mode) {
+        if (mode === 'LIVE') return 'badge-inactive';
+        if (mode === 'TEST') return 'badge-warning';
+        return 'badge-status';
+      }
+
+      function showEmailError(message) {
+        var target = document.getElementById('nt-email-error');
+        target.style.display = 'block';
+        target.textContent = message;
+      }
+
+      function showEmailMessage(message) {
+        var target = document.getElementById('nt-email-msg');
+        target.innerHTML = '<div class="scope-note">' + escapeHtml(message) + '</div>';
+      }
+
+      function loadEmailDelivery() {
+        document.getElementById('nt-email-error').style.display = 'none';
+        serverCall('getEmailDeliveryStatus', [], {
+          success: function (result) {
+            if (!result || result.success === false) {
+              showEmailError('Unable to load delivery status.');
+              return;
+            }
+            renderEmailDelivery(result);
+          },
+          failure: function (err) {
+            showEmailError('Error loading delivery status: ' + err);
+          },
+        });
+      }
+
+      function renderEmailDelivery(status) {
+        state.emailDelivery = status;
+        var badge = document.getElementById('nt-delivery-badge');
+        badge.className = 'badge ' + emailModeBadgeClass(status.mode);
+        badge.textContent = status.mode + (status.configuration_ok ? '' : ' · CONFIG ISSUE');
+        document.getElementById('nt-kill-banner').style.display =
+          status.kill_switch ? 'block' : 'none';
+
+        var quotaText = status.quota && status.quota.remaining !== null
+          ? String(status.quota.remaining) : 'not read';
+        document.getElementById('nt-email-summary').innerHTML = [
+          '<div class="summary-tile"><div class="summary-label">Mode</div><div class="summary-value">' +
+            escapeHtml(status.mode) + '</div></div>',
+          '<div class="summary-tile"><div class="summary-label">Configuration</div><div class="summary-value">' +
+            escapeHtml(status.configuration_ok ? 'Valid' : (status.configuration_reason || 'Invalid')) + '</div></div>',
+          '<div class="summary-tile"><div class="summary-label">Remaining quota</div><div class="summary-value">' +
+            escapeHtml(quotaText) + '</div></div>',
+          '<div class="summary-tile"><div class="summary-label">Alert reserve</div><div class="summary-value">' +
+            escapeHtml(status.quota_configured_reserve === null ? '—' : String(status.quota_configured_reserve)) +
+            '</div></div>',
+          '<div class="summary-tile"><div class="summary-label">Scheduler</div><div class="summary-value">' +
+            escapeHtml(status.scheduler_installed ? 'Installed' : 'Not installed') + '</div></div>',
+        ].join('');
+
+        var testControls = document.getElementById('nt-test-controls');
+        var recoveryControls = document.getElementById('nt-recovery-controls');
+        testControls.style.display =
+          status.mode === 'TEST' && !status.kill_switch ? 'block' : 'none';
+        recoveryControls.style.display =
+          status.mode === 'LIVE' && !status.kill_switch ? 'block' : 'none';
+
+        var exceptions = status.exceptions || [];
+        var body = document.getElementById('nt-email-exception-body');
+        body.innerHTML = '';
+        var wrap = document.getElementById('nt-email-exception-wrap');
+        var empty = document.getElementById('nt-email-exception-empty');
+        document.getElementById('nt-email-exception-count').textContent =
+          exceptions.length + ' event(s) need review';
+        if (exceptions.length === 0) {
+          wrap.style.display = 'none';
+          empty.style.display = 'block';
+        } else {
+          wrap.style.display = 'block';
+          empty.style.display = 'none';
+          exceptions.forEach(function (item) {
+            var tr = document.createElement('tr');
+            tr.innerHTML =
+              '<td><code>' + escapeHtml(item.event_key) + '</code></td>' +
+              '<td>' + escapeHtml(item.notice_type) + '</td>' +
+              '<td>' + escapeHtml(item.recipient_masked || '—') + '</td>' +
+              '<td>' + escapeHtml(formatMoney(item.amount_snapshot_cents)) + '</td>' +
+              '<td>' + escapeHtml(item.status) + '</td>' +
+              '<td>' + escapeHtml(item.error_code || '—') + '</td>';
+            body.appendChild(tr);
+          });
+        }
+      }
+
+      function emailActionFailure(label, err) {
+        showEmailError(label + ': ' + err);
+      }
+
+      function previewEmailPlan() {
+        var date = notificationDateValue();
+        serverCall('previewEmailDispatch', [date], {
+          success: function (result) {
+            if (!result || result.success === false) {
+              showEmailError('Email plan refused: ' +
+                (((result && result.errors) || ['unknown error']).join(' ')));
+              return;
+            }
+            var body = document.getElementById('nt-email-plan-body');
+            body.innerHTML = '';
+            var items = result.items || [];
+            items.forEach(function (item) {
+              var tr = document.createElement('tr');
+              tr.innerHTML =
+                '<td><code>' + escapeHtml(item.event_key) + '</code></td>' +
+                '<td>' + escapeHtml(item.notice_type) + '</td>' +
+                '<td>' + escapeHtml(item.recipient_masked || '—') + '</td>' +
+                '<td>' + escapeHtml(formatMoney(item.amount_snapshot_cents)) + '</td>' +
+                '<td><code>' + escapeHtml(item.payload_digest || '') + '</code></td>';
+              body.appendChild(tr);
+            });
+            document.getElementById('nt-email-plan-wrap').style.display =
+              items.length > 0 ? 'block' : 'none';
+            showEmailMessage('Email plan for ' + result.run_date + ': ' +
+              result.recipients + ' recipient(s), mode ' + result.mode +
+              '. Use a payload digest when retrying a failed event. Nothing was sent.');
+          },
+          failure: function (err) { emailActionFailure('Error previewing the email plan', err); },
+        });
+      }
+
+      function sendTestEmailAction() {
+        var noticeType = document.getElementById('nt-test-notice-type').value;
+        var confirmation = document.getElementById('nt-test-confirm').value;
+        serverCall('sendTestEmail', [noticeType, confirmation], {
+          success: function (result) {
+            if (!result || result.success === false) {
+              showEmailError('Test email refused: ' +
+                (((result && result.errors) || [result && result.error_code || 'unknown error']).join(' ')));
+              return;
+            }
+            showEmailMessage('Test email ' + result.outcome + ' to ' + result.tester_masked +
+              '. ' + result.delivery_note);
+            loadEmailDelivery();
+          },
+          failure: function (err) { emailActionFailure('Error sending the test email', err); },
+        });
+      }
+
+      function runTestDispatchAction() {
+        var date = document.getElementById('nt-test-date').value;
+        var maxSends = document.getElementById('nt-test-dispatch-max').value;
+        var confirmation = document.getElementById('nt-test-dispatch-confirm').value;
+        serverCall('runTestEmailDispatch', [date, maxSends, confirmation], {
+          success: function (result) {
+            if (!result || result.success === false) {
+              showEmailError('Test dispatch refused: ' +
+                (((result && result.errors) || [result && result.error_code || 'unknown error']).join(' ')));
+              return;
+            }
+            showEmailMessage('Test dispatch sent ' + result.counts.sent +
+              ' message(s). ' + result.delivery_note);
+            loadEmailDelivery();
+          },
+          failure: function (err) { emailActionFailure('Error running the test dispatch', err); },
+        });
+      }
+
+      function retryFailedEmailAction() {
+        var eventKey = document.getElementById('nt-retry-event-key').value;
+        var digest = document.getElementById('nt-retry-digest').value;
+        var reason = document.getElementById('nt-retry-reason').value;
+        var confirmation = document.getElementById('nt-retry-confirm').value;
+        serverCall('retryFailedEmailEvent', [eventKey, digest, reason, confirmation], {
+          success: function (result) {
+            if (!result || result.success === false) {
+              showEmailError('Retry refused: ' +
+                (((result && result.errors) || [result && result.error_code || 'unknown error']).join(' ')));
+              return;
+            }
+            showEmailMessage('Retry ' + result.outcome + '. ' + result.delivery_note);
+            loadEmailDelivery();
+          },
+          failure: function (err) { emailActionFailure('Error retrying the event', err); },
+        });
+      }
+
+      function resolveUnknownEmailAction() {
+        var eventKey = document.getElementById('nt-resolve-event-key').value;
+        var resolution = document.getElementById('nt-resolve-resolution').value;
+        var evidence = document.getElementById('nt-resolve-evidence').value;
+        var reason = document.getElementById('nt-resolve-reason').value;
+        var confirmation = document.getElementById('nt-resolve-confirm').value;
+        serverCall('resolveUnknownEmailEvent', [eventKey, resolution, evidence, reason, confirmation], {
+          success: function (result) {
+            if (!result || result.success === false) {
+              showEmailError('Resolution refused: ' +
+                (((result && result.errors) || [result && result.error_code || 'unknown error']).join(' ')));
+              return;
+            }
+            showEmailMessage('Unknown event resolved as ' + result.resolution + '.');
+            loadEmailDelivery();
+          },
+          failure: function (err) { emailActionFailure('Error resolving the event', err); },
+        });
       }
 
       // ============================================================
