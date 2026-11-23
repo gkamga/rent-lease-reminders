@@ -3,8 +3,9 @@
 **Baseline:** accepted `main` at `893e905` (INC-00 through INC-05 technically accepted)  
 **Branch:** `feature/inc-06-` + `scheduled-reminders-dry-run`  
 **Commits:** `1e00bd9` (implementation), `86448fe` (flush-before-release), `16bcd16` (serialized recorded runs), `9f7a9f7` (I6-09 owner-gated installer and tests), plus this report update commit  
-**Pull request:** #3 (open, **not merged**)  
-**Status:** **DRY-RUN ENGINE IMPLEMENTED AND ISOLATED-LIVE VERIFIED; I6-09 INSTALLER IMPLEMENTED AND AUTOMATED-VERIFIED; S4 SCHEDULED-TRIGGER INVOCATION VERIFIED IN THE ISOLATED SANDBOX AND CLEANED UP** (2026-11-22)  
+**Pull request:** #3 (**merged**; merge commit `e7f8015`, 2026-11-22)  
+**Merge test result:** `npm run check` passed on the merged `main` — 424 Node + 15 Python tests, ESLint, independent fixture validation and the security scan.  
+**Status:** **TECHNICALLY ACCEPTED AND MERGED TO `main` (merge commit `e7f8015`)** — dry-run engine implemented and isolated-live verified; I6-09 installer implemented and automated-verified; S4 scheduled-trigger invocation verified in the isolated sandbox and cleaned up (2026-11-22)  
 **Plan:** [`INC-06-PLAN.md`](INC-06-PLAN.md)  
 **Authorization:** owner approved PD-01 through PD-17 on 2026-11-22, with amendments to PD-01, PD-07 and PD-12; independent 300-decision oracle validation and isolated DEV scheduling verification approved; I6-09 remediation (private, owner-gated `ScriptApp.newTrigger` installer) approved and implemented on 2026-11-22. A temporary, uncommitted, strict-owner-gated sandbox verification runner was authorized to install, observe and remove the trigger in the disposable sandbox only, then deleted. Implementation remains authorized in DRY_RUN mode only.  
 **Not authorized or performed:** actual email, SMS, provider calls, production scheduling, automatic fee posting, or production deployment.
