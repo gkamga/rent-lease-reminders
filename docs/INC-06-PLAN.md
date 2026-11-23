@@ -2,7 +2,7 @@
 
 **Baseline:** accepted `main` at `893e905` (INC-00 through INC-05 technically accepted)  
 **Status:** **IMPLEMENTED AND ISOLATED-LIVE VERIFIED — DRY RUN ONLY** (2026-11-22)  
-**I6-09 remediation (2026-11-22):** a private, strict-owner-gated `TriggerInstaller.gs` is implemented and automated-tested. A live scheduled-trigger invocation remains **BLOCKED** because the existing project has no GCP association and `clasp run` is unavailable; no trigger is installed. See [`INC-06-REPORT.md`](INC-06-REPORT.md) §5.5–§5.6.
+**I6-09 remediation (2026-11-22):** a private, strict-owner-gated `TriggerInstaller.gs` is implemented and automated-tested. A live time-driven `dailyDispatcher_` invocation was verified in the isolated sandbox through a temporary owner-gated runner, then cleaned up (all test triggers removed, runner deleted); no production trigger is installed because the standard `clasp run`/API path remains unavailable without owner-controlled GCP/OAuth setup. See [`INC-06-REPORT.md`](INC-06-REPORT.md) §5.4–§5.7.
 **Scope:** one landlord, approximately 50 tenants, existing Google Apps Script + Google Sheets architecture  
 **Authoritative inputs:** [`01-PRD.md`](01-PRD.md), [`02-ARCHITECTURE.md`](02-ARCHITECTURE.md), [`03-IMPLEMENTATION-PLAN.md`](03-IMPLEMENTATION-PLAN.md), [`READINESS-CHECKLIST.md`](READINESS-CHECKLIST.md), [`INC-04-REPORT.md`](INC-04-REPORT.md), [`INC-05-REPORT.md`](INC-05-REPORT.md)
 
