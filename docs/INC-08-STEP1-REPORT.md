@@ -1,6 +1,6 @@
 # INC-08 Step 1 — Implementation Report (SMS configuration gate)
 
-**Status:** Step 1 implemented — **not merged**. Pending owner review and acceptance.
+**Status:** Step 1 **merged and closed** — PR #5, merge commit `3e49476` (2026-11-23).
 **Baseline:** accepted `main` at `ff2d301` (INC-07 merged and closed).
 **Branch:** `feature/inc-08-step1-sms-config`
 **Date:** 2026-11-23
@@ -41,7 +41,7 @@ Step 1 adds a pure, fail-closed SMS configuration gate and additive health repor
 
 `npm run check` exits 0:
 
-- **Node:** 534 tests pass, 0 fail (baseline 514; +20).
+- **Node:** 535 tests pass, 0 fail (baseline 514; +21; final count after the PR review corrections).
 - **Python:** 15 tests pass.
 - **Lint:** `eslint .` and `python3 scripts/check_python.py` pass.
 - **Data validation:** `validate_synthetic_data.py` passes.
@@ -91,7 +91,9 @@ Flag consistency per mode (DISABLED/TEST/LIVE) verified, including absent/malfor
 
 ---
 
-## 7. Commit and PR readiness
+## 7. Merge record
 
-- Commit SHA: see the branch head after commit.
-- **Do not merge.** Step 1 is submitted for review and acceptance. No subsequent INC-08 step has been started.
+- Branch head merged: `e1cb218` (PR #5, targeting `main`).
+- **Merged** into `main` on 2026-11-23 with a merge commit (no squash, no rebase): `3e49476`.
+- Post-merge `npm run check` on `3e49476` passes: Node 535/535, Python 15/15; the 300-decision, 3/3 aggregate run-row and 194/194 balance oracles are unchanged; data validation and security scan PASS.
+- Step 1 report closed. No deployment, no SMS or Twilio activation, no trigger, and no INC-08 Step 2 work was performed.
