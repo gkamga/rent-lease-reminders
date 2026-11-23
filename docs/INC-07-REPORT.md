@@ -3,10 +3,10 @@
 **Product:** Rent & Lease Reminder Manager  
 **Increment:** INC-07 — Email sender, alerts and error handling  
 **Baseline:** `main` at `4397ff3` (INC-00 through INC-06 technically accepted)  
-**Status:** **Implemented, isolated-live verified, and TEST-delivered once under explicit owner authorization (2026-11-23).** The sandbox was returned to fail-closed `DISABLED`; no TEST/LIVE configuration or trigger is active. INC-07 is ready for review but **not merged**.  
-**Authorization:** Owner authorization dated 2026-11-22 approving PD-18 through PD-35 with the PD-23 (whole-batch quota) and PD-34 (account capacity) amendments, plus the 2026-11-22 authorization for version control and isolated read-only live verification. Separately, the owner authorized **one** named TEST exercise on 2026-11-23: one `UPCOMING_RENT` message, one recipient equal to the owner-approved `ADMIN_EMAIL`, the approved template/copy and sender identity, inside the 2026-11-23 12:55–13:15 America/New_York window, in the disposable sandbox only. That authorized message was submitted once and the owner confirmed inbox receipt. **No second send, LIVE activation, production trigger, production deployment or merge was authorized.**  
-**Commit:** `02f7c63` (implementation) on the INC-07 feature branch, based on `4397ff3`; `cea454d` recorded the implementation and read-only verification; this report update and the TEST-delivery record are committed separately.  
-**Date:** Implementation 2026-11-22; commit and isolated read-only verification 2026-11-23; authorized TEST delivery 2026-11-23  
+**Status:** **Implemented, isolated-live verified, TEST-delivered once under explicit owner authorization, technically accepted and merged to `main` (2026-11-23).** The sandbox was returned to fail-closed `DISABLED`; no TEST/LIVE configuration or trigger is active. Merge commit `f45cf86` (PR #4); both GitHub `validate` checks passed and `npm run check` passed on the merged result.  
+**Authorization:** Owner authorization dated 2026-11-22 approving PD-18 through PD-35 with the PD-23 (whole-batch quota) and PD-34 (account capacity) amendments, plus the 2026-11-22 authorization for version control and isolated read-only live verification. Separately, the owner authorized **one** named TEST exercise on 2026-11-23: one `UPCOMING_RENT` message, one recipient equal to the owner-approved `ADMIN_EMAIL`, the approved template/copy and sender identity, inside the 2026-11-23 12:55–13:15 America/New_York window, in the disposable sandbox only. That authorized message was submitted once and the owner confirmed inbox receipt. On 2026-11-23 the owner separately approved merging PR #4 after the pre-merge gates passed. **No second send, LIVE activation, production trigger or production deployment was authorized.**  
+**Commit:** `02f7c63` (implementation) on the INC-07 feature branch, based on `4397ff3`; `cea454d` recorded the implementation and read-only verification; `a185868` recorded the authorized TEST delivery and final acceptance; merge commit `f45cf86` merged PR #4 into `main`; a documentation-only closure commit records this merge record.  
+**Date:** Implementation 2026-11-22; commit and isolated read-only verification 2026-11-23; authorized TEST delivery 2026-11-23; merge and closure 2026-11-23  
 **Audience:** Landlord/owner, developer, QA/reviewer
 
 ## 1. Outcome
@@ -144,9 +144,9 @@ Key behaviour tests include: every mode × environment cell; strict address/head
 
 ## 8. Stop point and next action
 
-The authorized TEST exercise is complete, and the sandbox has been returned to `DISABLED` with the kill switch active. **The stop point is now immediately before any LIVE configuration, production trigger or second delivery.** The one-message TEST authorization was consumed; no further TEST or LIVE email, trigger or deployment may be activated without a new explicit owner authorization that names the recipients, notice types, maximum message count and time window. INC-07 must not be merged, and INC-08 must not begin, without explicit owner approval.
+The authorized TEST exercise is complete, and the sandbox has been returned to `DISABLED` with the kill switch active. **The stop point remains immediately before any LIVE configuration, production trigger or second delivery.** INC-07 has since been technically accepted and merged to `main` after explicit owner approval (merge commit `f45cf86`); see §12. The one-message TEST authorization was consumed; no further TEST or LIVE email, trigger or deployment may be activated without a new explicit owner authorization that names the recipients, notice types, maximum message count and time window. INC-08 must not begin without separate owner approval.
 
-Suggested next action: review this report and the INC-07 pull request, confirm GitHub CI, and decide whether to approve the merge. Any further TEST exercise, LIVE pilot or scheduler installation requires separate authorization.
+Suggested next action: none is required for INC-07. Any further TEST exercise, LIVE pilot or scheduler installation requires separate authorization.
 
 ## 9. Isolated live verification (Phase 2)
 
@@ -312,9 +312,45 @@ Google quota accounting is not documented at per-call granularity, so the extra 
 - No second email was sent; the one-message authorization was consumed.
 - TEST and LIVE messaging are not enabled; the sandbox is `DISABLED` with the kill switch active and the Settings tab restored.
 - No production trigger was created, and no production deployment exists.
-- INC-07 was not merged and INC-08 was not started.
+- At the time of the TEST exercise, INC-07 had not been merged and INC-08 had not been started; INC-07 was later merged under separate owner approval (§12).
 - No real tenant data, financial mutation, SMS message or provider credential was involved.
 
-### 11.8 Merge readiness
+### 11.8 Merge readiness and completion
 
-INC-07 is **ready for review and merge approval**. The implementation, automated gate, isolated read-only verification, and the single authorized TEST delivery all pass; the final sandbox state is fail-closed; documentation and evidence are recorded. Remaining conditions are procedural, not technical: owner merge approval, and separate authorization before any further TEST send, LIVE configuration, trigger installation or deployment. The merge does not activate email in the accepted DEV or production environments.
+INC-07 is **technically accepted and merged to `main`**. The implementation, automated gate, isolated read-only verification, and the single authorized TEST delivery all pass; the final sandbox state is fail-closed; documentation and evidence are recorded. The merge was completed after explicit owner approval and did not activate email in the accepted DEV or production environments. Remaining conditions are procedural, not technical: separate authorization before any further TEST send, LIVE configuration, trigger installation or deployment.
+
+## 12. Merge and closure record — 2026-11-23
+
+### 12.1 Pre-merge gates
+
+| Gate | Result |
+|---|---|
+| Feature HEAD | `a185868` — matched the authorized SHA; local, remote and PR `headRefOid` agreed |
+| PR #4 | OPEN, not draft, targeting `main`, `MERGEABLE` / `CLEAN` |
+| GitHub CI `validate` ×2 | Both `COMPLETED` / `SUCCESS` (runs 45234964204, 45234997319) |
+| Working tree | Clean; exactly the accepted INC-07 commits |
+| `origin/main` before merge | `4397ff32` — no drift |
+| Unexpected changes | None; diff confined to the INC-07 plan scope |
+
+### 12.2 Merge and post-merge verification
+
+| Item | Recorded value |
+|---|---|
+| Owner approval | Explicit merge approval given 2026-11-23 before the merge |
+| Method | Merge commit via PR #4 (no squash, no rebase) |
+| Merge commit | `f45cf861` |
+| Merge parents | `4397ff32` (`main`) and `a18586852` (feature HEAD) |
+| Merged at | 2026-11-23T18:12:15Z |
+| Accepted commits in `main` | `02f7c63`, `cea454d`, `a185868` — all verified ancestors of merged `main` |
+| Merged tree | Byte-identical to the feature HEAD tree (same tree object) |
+| `npm run check` on merged result | **PASS** — lint, 514 Node + 15 Python tests, synthetic-data validation, security scan (124 files, protected fixtures unchanged) |
+| Local / remote `main` | Both `f45cf861` — synchronized |
+
+### 12.3 Preserved closure conditions
+
+- **Quota observation preserved.** The unexplained two-unit `getRemainingDailyQuota()` decrease (100 → 98) around the single authorized send remains recorded in §11.6 as a monitoring item, not as evidence of a duplicate send.
+- **Sandbox cleanup preserved.** The sandbox project and workbook remain only for owner-UI cleanup and contain synthetic data only (§10); the temporary deployment stays deleted (`/exec` 404) and the helper stays removed.
+- **Production delivery flags remain disabled** in code, committed examples and the sandbox (`EMAIL_SEND_MODE=DISABLED`, `EMAIL_ENABLED=false`, kill switch active). No TEST/LIVE property, trigger or DEV/PROD deployment exists.
+- **All PRE gates and production email authorization requirements are preserved**, including PRE-06 (LIVE sender/account), PRE-08 (scheduling window), PRE-09 (production copy/destinations/retry policy), PD-34 (Workspace/quota capacity) and legal/consent review.
+- **No production trigger was installed and no further email was sent** as part of this merge and closure.
+- **INC-08 was not started.**
