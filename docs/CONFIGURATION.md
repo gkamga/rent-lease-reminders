@@ -49,7 +49,7 @@ The notification engine reads the workbook `Settings` tab once per preview and n
 | `RUN_WINDOW_LOCAL` | Informational text, e.g. `09:00` | Stored as evidence only; no trigger is installed. |
 | `DEFAULT_CURRENCY` | Informational text, e.g. `USD` | Stored as evidence only. |
 
-INC-06 has no enable flag. It never posts a fee, never sends email/SMS, and never installs a trigger. The future trigger entry point is private (`dailyDispatcher_`) and is not reachable through `google.script.run`.
+INC-06 has no enable flag. It never posts a fee and never sends email/SMS. Trigger installation is managed only by the private, owner-gated `src/notifications/TriggerInstaller.gs`; no trigger is installed by deployment, startup, page load or a web RPC. `dailyDispatcher_` and both installer helpers are private and are not reachable through `google.script.run` or the editor's function picker. Installation requires `APP_ENV=DEV`, the dry-run safety flags below and an approved `America/New_York` timezone, and adds only the `script.scriptapp` scope. In the current setup the installer cannot be invoked securely because the project has no GCP association and `clasp run` is unavailable; no trigger is installed.
 
 ## Future inventory (not read by this skeleton)
 

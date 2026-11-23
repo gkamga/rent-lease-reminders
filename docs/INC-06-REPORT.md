@@ -2,11 +2,11 @@
 
 **Baseline:** accepted `main` at `893e905` (INC-00 through INC-05 technically accepted)  
 **Branch:** `feature/inc-06-` + `scheduled-reminders-dry-run`  
-**Commits:** `1e00bd9` (implementation), `86448fe` (flush-before-release), `16bcd16` (serialized recorded runs), plus the report update commit  
+**Commits:** `1e00bd9` (implementation), `86448fe` (flush-before-release), `16bcd16` (serialized recorded runs), `9f7a9f7` (I6-09 owner-gated installer and tests), plus this report update commit  
 **Pull request:** #3 (open, **not merged**)  
-**Status:** **IMPLEMENTED, LOCALLY AND ISOLATED-LIVE VERIFIED — DRY RUN ONLY** (2026-11-22)  
+**Status:** **DRY-RUN ENGINE IMPLEMENTED AND ISOLATED-LIVE VERIFIED; I6-09 INSTALLER IMPLEMENTED AND AUTOMATED-VERIFIED; LIVE TRIGGER INSTALLATION BLOCKED** (2026-11-22)  
 **Plan:** [`INC-06-PLAN.md`](INC-06-PLAN.md)  
-**Authorization:** owner approved PD-01 through PD-17 on 2026-11-22, with amendments to PD-01, PD-07 and PD-12; independent 300-decision oracle validation and isolated DEV scheduling verification approved; implementation authorized in DRY_RUN mode only.  
+**Authorization:** owner approved PD-01 through PD-17 on 2026-11-22, with amendments to PD-01, PD-07 and PD-12; independent 300-decision oracle validation and isolated DEV scheduling verification approved; I6-09 remediation (private, owner-gated `ScriptApp.newTrigger` installer) approved and implemented on 2026-11-22. Implementation remains authorized in DRY_RUN mode only.  
 **Not authorized or performed:** actual email, SMS, provider calls, production scheduling, automatic fee posting, or production deployment.
 
 ---
@@ -26,12 +26,12 @@ The primary functional gate passed:
 - **300/300** channel-level decisions match `test-data/csv/ExpectedNotifications.csv` on `should_send`, `reason_code`, `event_key`, `amount_snapshot_cents` and `rent_period_or_lease_end`, both locally and against the isolated live sandbox.
 - **3/3** aggregate rows match `test-data/csv/ExpectedRuns.csv`; repeated previews are semantically identical.
 - **194/194** expected balances match the live sandbox export using the application's own ledger math.
-- `npm run check` exits 0: **400 Node tests + 15 Python tests**, ESLint, independent fixture validation and the security scan all pass.
+- `npm run check` exits 0: **424 Node tests + 15 Python tests** (400 at the original INC-06 gate plus 24 I6-09 tests), ESLint, independent fixture validation and the security scan all pass.
 - The fixture is read only; no `test-data/` file changed.
 - Isolated DEV verification passed **63/63 read-only checks** on a temporary deployment; a separate isolated sandbox then recorded five dry runs, one failed-config run, a two-session concurrency test and 26/26 live UI checks.
 - Isolated recording wrote **only `RunLog` and `AuditLog`**. `SendLog` stayed at 6 rows; every financial tab and the 194-balance oracle were unchanged; `sent_count` was 0 in every run.
 - A real concurrency defect was found and fixed: two simultaneous recorded runs produced duplicate evidence. `16bcd16` serializes the whole recorded run (snapshot read through flush) under the script lock; the retest produced one `RunLog` row, one `AuditLog` row and an `already_recorded` response for the second caller.
-- **Not verified:** a real time-driven trigger invocation. INC-06 installs no trigger and the Apps Script API exposes no trigger-creation endpoint; see §5.4.
+- **Not verified:** a real time-driven trigger invocation. The I6-09 installer is implemented, but the owner's existing setup cannot invoke it securely; see §5.4–§5.6. No trigger is installed in any environment.
 
 ---
 
@@ -61,20 +61,23 @@ Other implemented defaults: PD-02 whole-period overdue hold block preserved; PD-
 | `src/notifications/Idempotency.gs` | Event keys, SendLog status classification, state machine, deterministic run ids, digest, locked reservation/finalization primitives (never called by a dry run). |
 | `src/notifications/Eligibility.gs` | Deterministic per-tenant/lease/channel decision engine, reason taxonomy, readiness gate, stale-readiness check, amount breakdown, template preview. |
 | `src/notifications/Dispatcher.gs` | Owner-gated preview/record/schedule RPCs, idempotent `RunLog`/`AuditLog` evidence, redaction, trigger-safe private entry point. |
+| `src/notifications/TriggerInstaller.gs` | **I6-09:** the only module permitted to reference `ScriptApp`. Private, strict-owner-gated `installDailyScheduler_()` and `removeDailyScheduler_()`. Installs one daily time-driven trigger for `dailyDispatcher_` at 09:00 `America/New_York`, refuses unapproved environments and unsafe configuration, prevents duplicates, and removes only the application's own handler. Never sends, posts a fee or writes workbook evidence. |
 
 ### Modified application files
 
 - `src/security/Auth.gs` — added private `requireScheduledOwner_()` (effective-user gate for a future trigger; never used by web RPCs).
 - `src/services/Storage.gs` — `withLock_()` now flushes pending Spreadsheet writes before releasing the lock. Isolated live testing showed that an execution could otherwise release the lock before its append was visible, allowing a competing recorded run to read pre-write state.
 - `src/services/Dashboard.gs` — latest-run `mode`, dry-run presentation, notification exceptions (`NOTIFICATION_PREVIEW_DUE`, `NOTIFICATION_MISSED`, `NOTIFICATION_TEMPLATE_MISSING`, `NOTIFICATION_TEMPLATE_CONFLICT`, `NOTIFICATION_DATA_CONFLICT`, `NOTIFICATION_PERIOD_BLOCKED`).
-- `src/ui/Index.html` — Notifications page with date/type selection, preview, recorded dry run, summary cards, decision filters, masked recipients, per-decision amount breakdown/template/duplicate/hold details, workflow readiness and a permanent `DRY RUN — NO MESSAGE SENT` badge on the page and every workflow; dashboard latest-run mode display.
+- `src/ui/Index.html` — Notifications page with date/type selection, preview, recorded dry run, summary cards, decision filters, masked recipients, per-decision amount breakdown/template/duplicate/hold details, workflow readiness and a permanent `DRY RUN — NO MESSAGE SENT` badge on the page and every workflow; dashboard latest-run mode display. The page exposes no trigger control.
+- `src/appsscript.json` — added only `https://www.googleapis.com/auth/script.scriptapp`, required by `ScriptApp.newTrigger`, `getProjectTriggers` and `deleteTrigger`. No mail, URL Fetch, Drive-wide or API-execution scope was added.
 - `src/Code.gs`, `package.json` — version `0.0.0-inc06`.
-- `eslint.config.mjs`, `tests/helpers/apps-script.mjs`, `tests/tooling.test.mjs` — new globals/files/push list.
+- `eslint.config.mjs`, `tests/helpers/apps-script.mjs`, `tests/tooling.test.mjs` — new globals/files/push list and the trigger module boundary.
 
 ### New tests
 
 - `tests/notification-calendar.test.mjs` — calendar, leap/year-boundary/clamp, DST, time-zone and timestamp matrix.
 - `tests/notifications.test.mjs` — 300-decision oracle, per-tenant anchors, upcoming/overdue/renewal edge cases, PD amendments, templates, idempotency/state machine, dry-run evidence, redaction, owner gating, provider absence, lock-before-first-read, and write → flush → release ordering.
+- `tests/trigger-installer.test.mjs` — **I6-09:** successful installation, exact handler name, daily cadence and `America/New_York` timezone, duplicate-install prevention, unauthorized install/removal refusal, unapproved-environment refusal, timezone and live-flag configuration conflicts, non-clock handler conflict, safe and repeated removal, unrelated-trigger preservation, creation/inspection/removal failures, private-RPC isolation, no automatic install on load, and the manifest scope allowlist.
 
 ### Documentation
 
@@ -118,6 +121,29 @@ Other implemented defaults: PD-02 whole-period overdue hold block preserved; PD-
 
 The fixture anchors pass locally and live: T-001 overdue `45,000` cents (40,000 rent + 5,000 fee); T-010/T-026 `PAID_CURRENT_RENT` with prior balance separate; T-018 `FEE_ONLY_DISABLED`; T-009 fee balance zero; T-007 SMS `ALREADY_SUBMITTED` while email remains eligible; T-003/T-004 `RENEWAL_CLOSED`; T-006 `NOT_RENEWAL_DATE`; T-015/T-019 email suppressed with SMS eligible; T-016/T-044 SMS suppressed with email eligible; T-048–T-050 `INACTIVE` in all workflows.
 
+### I6-09 automated verification
+
+`tests/trigger-installer.test.mjs` adds 24 tests, all passing:
+
+| Requirement | Test evidence |
+|---|---|
+| Successful installation | Exactly one trigger; handler `dailyDispatcher_`; `.timeBased().everyDays(1).atHour(9).inTimezone('America/New_York')`; positive result and log entry. |
+| Duplicate-install prevention | A second call and a pre-existing daily trigger create no new trigger; `already_installed` is reported. |
+| Unauthorized installation refusal | Non-owner active user, non-owner effective user, and effective-owner-only identities all throw `Access denied` before any `ScriptApp` access. |
+| Unauthorized removal refusal | The same identities cannot delete a trigger. |
+| Configuration conflict refusal | PROD, a different time zone, no usable time zone, every live-delivery Script Property, a live-delivery Settings row, and a non-clock trigger on the app handler all refuse with no trigger created. |
+| Correct handler name | The builder receives exactly `dailyDispatcher_`. |
+| Correct timezone | The builder receives exactly `America/New_York`; the manifest time zone is also `America/New_York`. |
+| Safe removal | Deletes only triggers whose handler is `dailyDispatcher_`; unrelated clock and edit triggers remain. |
+| Repeated removal | Second removal returns `removed: 0` and `already_absent: true` without throwing. |
+| Unrelated triggers preserved | Install leaves unrelated triggers untouched; removal does not delete them. |
+| Trigger-creation failures | A create error throws `Scheduler installation failed`, leaves no partial trigger, and logs the failure. Inspection and deletion failures are also handled. |
+| Private RPC isolation | `installDailyScheduler_`, `removeDailyScheduler_` and `dailyDispatcher_` keep the trailing underscore; no public twin or `google.script.run` call exists in server source; the UI never references them; `ScriptApp` appears only in `TriggerInstaller.gs`. |
+| No automatic activation | Loading the project and calling `getHealth` touches no trigger; no `onOpen`/`onInstall`/`onEdit` hook exists; deployment and page load cannot install. |
+| Scope minimality | The manifest contains exactly `userinfo.email`, `spreadsheets`, `drive.file`, `script.locale` and `script.scriptapp`; `executionApi` is not enabled. |
+
+**Regression:** `npm run check` exits 0 with **424 Node tests + 15 Python tests**, ESLint, synthetic-fixture validation (**300** expected notifications, three aggregate rows, **194** balances) and the security scan (106 files, protected fixtures unchanged). The 300/300 decision oracle and all prior INC-00–INC-05 assertions remain green.
+
 ---
 
 ## 5. Isolated DEV verification
@@ -135,7 +161,7 @@ The fixture anchors pass locally and live: T-001 overdue `45,000` cents (40,000 
 - `getNotificationScheduleStatus('2026-12-06')` reported `OVERDUE_RENT` due, `NOT_RECORDED` dry-run evidence, two missed fixture dates and `scheduler_configured: false`.
 - `getDashboard('2026-12')` reported stored/effective `READY` and the notification exception surface.
 - `exportAllData` row counts for every tab were identical before and after all previews: **no write occurred**.
-- Source scan: no `MailApp`, `GmailApp`, `UrlFetchApp` or `ScriptApp`; no trigger installed (LIVE-09).
+- Source scan (at that time, before I6-09): no `MailApp`, `GmailApp`, `UrlFetchApp` or `ScriptApp`; no trigger installed (LIVE-09). The I6-09 module now confines `ScriptApp` to `TriggerInstaller.gs` (§5.5); no trigger is installed.
 - **Cleanup:** the temporary deployment was deleted; `list-deployments` shows only the pre-existing HEAD and versions 9 and 10; `projects.getContent` shows 17 files and no notification modules.
 
 ### 5.2 Isolated live recording
@@ -173,21 +199,94 @@ Each run wrote exactly one redacted `AuditLog` row (`NOTIFICATION_DRY_RUN`). The
 - The sandbox project and workbook remain for owner-UI cleanup; exact identifiers are kept outside Git with the sanitized evidence.
 - The accepted DEV project is unchanged: `projects.getContent` shows **17 files** and **no notification modules**; deployments are HEAD plus versions 9 and 10. No DEV RPC was called in this verification, so the DEV workbook was not touched.
 
-### 5.4 Real scheduled-trigger verification — NOT VERIFIED
+### 5.4 Real scheduled-trigger verification — BLOCKED (I6-09)
 
-A real time-driven invocation was **not observed**. INC-06 deliberately defines `dailyDispatcher_()` but installs no trigger; the source contains no `ScriptApp` reference and the Apps Script API has no trigger-creation endpoint. Adding a temporary installer or privileged helper is prohibited by the task and would violate the no-`ScriptApp` invariant.
+A real time-driven invocation was **not observed**. The I6-09 remediation now provides the private, owner-gated installer, but the owner's existing Apps Script setup cannot invoke it securely (§5.6). No trigger was installed in the sandbox, DEV or production, and no scheduled execution ran.
 
-What was verified instead: the entry point is private and absent from `google.script.run`; unit tests cover both the scheduled-owner path and the non-owner denial; no trigger was installed by any step; and no trigger exists in DEV or production. Completing this requirement needs an owner UI action in the isolated project: add a time-driven trigger for `dailyDispatcher_`, observe one execution and its `RunLog`/`AuditLog` evidence, then delete the trigger.
+What is verified instead:
 
-**Evidence:** sanitized JSON is at `/tmp/inc06-verify/inc06-isolated-evidence.json` (counts, reason codes and check results only — no token, `/exec` URL, project/workbook id, raw email or raw phone). The earlier read-only evidence is at `/tmp/inc06-live-evidence-final/inc06-live.json`.
+- `TriggerInstaller.gs` is the only module that references `ScriptApp`.
+- Both installer entry points and `dailyDispatcher_` are private, so they are absent from `google.script.run`, the editor Run menu and the trigger-function picker.
+- 24 automated tests cover installation, idempotency, authorization, environment/configuration refusals, handler and timezone correctness, safe/repeated removal, unrelated-trigger preservation, creation/inspection/removal failures and RPC isolation.
+- No deployment, startup hook or page load calls the installer.
+- No trigger exists in DEV or production; the accepted DEV project/workbook were not touched.
+
+Completing S4 requires the owner-controlled invocation setup in §5.6, followed by install → observe one execution → confirm `RunLog`/`AuditLog` evidence, unchanged `SendLog` and financial tabs, no email/SMS → remove the trigger → confirm no test trigger remains.
+
+### 5.5 I6-09 remediation — implemented
+
+`src/notifications/TriggerInstaller.gs` is the only application module permitted to reference `ScriptApp`.
+
+| Control | Implementation |
+|---|---|
+| Private entry points | `installDailyScheduler_()` and `removeDailyScheduler_()` keep the trailing underscore. There is no public twin and no RPC, menu or UI path. |
+| Authorization | Both call `requireOwner_()` (active **and** effective identity must equal `ADMIN_EMAIL`). The installer never uses `requireScheduledOwner_()`, which is trigger-only and effective-user-only. |
+| Approved environment | Installation requires `APP_ENV === 'DEV'` via `SCHEDULER_APPROVED_ENVIRONMENTS_`. `parseFoundationConfig_` still allowlists `DEV`/`PROD`; the scheduler allowlist is separately restricted. |
+| Configuration safety | Installation re-validates the same Settings/Script Property safety flags as the dry-run engine (`LIVE_SEND_ENABLED`, `EMAIL_ENABLED`, `SMS_ENABLED`, `FEE_AUTO_POST_ENABLED`, `DRY_RUN_DEFAULT`, `REQUIRE_RECONCILIATION_READY`, `OVERDUE_FEE_ONLY_ENABLED`). Any unsafe value refuses installation before `ScriptApp` is touched. |
+| Timezone | Uses the same precedence as the notification engine (`APP_TIME_ZONE` → `Settings.timezone` → script time zone) and refuses unless the resolved zone is exactly `America/New_York`. The builder calls `.inTimezone('America/New_York')`. |
+| Handler and cadence | `ScriptApp.newTrigger('dailyDispatcher_').timeBased().everyDays(1).atHour(9).inTimezone('America/New_York').create()`. The private handler is verified to exist before creation. |
+| Duplicate prevention | Any existing clock trigger for `dailyDispatcher_` is reported as `already_installed`; no second trigger is created. Pre-existing duplicates are reported and never multiplied. |
+| Conflict refusal | A non-clock trigger on the app handler refuses installation and is preserved. |
+| Removal | Deletes only triggers whose `getHandlerFunction()` is `dailyDispatcher_`; unrelated handlers are never touched. Removal is idempotent and remains available in any environment so an accidental trigger can always be deactivated. |
+| Logging | Stackdriver `Logger` records install/no-op/removal outcomes and sanitized failure text. The installer writes no workbook row. |
+| Failure handling | Trigger inspection, creation and deletion failures are logged and re-thrown as sanitized errors; no partial trigger is left by a failed create. |
+| Scope | `src/appsscript.json` adds only `https://www.googleapis.com/auth/script.scriptapp`. `executionApi` is deliberately not enabled in the committed manifest. |
+
+**Known limitation:** the Apps Script `Trigger` object exposes the handler and event type but not the cadence, hour or timezone. An existing clock trigger for `dailyDispatcher_` is therefore treated as the intended scheduler; the installer cannot distinguish an owner-modified schedule. The report records this rather than deleting or recreating a trigger it cannot inspect.
+
+### 5.6 Installation invocation gate — BLOCKED
+
+The task required verifying that the owner's existing `clasp run` setup can securely invoke the private installer before installing anything. It cannot.
+
+| Check | Result |
+|---|---|
+| Existing sandbox GCP association | `projects.get` returns no `parentId`: the script is not associated with a standard GCP project. |
+| `clasp run getHealth` (dev mode) | Fails: `server error occurred while reading from storage. Error code NOT_FOUND`. |
+| `clasp run getHealth --nondev` | Fails with the same `NOT_FOUND` error. |
+| clasp OAuth token | Has `script.projects`, `script.deployments`, `script.webapp.deploy`, `cloud-platform` and `service.management`; it does **not** have `script.scriptapp`. |
+| API executable deployment | The sandbox has only the HEAD deployment; no API-executable or versioned deployment exists. |
+| Apps Script API surface | The discovery document exposes no trigger method and no way to associate an existing script with a GCP project. `scripts.run` requires an associated project and an API-executable deployment. |
+| Editor/trigger UI | Functions with a trailing underscore are excluded from the editor Run menu and the trigger-function picker. The owner cannot invoke the installer from either UI. |
+| Committed manifest | `executionApi` is not enabled; enabling it would expand the invocation surface and is not part of this remediation. |
+
+**Conclusion.** There is no secure invocation path in the owner's existing setup. A public wrapper, a temporary public installer RPC, or an unauthenticated administrative endpoint would each violate the task's prohibition, so none was added. No trigger was installed, no installation was attempted, and the automated tests are the only verification of the installer.
+
+**Additional prerequisite beyond a GCP project.** The new `script.scriptapp` scope requires owner consent. A bearer-token `/exec` call cannot supply that consent, and a new scope requires reauthorization even on an already-authorized project. In addition, `Session.getActiveUser().getEmail()` must be confirmed to return the owner in the chosen execution context. If it returns blank, `requireOwner_()` correctly refuses the install; the gate must not be weakened to work around it.
+
+**Completion prerequisites (owner-controlled, in order):**
+
+1. Create or select a standard GCP project and associate the disposable sandbox with it through the Apps Script editor's Project Settings (owner UI).
+2. Enable the Apps Script API and create a Desktop OAuth client for the verification login.
+3. In a **temporary, uncommitted** verification manifest, set `executionApi.access` to `MYSELF`, push, and create an API-executable deployment.
+4. Log in with the project-scoped OAuth client, run `installDailyScheduler_()` once, and confirm both active and effective identity resolve to `ADMIN_EMAIL`.
+5. Observe one real time-driven execution; confirm `DRY_RUN_COMPLETE`, one `RunLog`/`AuditLog` pair, unchanged `SendLog`/financial tabs, and no email/SMS.
+6. Run `removeDailyScheduler_()`, confirm no test trigger remains, restore the sandbox content, and delete the verification deployment.
+
+Until those steps are performed and approved, S4 remains **BLOCKED**, not merely unverified.
+
+### 5.7 Live verification status and integrity
+
+- The sandbox project content is unchanged: **23 files**, no `TriggerInstaller.gs`, and only the pre-existing HEAD deployment. No push, deployment, trigger install or workbook write was performed during the I6-09 gate check.
+- `TriggerInstaller.gs` was not pushed to the sandbox because pushing the new `script.scriptapp` scope would require owner reauthorization and would change the environment under test.
+- The accepted DEV project/workbook were not called or changed.
+- No trigger exists in the sandbox, DEV or production; no scheduled execution was observed.
+- Automated evidence: **424 Node + 15 Python tests** pass; the security scan passes over 106 files with protected fixtures unchanged.
+
+**Evidence files (sanitized; outside Git):**
+
+- `/tmp/inc06-i609-invocation-gate.json` — invocation-gate checks, no identifiers or credentials.
+- `/tmp/inc06-verify/inc06-isolated-evidence.json` — earlier isolated dry-run evidence.
+- `/tmp/inc06-live-evidence-final/inc06-live.json` — earlier read-only DEV evidence.
 
 ---
 
 ## 6. Safety and configuration
 
-- No `MailApp`, `GmailApp`, `UrlFetchApp`, Twilio or `ScriptApp` reference exists in application source.
-- No trigger is installed; `dailyDispatcher_()` is defined but dormant.
-- The trigger-safe entry point is deliberately **private** (trailing underscore) so it is not exposed through `google.script.run`. This is a small deviation from the plan's `dailyDispatcher()` name; it preserves the foundation invariant that every public endpoint uses the strict active-and-effective owner gate. A future installer must reference the private global after INC-07 confirms trigger support, or promote it only after a separate security review.
+- No `MailApp`, `GmailApp`, `UrlFetchApp` or Twilio reference exists in application source. `ScriptApp` is confined to `TriggerInstaller.gs`; no decision, delivery, evidence or financial path references it.
+- No trigger is installed; `dailyDispatcher_()` is defined but dormant and `installDailyScheduler_()` is never called by deployment, startup, page load or RPC.
+- The trigger-safe entry point and both installer helpers are deliberately **private** (trailing underscore) so they are not exposed through `google.script.run`, the editor Run menu or the trigger picker. This preserves the foundation invariant that every public endpoint uses the strict active-and-effective owner gate.
+- The installer requires the strict active-and-effective owner gate, `APP_ENV === 'DEV'`, the dry-run safety flags and the approved `America/New_York` timezone. Removal also requires the owner and deletes only the application's own handler.
+- `src/appsscript.json` adds only `script.scriptapp`; no mail, SMS, URL Fetch, Drive-wide or API-execution scope exists.
 - `LIVE_SEND_ENABLED`, `EMAIL_ENABLED`, `SMS_ENABLED` and `FEE_AUTO_POST_ENABLED` must be absent or exactly `false` in both Script Properties and Settings. A true/malformed value refuses the run.
 - `DRY_RUN_DEFAULT` must be absent or `true`; `REQUIRE_RECONCILIATION_READY` must be absent or `true`; `OVERDUE_FEE_ONLY_ENABLED` must be absent or `false`.
 - Dry-run evidence writes `RunLog` and `AuditLog` only. No `SendLog`, `Charges`, `Payments`, `Allocations`, `Reconciliation`, `Holds` or `Templates` row is written.
@@ -205,12 +304,13 @@ What was verified instead: the entry point is private and absent from `google.sc
 | I6-02 | Live recording (LIVE-07/08) was not performed against the baseline DEV workbook under PD-15. | **Resolved for the isolated environment:** five recorded dry runs, idempotent repeat, forced run, no-workflow run and a failed-config run were recorded on a disposable synthetic workbook. The baseline DEV workbook was still not written. |
 | I6-03 | Immutable Apps Script versions 15 and 16 remain after the temporary DEV deployments were deleted, and versions 3–5 remain in the isolated sandbox. | Owner-UI cleanup only; no deployment points to them and no workbook data is stored. |
 | I6-06 | Concurrent recorded dry runs produced duplicate `RunLog`/`AuditLog` rows. | **Fixed** in `86448fe` and `16bcd16`; live retest produced one evidence pair and `already_recorded` for the second caller. |
-| I6-07 | A real time-driven trigger invocation was not observed. | **NOT VERIFIED.** No trigger installer exists by design, `ScriptApp` is absent, and the API has no trigger endpoint. Owner UI action is required to complete this item. |
+| I6-07 | A real time-driven trigger invocation was not observed. | **BLOCKED — NOT VERIFIED.** The private owner-gated installer is implemented and automated-tested, but the owner's existing setup cannot invoke it securely (§5.6). No trigger was installed. |
 | I6-08 | The sandbox `Settings.LIVE_SEND_ENABLED` value was temporarily set to `true` to prove fail-closed refusal, then restored from the fixture. | Documented intentional mutation; final export shows the synthetic `false` value and a successful preview. |
+| I6-09 | The Apps Script trigger editor does not list `dailyDispatcher_` in its function picker, so an owner UI trigger cannot be created. | **REMEDIATION IMPLEMENTED (`9f7a9f7`); LIVE INVOCATION BLOCKED.** `TriggerInstaller.gs` adds private, strict-owner-gated install/remove functions with duplicate detection, environment/configuration/timezone gates and a minimal `script.scriptapp` scope. 24 tests pass. The existing project has no GCP association and `clasp run` is unavailable (§5.6), so no trigger was installed. |
 | I6-04 | The fixture's dashboard shows `NOTIFICATION_MISSED` because no dry-run evidence is recorded for historical schedule dates. | Intended behavior; it proves the exception surface and never backfills or sends. |
 | I6-05 | The `ExpectedRuns` suppression count includes every non-send channel row (inactive, channel, balance and duplicate reasons). | Implemented consistently with the oracle; documented in the report. |
 
-No functional defect remains in INC-06 behavior; no fixture, balance oracle or prior-increment assertion was changed. Test files were extended only by adding the notification source files to the dashboard runtime and appending new UI/notification cases.
+No functional defect remains in INC-06 behavior; no fixture, balance oracle or prior-increment assertion was changed. Test files were extended only by adding the notification source files to the runtime, appending new UI/notification cases, and adding `tests/trigger-installer.test.mjs` for I6-09.
 
 ---
 
@@ -230,9 +330,9 @@ No functional defect remains in INC-06 behavior; no fixture, balance oracle or p
 | PRE-10 — backup folder | **Implementation present; folder not configured.** |
 | D2 — no $150 policy in DEV | **Open** from INC-04; INC-06 does not create one or post fees. |
 | PD-15 — disposable workbook evidence write | **Resolved for isolated evidence:** five dry runs and one failed run recorded on a disposable synthetic workbook; the baseline DEV workbook was untouched. Production dry-run evidence still needs owner approval. |
-| S4 — real scheduled-trigger invocation | **NOT VERIFIED.** No trigger was installed; completing it needs an owner UI action in the isolated project. |
+| S4 — real scheduled-trigger invocation | **BLOCKED — NOT VERIFIED.** The private owner-gated installer is implemented and automated-tested (§5.5), but the owner's existing setup cannot invoke it securely: no GCP association, `clasp run` fails, private functions are hidden from the UI, and the new scope requires owner consent (§5.6). No trigger exists in the sandbox, DEV or production. |
 | Concurrency evidence | **Resolved** by `16bcd16` and a live two-session retest. |
 
-**Final technical recommendation:** INC-06 is technically acceptable for its authorized DRY_RUN scope: the oracle, balances, evidence, idempotency, concurrency and UI gates pass in isolation, and no send/provider/financial path exists. The one unmet verification item is a real scheduled-trigger invocation (S4), which needs an owner UI action; PRE-01, PRE-04, PRE-05, PRE-08, PRE-09 and D2 remain open before live delivery. **Do not merge PR #3 or start INC-07 without explicit owner authorization.**
+**Final technical recommendation:** INC-06 is technically acceptable for its authorized DRY_RUN scope: the oracle, balances, evidence, idempotency, concurrency and UI gates pass in isolation, and no send/provider/financial path exists. The I6-09 installer is implemented, scope-minimal and covered by 24 automated tests, but the one unmet verification item — a real scheduled-trigger invocation (S4) — is **BLOCKED** because the owner's existing setup cannot securely invoke the private installer. The prerequisites are owner-controlled GCP/OAuth/API-executable setup plus confirmation that the strict active-and-effective owner gate resolves correctly in that execution context (§5.6). Do **not** weaken `requireOwner_()`, add a public wrapper, or enable `executionApi` in the committed manifest to work around the gate. PRE-01, PRE-04, PRE-05, PRE-08, PRE-09 and D2 remain open before live delivery. **Do not merge PR #3, do not install the trigger, and do not start INC-07 without explicit owner authorization.**
 
 **Stop point:** INC-07 (email adapter) has not been started. No production deployment, live send, trigger or fee posting exists.

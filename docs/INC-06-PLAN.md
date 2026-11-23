@@ -1,7 +1,8 @@
 # INC-06 Implementation Plan — Scheduled Reminder Decision Engine (Dry Run)
 
 **Baseline:** accepted `main` at `893e905` (INC-00 through INC-05 technically accepted)  
-**Status:** **IMPLEMENTED AND ISOLATED-LIVE VERIFIED — DRY RUN ONLY** (2026-11-22; real scheduled-trigger invocation NOT VERIFIED)  
+**Status:** **IMPLEMENTED AND ISOLATED-LIVE VERIFIED — DRY RUN ONLY** (2026-11-22)  
+**I6-09 remediation (2026-11-22):** a private, strict-owner-gated `TriggerInstaller.gs` is implemented and automated-tested. A live scheduled-trigger invocation remains **BLOCKED** because the existing project has no GCP association and `clasp run` is unavailable; no trigger is installed. See [`INC-06-REPORT.md`](INC-06-REPORT.md) §5.5–§5.6.
 **Scope:** one landlord, approximately 50 tenants, existing Google Apps Script + Google Sheets architecture  
 **Authoritative inputs:** [`01-PRD.md`](01-PRD.md), [`02-ARCHITECTURE.md`](02-ARCHITECTURE.md), [`03-IMPLEMENTATION-PLAN.md`](03-IMPLEMENTATION-PLAN.md), [`READINESS-CHECKLIST.md`](READINESS-CHECKLIST.md), [`INC-04-REPORT.md`](INC-04-REPORT.md), [`INC-05-REPORT.md`](INC-05-REPORT.md)
 
@@ -99,7 +100,7 @@ No schema change is required for the recommended design. Existing tabs already c
 - New global names must be added to `eslint.config.mjs`.
 - The security scan scans docs too: use only `.test` addresses and reserved `555-01xx` numbers in examples.
 - `APP_VERSION_` and `package.json` move to `0.0.0-inc06` only when implementation starts.
-- The test runtime already bans `MailApp`, `GmailApp`, `UrlFetchApp`, `SpreadsheetApp`, `ScriptApp` and `DriveApp`; INC-06 must remain compatible with that ban.
+- The test runtime bans `MailApp`, `GmailApp`, `UrlFetchApp`, `SpreadsheetApp`, `ScriptApp` and `DriveApp` for ordinary paths; `ScriptApp` is injected only in the dedicated trigger-installer tests. INC-06 must remain compatible with that boundary.
 
 ---
 
@@ -759,9 +760,11 @@ Fail-closed principle: when the engine cannot prove eligibility, it does not pro
 
 ### 13.2 No provider or trigger access
 
-- Application source under `src/` must not reference `MailApp`, `GmailApp`, `UrlFetchApp`, `ScriptApp` or Twilio.
-- No trigger is installed. The future `dailyDispatcher()` entry point is defined but dormant.
-- Tests use in-memory fakes for the reservation state machine; they never call a network.
+> **I6-09 amendment (2026-11-22).** The owner approved a private, owner-gated installer, so the `ScriptApp` invariant is re-scoped: `ScriptApp` is permitted **only** in `src/notifications/TriggerInstaller.gs`. It remains forbidden in every decision, delivery, evidence, financial and UI path. No trigger is installed. See [`INC-06-REPORT.md`](INC-06-REPORT.md) §5.5–§5.6.
+
+- Application source under `src/` must not reference `MailApp`, `GmailApp`, `UrlFetchApp`, Twilio or `ScriptApp` outside the approved trigger-management module.
+- No trigger is installed. The private `dailyDispatcher_()` entry point and both private installer helpers are defined but dormant.
+- Tests use in-memory fakes for the reservation state machine and the trigger service; they never call a network.
 - The security scan and test runtime enforce these constraints.
 
 ### 13.3 Locking and concurrency

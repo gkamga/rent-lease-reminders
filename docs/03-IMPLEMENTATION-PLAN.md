@@ -158,7 +158,7 @@ The following inputs are **required from the landlord or operator**. Missing inp
 
 **Depends on:** INC-04 and INC-05. **Implements:** FR-10–13, FR-15, AT-01, AT-09–11 (logic only).
 
-**Status (2026-11-22):** Implemented in **DRY_RUN** mode and read-only live-verified; see [`INC-06-REPORT.md`](INC-06-REPORT.md). The decision engine, templates, idempotency and reservation primitives exist, but no provider adapter is wired, no trigger is installed and no message can be sent. INC-07 has not started.
+**Status (2026-11-22):** Implemented in **DRY_RUN** mode and read-only live-verified; see [`INC-06-REPORT.md`](INC-06-REPORT.md). The decision engine, templates, idempotency and reservation primitives exist, but no provider adapter is wired and no message can be sent. The I6-09 private, owner-gated trigger installer is implemented and automated-tested; a real trigger invocation is **BLOCKED** because the existing project has no GCP association and `clasp run` is unavailable, and no trigger is installed. INC-07 has not started.
 
 **Build tasks**
 
