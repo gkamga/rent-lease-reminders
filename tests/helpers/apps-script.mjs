@@ -11,7 +11,10 @@ export const sourceFiles = ['src/config/Config.gs', 'src/security/Auth.gs', 'src
   'src/notifications/Calendar.gs', 'src/notifications/Settings.gs',
   'src/notifications/Templates.gs', 'src/notifications/Idempotency.gs',
   'src/notifications/Eligibility.gs', 'src/notifications/Dispatcher.gs',
-  'src/notifications/TriggerInstaller.gs'];
+  'src/notifications/TriggerInstaller.gs',
+  'src/notifications/EmailSettings.gs', 'src/notifications/EmailAdapter.gs',
+  'src/notifications/EmailPlanner.gs', 'src/notifications/EmailDispatcher.gs',
+  'src/notifications/EmailTesting.gs'];
 export const owner = 'owner@foundation.test';
 
 export function runtime({ properties = {}, active = owner, effective = owner, identityError = false } = {}) {

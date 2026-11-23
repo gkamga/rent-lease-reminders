@@ -33,6 +33,7 @@ for (const environment of ['DEV', 'PROD']) {
     assert.deepEqual(plain(context.getHealth()), {
       status: 'OK', version: pkg.version, environment,
       dryRun: true, liveSendEnabled: false, emailEnabled: false, smsEnabled: false,
+      deliveryMode: 'DISABLED',
     });
     assert.deepEqual(calls.privileged, []);
   });

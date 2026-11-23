@@ -85,8 +85,17 @@ function evaluateSendStateTransition_(from, to) {
     allowed = true;
   } else if (source === 'RESERVED' && target === 'SUBMITTING') {
     allowed = true;
+  } else if (source === 'RESERVED' && target === 'FAILED') {
+    // Recovery sweep: no provider call is known to have occurred.
+    allowed = true;
   } else if (source === 'SUBMITTING' &&
       (target === 'ACCEPTED' || target === 'FAILED' || target === 'UNKNOWN_REVIEW')) {
+    allowed = true;
+  } else if (source === 'FAILED' && target === 'RESERVED') {
+    // Explicit owner-authorized retry only; never automatic.
+    allowed = true;
+  } else if (source === 'UNKNOWN_REVIEW' && (target === 'ACCEPTED' || target === 'FAILED')) {
+    // Owner resolution with recorded evidence only.
     allowed = true;
   } else if (source === 'ACCEPTED' && (target === 'DELIVERED' || target === 'UNDELIVERED')) {
     allowed = true;
@@ -162,6 +171,14 @@ function planReservation_(existingRows, eventKey, runId, noticeType, tenantId, l
  */
 function reserveNotificationEvent_(payload) {
   requireOwner_();
+  return reserveNotificationEventInternal_(payload);
+}
+
+/**
+ * Gate-free reservation used by the trigger path, whose caller applies
+ * requireScheduledOwner_ first. Never public.
+ */
+function reserveNotificationEventInternal_(payload) {
   payload = payload || {};
   if (!isValidEventKey_(payload.event_key)) {
     return { success: false, errors: ['event_key is not a canonical notification key.'] };
@@ -171,7 +188,8 @@ function reserveNotificationEvent_(payload) {
     var plan = planReservation_(
       rows, payload.event_key, payload.run_id, payload.notice_type, payload.tenant_id,
       payload.lease_id, payload.rent_period, payload.channel, payload.recipient_masked,
-      payload.amount_snapshot_cents, payload.template_version, currentActor_(), ledgerNowIso_()
+      payload.amount_snapshot_cents, payload.template_version,
+      payload.actor || currentActor_(), ledgerNowIso_()
     );
     if (!plan.reserved) {
       return {
@@ -182,7 +200,8 @@ function reserveNotificationEvent_(payload) {
     appendRows_('SendLog', [plan.row]);
     appendAuditEntriesUnderLock_([buildAuditEntry_(
       'NOTIFICATION_EVENT_RESERVED', 'SEND_EVENT', payload.event_key,
-      null, JSON.stringify(plan.row), 'Reserved delivery attempt'
+      null, JSON.stringify(plan.row), 'Reserved delivery attempt',
+      payload.actor || undefined
     )]);
     return { success: true, reserved: true, event_key: payload.event_key, row: plan.row, errors: [] };
   });
@@ -191,6 +210,11 @@ function reserveNotificationEvent_(payload) {
 /** Locked RESERVED -> SUBMITTING transition. Never called by a dry run. */
 function beginNotificationSubmission_(eventKey) {
   requireOwner_();
+  return beginNotificationSubmissionInternal_(eventKey);
+}
+
+/** Gate-free RESERVED -> SUBMITTING transition for the scheduled path. */
+function beginNotificationSubmissionInternal_(eventKey) {
   if (!isValidEventKey_(eventKey)) {
     return { success: false, errors: ['event_key is not a canonical notification key.'] };
   }
@@ -222,6 +246,11 @@ function beginNotificationSubmission_(eventKey) {
  */
 function finalizeNotificationEvent_(eventKey, outcome, providerId, errorCode) {
   requireOwner_();
+  return finalizeNotificationEventInternal_(eventKey, outcome, providerId, errorCode);
+}
+
+/** Gate-free SUBMITTING -> terminal transition for the scheduled path. */
+function finalizeNotificationEventInternal_(eventKey, outcome, providerId, errorCode) {
   if (!isValidEventKey_(eventKey)) {
     return { success: false, errors: ['event_key is not a canonical notification key.'] };
   }
@@ -264,4 +293,99 @@ function findSendLogRow_(eventKey) {
     if (String(rows[i].event_key || '') === eventKey) {return rows[i];}
   }
   return null;
+}
+
+// ---------------------------------------------------------------------------
+// INC-07 owner recovery and stale-attempt classification (additive)
+// ---------------------------------------------------------------------------
+
+/**
+ * One explicit owner transition under lock, with the expected source status
+ * enforced. Used for FAILED -> RESERVED retry and UNKNOWN_REVIEW resolution.
+ * Caller must already have applied requireOwner_.
+ */
+function applySendLogOwnerTransition_(eventKey, expectedFrom, targetStatus, auditAction,
+  auditDetail, errorCode) {
+  if (!isValidEventKey_(eventKey)) {
+    return { success: false, errors: ['event_key is not a canonical notification key.'] };
+  }
+  return withLock_(function () {
+    var row = findSendLogRow_(eventKey);
+    if (!row) { return { success: false, errors: ['SendLog key not found.'], event_key: eventKey }; }
+    var from = String(row.status || '').toUpperCase();
+    var expected = String(expectedFrom || '').toUpperCase();
+    if (from !== expected) {
+      return {
+        success: false, event_key: eventKey,
+        errors: ['Only a ' + expected + ' event can be changed here; current status is ' + from + '.'],
+      };
+    }
+    var transition = evaluateSendStateTransition_(from, targetStatus);
+    if (!transition.allowed) {
+      return {
+        success: false, event_key: eventKey,
+        errors: ['Transition ' + from + ' -> ' + targetStatus + ' is not permitted.'],
+      };
+    }
+    var before = redactSendLogRowForEvidence_(row);
+    row.status = String(targetStatus).toUpperCase();
+    if (errorCode !== undefined) { row.error_code = errorCode || ''; }
+    row.updated_at = ledgerNowIso_();
+    updateRowByKey_('SendLog', 'event_key', eventKey, row);
+    appendAuditEntriesUnderLock_([buildAuditEntry_(
+      auditAction || 'EMAIL_OWNER_TRANSITION', 'SEND_EVENT', eventKey,
+      JSON.stringify(before), JSON.stringify(redactSendLogRowForEvidence_(row)),
+      auditDetail || ''
+    )]);
+    return { success: true, event_key: eventKey, status: row.status, errors: [] };
+  });
+}
+
+/** SendLog evidence never carries an unmasked recipient. */
+function redactSendLogRowForEvidence_(row) {
+  return {
+    event_key: row.event_key || '',
+    run_id: row.run_id || '',
+    notice_type: row.notice_type || '',
+    tenant_id: row.tenant_id || '',
+    lease_id: row.lease_id || '',
+    rent_period: row.rent_period || '',
+    channel: row.channel || '',
+    recipient_masked: row.recipient_masked || '',
+    amount_snapshot_cents: row.amount_snapshot_cents,
+    template_version: row.template_version || '',
+    status: row.status || '',
+    provider_id: row.provider_id || '',
+    error_code: row.error_code || '',
+    attempted_at: row.attempted_at || '',
+    updated_at: row.updated_at || '',
+  };
+}
+
+/**
+ * Classify one SendLog row for the stale-attempt sweep.
+ * RESERVED -> FAILED (no submission recorded); SUBMITTING -> UNKNOWN_REVIEW.
+ */
+function classifyStaleEmailAttempt_(row, nowMs, thresholdMs) {
+  var status = String(row && row.status !== undefined ? row.status : '').trim().toUpperCase();
+  if (status !== 'RESERVED' && status !== 'SUBMITTING') {
+    return { stale: false, status: status, targetStatus: '', reasonCode: '' };
+  }
+  var stamp = row.updated_at || row.attempted_at;
+  var epoch = timestampToEpochMs_(stamp);
+  var age = isFinite(epoch) ? nowMs - epoch : Infinity;
+  var threshold = isFinite(thresholdMs) ? thresholdMs : EMAIL_STALE_ATTEMPT_MS_;
+  if (age <= threshold) {
+    return { stale: false, status: status, targetStatus: '', reasonCode: '' };
+  }
+  if (status === 'RESERVED') {
+    return {
+      stale: true, status: status, targetStatus: 'FAILED',
+      reasonCode: 'ABANDONED_BEFORE_SUBMISSION',
+    };
+  }
+  return {
+    stale: true, status: status, targetStatus: 'UNKNOWN_REVIEW',
+    reasonCode: 'SUBMISSION_OUTCOME_UNKNOWN',
+  };
 }

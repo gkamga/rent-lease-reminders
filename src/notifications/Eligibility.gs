@@ -922,8 +922,8 @@ function buildNotificationPreview_(data, runDate, options) {
     };
   }
 
-  var settings = buildNotificationSettings_(
-    data.Settings || [], options.scriptProperties || {}
+  var settings = buildNotificationSettingsForMode_(
+    data.Settings || [], options.scriptProperties || {}, data.Tenants || []
   );
   if (!settings.ok) {
     return {

@@ -38,6 +38,32 @@ Alternatively use **Deploy → New deployment → Web app** in the Apps Script e
 
 Local tests exercise both public endpoints with fake identities/configuration and fakes that fail on any Sheet/mail/SMS/trigger/Drive access. They do not establish Google-hosted access control. Record real owner/signed-out/second-account evidence in the readiness record before production. Those external checks remain pending.
 
+## INC-07 email scope and readiness gate (not activated)
+
+INC-07 implementation is committed, was isolated-live verified read-only, and delivered one owner-authorized TEST message in the disposable sandbox on 2026-11-23. **No DEV or PROD deployment, no production trigger and no production email send exists.** The sandbox was restored to `DISABLED` with the kill switch active. A temporary, owner-only versioned deployment in the synthetic sandbox was used for verification and then deleted; its `/exec` returns 404.
+
+The manifest requests exactly one new runtime scope: `https://www.googleapis.com/auth/script.send_mail`. It was consented to in the disposable sandbox only. Before any authorized send in DEV or PROD the owner must:
+
+1. Review the consent screen showing permission to send email as the owner.
+2. Reauthorize the DEV/PROD project after the manifest push.
+3. Confirm `EMAIL_SEND_MODE=DISABLED` and `EMAIL_KILL_SWITCH=false` remain the committed state.
+4. Confirm no production trigger is installed and `getHealth().deliveryMode` reports `DISABLED`.
+
+A time-driven trigger installed before reauthorization may fail; after reauthorization, verify any trigger with a manually authorized run before relying on a schedule. Do not install a production trigger during INC-07.
+
+**Read-only live acceptance gate (separate authorization required):**
+
+| Check | Pass condition |
+|---|---|
+| Health | `deliveryMode=DISABLED`, `emailEnabled=false`, `smsEnabled=false`, dry run true |
+| Manifest | Exactly the accepted scopes plus `script.send_mail`; `members: []`; `access=MYSELF`; no `executionApi` |
+| Workbook | `SendLog` row count and financial tabs unchanged |
+| Trigger | None installed; no scheduler evidence |
+| Delivery panel | Mode badge `DISABLED`; no TEST/LIVE controls active; no raw addresses |
+| Mail | No provider call or message exists |
+
+Any real TEST-mode email remains blocked until a separate owner authorization names the testers, notice types, maximum messages and time window (ELIVE-01–ELIVE-12 in the plan). LIVE remains blocked by PRE-02/03/05/06/08/09, the legal/consent review and the GCP/OAuth scheduling prerequisite.
+
 ## PROD and rollback
 
 PROD has a distinct project/workbook and properties with `APP_ENV=PROD`; all delivery flags remain disabled. `npm run clasp:prod -- <command>` selects its local config. Do not deploy PROD during INC-00. Production cutover requires later increments and PRE approvals.

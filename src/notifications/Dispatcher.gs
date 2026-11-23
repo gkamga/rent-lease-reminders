@@ -472,6 +472,11 @@ function getNotificationScheduleStatus(runDate) {
  */
 function dailyDispatcher_() {
   requireScheduledOwner_();
+  // INC-07: LIVE is dispatched only from this scheduled entry point. TEST and
+  // DISABLED keep the INC-06 dry-run behavior and never send automatically.
+  if (resolveEmailMode_(readEmailScriptProperties_()) === EMAIL_MODE_LIVE_) {
+    return runEmailDispatchForDate_('', 'SCHEDULED');
+  }
   var data = readLedgerSnapshot_();
   var sources = notificationTimezoneSources_(data);
   var resolved = resolveNotificationRunDate_('', sources.timeZone);

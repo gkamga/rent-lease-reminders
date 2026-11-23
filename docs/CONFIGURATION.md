@@ -51,6 +51,43 @@ The notification engine reads the workbook `Settings` tab once per preview and n
 
 INC-06 has no enable flag. It never posts a fee and never sends email/SMS. Trigger installation is managed only by the private, owner-gated `src/notifications/TriggerInstaller.gs`; no trigger is installed by deployment, startup, page load or a web RPC. `dailyDispatcher_` and both installer helpers are private and are not reachable through `google.script.run` or the editor's function picker. Installation requires `APP_ENV=DEV`, the dry-run safety flags below and an approved `America/New_York` timezone, and adds only the `script.scriptapp` scope. The standard `clasp run`/API path is unavailable without owner-controlled GCP/OAuth setup. The isolated sandbox S4 run used a temporary owner-gated runner that was deleted after verification, and no trigger is currently installed.
 
+## Email delivery settings (INC-07, implemented; not activated)
+
+INC-07 implements the email gate, passed isolated read-only live verification, and delivered one owner-authorized TEST message in the disposable sandbox on 2026-11-23. It does **not** activate email elsewhere. The committed examples keep `EMAIL_SEND_MODE=DISABLED`; no TEST or LIVE mode is configured in the repository, and the sandbox was returned to `DISABLED` with the kill switch active. Any further real send requires a new owner authorization and, for LIVE, PRE-06 and PRE-09.
+
+**Mode matrix (enforced in code):**
+
+| `APP_ENV` | `EMAIL_SEND_MODE` | Allowed | Scheduled trigger | Owner TEST RPC | Live retry/resolve |
+|---|---|---|---|---|---|
+| `DEV` | `DISABLED` | Yes | Dry run | No | No |
+| `DEV` | `TEST` | Yes | Dry run only | Yes, allowlist only | Verification only |
+| `DEV` | `LIVE` | **No** | Refused | No | No |
+| `PROD` | `DISABLED` | Yes | Dry run | No | No |
+| `PROD` | `TEST` | **No** | Refused | No | No |
+| `PROD` | `LIVE` | Only after external approvals | LIVE dispatch | No | Yes |
+
+Every mode also requires exact flag consistency. `DISABLED` requires `EMAIL_ENABLED=false`, `LIVE_SEND_ENABLED=false`, `DRY_RUN_DEFAULT=true`; `TEST` requires `EMAIL_ENABLED=true`, `LIVE_SEND_ENABLED=false`, `DRY_RUN_DEFAULT=true`; `LIVE` requires `EMAIL_ENABLED=true`, `LIVE_SEND_ENABLED=true`, `DRY_RUN_DEFAULT=false`. `SMS_ENABLED` and `FEE_AUTO_POST_ENABLED` must always be `false`; `REQUIRE_RECONCILIATION_READY` must be true/absent; `OVERDUE_FEE_ONLY_ENABLED` must be false/absent. A conflict between Script Properties and the `Settings` tab fails closed.
+
+| Key | Accepted values | Purpose |
+|---|---|---|
+| `EMAIL_SEND_MODE` | `DISABLED`, `TEST`, `LIVE`; absent = `DISABLED` | Authoritative email mode. |
+| `EMAIL_KILL_SWITCH` | `false`; `true` stops email immediately | Emergency stop; checked before every submission and alert. |
+| `EMAIL_FROM_NAME` | Approved single-line display name, ≤100 chars | Sender name (TEST/LIVE). |
+| `EMAIL_REPLY_TO` | Strict email address; defaults to `ADMIN_EMAIL` | Reply-to. |
+| `EMAIL_ALERT_RECIPIENT` | Strict email address; defaults to `ADMIN_EMAIL` | Aggregated operational alerts. |
+| `EMAIL_TEST_RECIPIENTS` | 1–3 comma-separated strict addresses (TEST only) | Sole TEST destinations; must not match any tenant contact. |
+| `EMAIL_TEST_MAX_PER_DAY` | Integer 1–5; default 5 | Test send cap. |
+| `EMAIL_MIN_QUOTA_RESERVE` | Integer ≥2; default 2 | Recipients held back for alerts. |
+| `EMAIL_MAX_RECIPIENTS_PER_RUN` | Integer 1–50; default 50 | Batch cap; overflow is held, not sent. |
+| `EMAIL_RUN_TIME_BUDGET_MS` | 60000–300000; default 240000 | Reservation cutoff. |
+| `EMAIL_SEND_WINDOW_START` / `_END` | `HH:MM` local; start < end | LIVE send window (PRE-08). |
+| `EMAIL_SENDER_APPROVED_BY` / `EMAIL_COPY_APPROVED_BY` | Non-empty owner-approved identifier | PRE-06/PRE-09 evidence for LIVE. |
+| `EMAIL_PILOT_TENANT_IDS` | 0–5 comma-separated `T-###` | Optional first-live-cycle pilot. |
+
+**Scope change:** `src/appsscript.json` now includes exactly one additional scope, `https://www.googleapis.com/auth/script.send_mail`. No Gmail, URL Fetch, Twilio or API-execution scope is present. The disposable sandbox project was reauthorized for this scope and used it for one authorized TEST message; the accepted DEV and PROD projects have **not** been reauthorized, so any real send there still requires an owner browser consent.
+
+**Kill switch:** set `EMAIL_KILL_SWITCH=true` in Script Properties. The next run records `BLOCKED_KILL_SWITCH`, submits nothing (including the owner alert) and the UI shows a persistent banner. No redeploy is needed. Only `false` is safe; any other value fails configuration validation.
+
 ## Future inventory (not read by this skeleton)
 
 Do not create provider credentials for INC-00.
