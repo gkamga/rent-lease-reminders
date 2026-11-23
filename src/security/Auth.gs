@@ -30,3 +30,26 @@ function currentActor_() {
   }
   return 'webapp';
 }
+
+/**
+ * Owner gate for a time-driven trigger, which has an effective user but no
+ * active user. This must never be used by a web RPC: it cannot prove caller
+ * identity for an execute-as-owner deployment.
+ */
+function requireScheduledOwner_() {
+  let properties;
+  let effectiveEmail;
+  try {
+    properties = PropertiesService.getScriptProperties().getProperties();
+    effectiveEmail = Session.getEffectiveUser().getEmail().trim().toLowerCase();
+  } catch {
+    throw new Error('Access denied.');
+  }
+
+  const admin = String(properties.ADMIN_EMAIL || '').trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(admin)
+      || !effectiveEmail || effectiveEmail !== admin) {
+    throw new Error('Access denied.');
+  }
+  return parseFoundationConfig_(properties);
+}

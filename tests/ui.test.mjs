@@ -944,6 +944,220 @@ test('INC-05: a failed dashboard load shows an error state instead of a blank pa
   assert.equal(document.getElementById('dash-loading').style.display, 'none');
 });
 
+/** Minimal INC-06 notification preview used by the Notifications page tests. */
+function notificationFixture(overrides = {}) {
+  return {
+    success: true,
+    mode: 'DRY_RUN',
+    run_date: '2026-12-06',
+    property_time_zone: 'America/New_York',
+    generated_at: '2026-12-06T08:30:00-05:00',
+    settings: { require_ready: true, fee_only_enabled: false, run_window_local: '09:00' },
+    due_types: ['OVERDUE_RENT'],
+    workflows: {
+      OVERDUE_RENT: {
+        due: true, target_period: '2026-12',
+        stored_readiness: 'READY', effective_ready: true,
+        blockers: [], excluded_accounts: [],
+        counts: {
+          eligible_tenants: 1, email_sendable: 1, sms_sendable: 0, total_sendable: 1,
+          suppressed_channel_rows: 1, held_channel_rows: 0, failed_channel_rows: 0,
+        },
+        reason_counts: {ELIGIBLE: 1, SMS_NO_CONSENT_OPTOUT_OR_NUMBER: 1},
+        decisions: [
+          {
+            event_key: 'OVERDUE_RENT|T-001|2026-12|EMAIL', notice_type: 'OVERDUE_RENT',
+            tenant_id: 'T-001', tenant_name: 'Alpha Tenant', lease_id: 'L-001',
+            rent_period_or_lease_end: '2026-12', channel: 'EMAIL',
+            decision: 'SEND_IN_DRY_RUN', reason_code: 'ELIGIBLE', reason_detail: '',
+            recipient: 'tenant001@rent-fixture.test', recipient_masked: 'te***@rent-fixture.test',
+            amount_snapshot_cents: 45000,
+            amount_breakdown: {unpaid_rent_cents: 40000, unpaid_fee_cents: 5000, prior_balance_cents: 0},
+            template_id: 'TMPL-03', template_version: '1.0-fixture',
+            subject_preview: 'Balance', body_preview: 'Body', duplicate_status: 'NONE',
+            hold_ids: [], hold_applied: false, warnings: [],
+          },
+          {
+            event_key: 'OVERDUE_RENT|T-001|2026-12|SMS', notice_type: 'OVERDUE_RENT',
+            tenant_id: 'T-001', tenant_name: 'Alpha Tenant', lease_id: 'L-001',
+            rent_period_or_lease_end: '2026-12', channel: 'SMS',
+            decision: 'SUPPRESS', reason_code: 'SMS_NO_CONSENT_OPTOUT_OR_NUMBER',
+            reason_detail: 'No consent.', recipient: '', recipient_masked: '',
+            amount_snapshot_cents: 45000,
+            amount_breakdown: {unpaid_rent_cents: 40000, unpaid_fee_cents: 5000, prior_balance_cents: 0},
+            template_id: '', template_version: '', subject_preview: '', body_preview: '',
+            duplicate_status: 'NONE', hold_ids: [], hold_applied: false, warnings: [],
+          },
+        ],
+      },
+    },
+    warnings: [],
+    errors: [],
+    ...overrides,
+  };
+}
+
+function notificationStatusFixture() {
+  return {
+    success: true, mode: 'DRY_RUN', today: '2026-12-06', run_date: '2026-12-06',
+    property_time_zone: 'America/New_York', due_types: ['OVERDUE_RENT'],
+    workflows: [{notice_type: 'OVERDUE_RENT', due: true, evidence_status: 'NOT_RECORDED'}],
+    missed: [], scheduler_configured: false, errors: [],
+  };
+}
+
+test('INC-06: the Notifications page exposes preview and record controls only', () => {
+  const html = readFileSync(`${root}src/ui/Index.html`, 'utf8');
+  for (const marker of [
+    'data-page="notifications"',
+    'id="page-notifications" class="page"',
+    'DRY RUN — NO MESSAGE SENT',
+    'id="nt-date"',
+    'aria-label="Notification run date"',
+    'id="nt-preview"',
+    'id="nt-record"',
+    'id="nt-type-upcoming"',
+    'id="nt-type-overdue"',
+    'id="nt-type-renewal"',
+    'id="nt-filter-type"',
+    'id="nt-filter-channel"',
+    'id="nt-filter-decision"',
+    'id="nt-filter-reason"',
+    'class="table-wrap"',
+    'no send, retry, provider, trigger',
+  ]) {
+    assert.ok(html.includes(marker), `missing notifications marker ${marker}`);
+  }
+  const start = html.indexOf('// Notifications (INC-06 dry run)');
+  const end = html.indexOf('// Utility');
+  assert.ok(start > -1 && end > start, 'notification script block must be identifiable');
+  const script = html.slice(start, end);
+  assert.ok(script.includes("serverCall('previewNotifications'"));
+  assert.ok(script.includes("serverCall('runNotificationDryRun'"));
+  assert.ok(script.includes("serverCall('getNotificationScheduleStatus'"));
+  for (const forbidden of [
+    'sendNotification', 'retryNotification', 'postLateFee', 'MailApp', 'GmailApp',
+    'UrlFetchApp', 'ScriptApp', 'approveLateFee', 'markPeriodReady',
+  ]) {
+    assert.equal(script.includes(forbidden), false,
+      `notification page must not reference ${forbidden}`);
+  }
+});
+
+test('INC-06: preview renders the dry-run summary and decision filters', () => {
+  const { context, document, calls } = loadUi({
+    responses: {
+      getNotificationScheduleStatus: notificationStatusFixture(),
+      previewNotifications: notificationFixture(),
+    },
+  });
+
+  context.showPage('notifications');
+  assert.equal(document.getElementById('nt-date').value, '2026-12-06');
+
+  document.getElementById('nt-type-upcoming').checked = true;
+  document.getElementById('nt-type-overdue').checked = true;
+  document.getElementById('nt-type-renewal').checked = true;
+  context.previewNotificationDryRun();
+
+  const previewCalls = calls.filter(call => call.method === 'previewNotifications');
+  assert.equal(previewCalls.length, 1);
+  assert.deepEqual(JSON.parse(JSON.stringify(previewCalls[0].args)), ['2026-12-06',
+    {types: ['UPCOMING_RENT', 'OVERDUE_RENT', 'LEASE_RENEWAL']}]);
+
+  const summary = document.getElementById('nt-summary').innerHTML;
+  assert.ok(summary.includes('Eligible tenants'));
+  assert.ok(summary.includes('Email planned'));
+  assert.ok(summary.includes('SMS planned'));
+  assert.ok(summary.includes('Suppressed rows'));
+  assert.ok(document.getElementById('nt-content').style.display, 'content is visible');
+
+  const body = document.getElementById('nt-decision-body');
+  assert.equal(body.children.length, 2);
+  assert.ok(body.children[0].innerHTML.includes('TMPL-03'), 'per-decision template detail');
+  assert.ok(body.children[0].innerHTML.includes('duplicate'), 'per-decision duplicate status');
+  assert.ok(body.children[0].innerHTML.includes('Rent $400.00'), 'per-decision amount breakdown');
+  assert.ok(document.getElementById('nt-readiness').innerHTML.includes('DRY RUN — NO MESSAGE SENT'),
+    'every workflow carries the dry-run badge');
+
+  document.getElementById('nt-filter-channel').value = 'EMAIL';
+  context.renderNotificationDecisions();
+  assert.equal(body.children.length, 1);
+  assert.ok(body.children[0].innerHTML.includes('te***@rent-fixture.test'));
+  assert.ok(body.children[0].innerHTML.includes('OVERDUE_RENT|T-001|2026-12|EMAIL'));
+
+  document.getElementById('nt-filter-channel').value = 'all';
+  document.getElementById('nt-filter-decision').value = 'SUPPRESS';
+  context.renderNotificationDecisions();
+  assert.equal(body.children.length, 1);
+  assert.ok(body.children[0].innerHTML.includes('SMS_NO_CONSENT_OPTOUT_OR_NUMBER'));
+
+  document.getElementById('nt-filter-decision').value = 'all';
+  document.getElementById('nt-filter-reason').value = 'no_such_reason';
+  context.renderNotificationDecisions();
+  assert.equal(body.children.length, 0);
+  assert.equal(document.getElementById('nt-empty').style.display, 'block');
+});
+
+test('INC-06: recording a dry run states that no message was sent', () => {
+  const recorded = notificationFixture({
+    recorded: {OVERDUE_RENT: 'RUN-20261206-OVERDUE_RENT-DRY'},
+    already_recorded: {},
+  });
+  const { context, document, calls } = loadUi({
+    responses: {
+      getNotificationScheduleStatus: notificationStatusFixture(),
+      runNotificationDryRun: recorded,
+    },
+  });
+  context.showPage('notifications');
+  document.getElementById('nt-type-upcoming').checked = true;
+  document.getElementById('nt-type-overdue').checked = true;
+  document.getElementById('nt-type-renewal').checked = true;
+  context.recordNotificationDryRun();
+
+  const recordCalls = calls.filter(call => call.method === 'runNotificationDryRun');
+  assert.equal(recordCalls.length, 1);
+  const readiness = document.getElementById('nt-readiness').innerHTML;
+  assert.ok(readiness.includes('RunLog and AuditLog were written'));
+  assert.ok(readiness.includes('no message was sent'));
+  assert.ok(document.getElementById('nt-summary').innerHTML.includes('RUN-20261206-OVERDUE_RENT-DRY'));
+});
+
+test('INC-06: a failed preview shows an error state instead of a blank page', () => {
+  const { context, document } = loadUi({
+    responses: { getNotificationScheduleStatus: notificationStatusFixture() },
+    failures: { previewNotifications: 'server unavailable' },
+  });
+  context.showPage('notifications');
+  document.getElementById('nt-date').value = '2026-12-06';
+  context.previewNotificationDryRun();
+  assert.equal(document.getElementById('nt-content').style.display, 'none');
+  assert.ok(document.getElementById('nt-error').textContent.includes('Error previewing'));
+});
+
+test('INC-06: the latest dashboard run distinguishes a dry run', () => {
+  const base = dashboardFixture();
+  const fixture = dashboardFixture({
+    latest_run: {
+      run_id: 'RUN-20261206-OVERDUE_RENT-DRY', job_name: 'OVERDUE_RENT',
+      scheduled_for: '2026-12-06', started_at: '2026-12-06T09:00:00-05:00',
+      ended_at: '2026-12-06T09:00:01-05:00', status: 'DRY_RUN_COMPLETE', mode: 'DRY_RUN',
+      eligible_count: 32, sent_count: 0, held_count: 43, failed_count: 0,
+      error_summary: '', scheduler_configured: false,
+    },
+  });
+  assert.equal(base.latest_run.mode, undefined);
+  const { context, document } = loadUi({ responses: { getDashboard: fixture } });
+  document.getElementById('dash-period').value = '2026-12';
+  context.loadDashboard();
+  const run = document.getElementById('dash-run').innerHTML;
+  assert.ok(run.includes('DRY_RUN'));
+  assert.ok(run.includes('DRY_RUN_COMPLETE'));
+  assert.ok(run.includes('Scheduler not installed'));
+  assert.ok(run.includes('no message was sent'));
+});
+
 test('INC-05: the dashboard source is accessible, mobile-ready and read-only', () => {
   const html = readFileSync(`${root}src/ui/Index.html`, 'utf8');
   for (const marker of [

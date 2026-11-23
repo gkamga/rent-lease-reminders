@@ -328,6 +328,7 @@
         <li><a href="#" data-page="leases" onclick="showPage('leases')">Leases</a></li>
         <li><a href="#" data-page="rent" onclick="showPage('rent')">Rent &amp; Payments</a></li>
         <li><a href="#" data-page="fees" onclick="showPage('fees')">Fees &amp; Recon</a></li>
+        <li><a href="#" data-page="notifications" onclick="showPage('notifications')">Notifications</a></li>
         <li><a href="#" data-page="health" onclick="showPage('health')">System</a></li>
       </ul>
     </nav>
@@ -691,6 +692,89 @@
         </div>
       </div>
 
+      <!-- ======== Notifications Page (INC-06 dry run) ======== -->
+      <div id="page-notifications" class="page">
+        <div class="card">
+          <div class="card-header">
+            <h2>Notifications</h2>
+            <span class="badge badge-warning">DRY RUN — NO MESSAGE SENT</span>
+          </div>
+          <div class="scope-note">
+            Preview and record a dry run only. INC-06 has no send, retry, provider, trigger
+            or fee-posting control. Recording writes RunLog and AuditLog evidence only.
+          </div>
+          <div class="search-bar">
+            <label class="sr-only" for="nt-date">Notification run date</label>
+            <input type="date" id="nt-date" aria-label="Notification run date" onchange="previewNotificationDryRun()">
+            <button class="btn btn-primary" id="nt-preview" onclick="previewNotificationDryRun()">Preview dry run</button>
+            <button class="btn" id="nt-record" onclick="recordNotificationDryRun()">Record dry run</button>
+          </div>
+          <div class="search-bar" role="group" aria-label="Workflow selection">
+            <label class="filter-check"><input type="checkbox" id="nt-type-upcoming" checked onchange="previewNotificationDryRun()"> Upcoming rent</label>
+            <label class="filter-check"><input type="checkbox" id="nt-type-overdue" checked onchange="previewNotificationDryRun()"> Overdue rent</label>
+            <label class="filter-check"><input type="checkbox" id="nt-type-renewal" checked onchange="previewNotificationDryRun()"> Lease renewal</label>
+          </div>
+          <div id="nt-msg" aria-live="polite"></div>
+          <div id="nt-loading" class="loading" style="display:none">Previewing dry run…</div>
+          <div id="nt-error" class="error-state" style="display:none"></div>
+
+          <div id="nt-content" style="display:none">
+            <div class="summary-grid" id="nt-summary"></div>
+            <div id="nt-readiness"></div>
+
+            <div class="dashboard-section-head">
+              <h3 class="section-title">Decision preview</h3>
+              <span id="nt-count" class="dash-count"></span>
+            </div>
+            <div class="search-bar">
+              <label class="sr-only" for="nt-filter-type">Workflow</label>
+              <select id="nt-filter-type" onchange="renderNotificationDecisions()">
+                <option value="all">All workflows</option>
+                <option value="UPCOMING_RENT">Upcoming rent</option>
+                <option value="OVERDUE_RENT">Overdue rent</option>
+                <option value="LEASE_RENEWAL">Lease renewal</option>
+              </select>
+              <label class="sr-only" for="nt-filter-channel">Channel</label>
+              <select id="nt-filter-channel" onchange="renderNotificationDecisions()">
+                <option value="all">All channels</option>
+                <option value="EMAIL">Email</option>
+                <option value="SMS">SMS</option>
+              </select>
+              <label class="sr-only" for="nt-filter-decision">Decision</label>
+              <select id="nt-filter-decision" onchange="renderNotificationDecisions()">
+                <option value="all">All decisions</option>
+                <option value="SEND_IN_DRY_RUN">Planned (dry run)</option>
+                <option value="SUPPRESS">Suppressed</option>
+                <option value="HOLD">Held</option>
+                <option value="ERROR">Error</option>
+              </select>
+              <label class="sr-only" for="nt-filter-reason">Reason code</label>
+              <input type="text" id="nt-filter-reason" placeholder="Filter by reason code…" oninput="renderNotificationDecisions()">
+            </div>
+            <div class="table-wrap" id="nt-decision-wrap" style="display:none">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Workflow</th>
+                    <th>Tenant / lease</th>
+                    <th>Channel</th>
+                    <th>Decision</th>
+                    <th>Reason</th>
+                    <th>Amount</th>
+                    <th>Recipient</th>
+                    <th>Event key</th>
+                    <th>Details</th>
+                  </tr>
+                </thead>
+                <tbody id="nt-decision-body"></tbody>
+              </table>
+            </div>
+            <div id="nt-empty" class="empty-state" style="display:none">No decisions match this filter.</div>
+            <div id="nt-detail"></div>
+          </div>
+        </div>
+      </div>
+
       <!-- ======== System Page ======== -->
       <div id="page-health" class="page">
         <div class="card">
@@ -966,6 +1050,10 @@
         dashboard: null,
         dashboardTenants: [],
         dashboardPeriod: '',
+        // INC-06 notification dry-run state.
+        notifications: null,
+        notificationDate: '',
+        notificationDecisions: [],
         searchTimers: {},
         health: <?!= JSON.stringify(health).replace(/</g, '\\u003c') ?>,
       };
@@ -991,6 +1079,7 @@
         else if (name === 'leases') loadLeases();
         else if (name === 'rent') loadRentPage();
         else if (name === 'fees') loadFeesPage();
+        else if (name === 'notifications') loadNotificationScheduleStatus();
         else if (name === 'health') loadSystemInfo();
       }
 
@@ -1432,13 +1521,17 @@
             'Scheduling and notification sending are delivered in INC-06.</div>';
           return;
         }
-        var statusClass = run.status === 'COMPLETED_TEST' ? 'badge-active'
-          : (run.status === 'PARTIAL_TEST' ? 'badge-status' : 'badge-status');
+        var statusClass = run.status === 'DRY_RUN_COMPLETE' ? 'badge-active'
+          : (run.status === 'COMPLETED_TEST' ? 'badge-active'
+            : (run.status === 'DRY_RUN_FAILED' ? 'badge-warning' : 'badge-status'));
         var html = '<div class="detail-grid">' +
           '<div class="detail-item"><div class="detail-label">Run</div><div class="detail-value">' +
             escapeHtml(run.run_id) + '</div></div>' +
           '<div class="detail-item"><div class="detail-label">Job</div><div class="detail-value">' +
             escapeHtml(run.job_name) + '</div></div>' +
+          '<div class="detail-item"><div class="detail-label">Mode</div><div class="detail-value">' +
+            '<span class="badge ' + (run.mode === 'DRY_RUN' ? 'badge-warning' : 'badge-status') + '">' +
+            escapeHtml(run.mode || 'HISTORICAL_TEST') + '</span></div></div>' +
           '<div class="detail-item"><div class="detail-label">Scheduled for</div><div class="detail-value">' +
             escapeHtml(run.scheduled_for) + '</div></div>' +
           '<div class="detail-item"><div class="detail-label">Status</div><div class="detail-value">' +
@@ -1453,8 +1546,10 @@
           html += '<div class="warn-text" style="margin-top:.5rem">' +
             escapeHtml(run.error_summary) + '</div>';
         }
-        html += '<div class="scope-note" style="margin-top:.5rem">Scheduler not installed in INC-05; ' +
-          'this is the latest recorded run only.</div>';
+        html += '<div class="scope-note" style="margin-top:.5rem">Scheduler not installed; ' +
+          (run.mode === 'DRY_RUN'
+            ? 'this dry run wrote RunLog/AuditLog evidence and no message was sent.'
+            : 'this is the latest recorded run only.') + '</div>';
         target.innerHTML = html;
       }
 
@@ -1470,6 +1565,8 @@
           showPage('leases');
         } else if (actionPage === 'tenants') {
           showPage('tenants');
+        } else if (actionPage === 'notifications') {
+          showPage('notifications');
         } else {
           showPage('dashboard');
         }
@@ -3099,6 +3196,247 @@
             document.getElementById('audit-loading').textContent = 'Failed to load audit log.';
           }
         });
+      }
+
+      // ============================================================
+      // Notifications (INC-06 dry run)
+      // ============================================================
+      function notificationSelectedTypes() {
+        var types = [];
+        if (document.getElementById('nt-type-upcoming').checked) types.push('UPCOMING_RENT');
+        if (document.getElementById('nt-type-overdue').checked) types.push('OVERDUE_RENT');
+        if (document.getElementById('nt-type-renewal').checked) types.push('LEASE_RENEWAL');
+        return types;
+      }
+
+      function notificationDateValue() {
+        var input = document.getElementById('nt-date');
+        if (!input.value) input.value = state.notificationDate || '';
+        return input.value;
+      }
+
+      function showNotificationError(message) {
+        var target = document.getElementById('nt-error');
+        target.style.display = 'block';
+        target.textContent = message;
+        document.getElementById('nt-content').style.display = 'none';
+      }
+
+      function loadNotificationScheduleStatus() {
+        serverCall('getNotificationScheduleStatus', [], {
+          success: function (result) {
+            if (!result || !result.success) {
+              showNotificationError('Notification schedule unavailable: ' +
+                ((result && result.errors) || []).join(' '));
+              return;
+            }
+            state.notificationDate = result.today || state.notificationDate;
+            var input = document.getElementById('nt-date');
+            if (!input.value && state.notificationDate) input.value = state.notificationDate;
+            var msg = 'Scheduler not installed; dry run only. Property time zone: ' +
+              escapeHtml(result.property_time_zone || '—') + '.';
+            if ((result.missed || []).length > 0) {
+              msg += ' ' + result.missed.length + ' missed schedule date(s) reported; nothing is backfilled.';
+            }
+            document.getElementById('nt-msg').innerHTML =
+              '<div class="scope-note">' + msg + '</div>';
+          },
+          failure: function (err) {
+            showNotificationError('Error loading notification status: ' + err);
+          },
+        });
+      }
+
+      function notificationRequestArgs() {
+        return [notificationDateValue(), { types: notificationSelectedTypes() }];
+      }
+
+      function previewNotificationDryRun() {
+        var date = notificationDateValue();
+        if (!date) {
+          showNotificationError('Choose a notification run date.');
+          return;
+        }
+        document.getElementById('nt-loading').style.display = 'block';
+        document.getElementById('nt-error').style.display = 'none';
+        serverCall('previewNotifications', notificationRequestArgs(), {
+          success: function (result) {
+            document.getElementById('nt-loading').style.display = 'none';
+            renderNotificationPreview(result, false);
+          },
+          failure: function (err) {
+            document.getElementById('nt-loading').style.display = 'none';
+            showNotificationError('Error previewing notifications: ' + err);
+          },
+        });
+      }
+
+      function recordNotificationDryRun() {
+        var date = notificationDateValue();
+        if (!date) {
+          showNotificationError('Choose a notification run date.');
+          return;
+        }
+        document.getElementById('nt-loading').style.display = 'block';
+        document.getElementById('nt-error').style.display = 'none';
+        serverCall('runNotificationDryRun', notificationRequestArgs(), {
+          success: function (result) {
+            document.getElementById('nt-loading').style.display = 'none';
+            renderNotificationPreview(result, true);
+          },
+          failure: function (err) {
+            document.getElementById('nt-loading').style.display = 'none';
+            showNotificationError('Error recording the dry run: ' + err);
+          },
+        });
+      }
+
+      function notificationDecisionClass(decision) {
+        if (decision === 'SEND_IN_DRY_RUN') return 'badge-active';
+        if (decision === 'HOLD') return 'badge-warning';
+        if (decision === 'ERROR') return 'badge-inactive';
+        return 'badge-status';
+      }
+
+      function renderNotificationPreview(result, recorded) {
+        state.notifications = result;
+        if (!result || !result.success) {
+          showNotificationError('Notification preview refused: ' +
+            ((result && result.errors) || ['unknown error']).join(' '));
+          return;
+        }
+        var decisions = [];
+        var totals = { eligible_tenants: 0, email: 0, sms: 0, suppressed: 0, held: 0, failed: 0 };
+        var workflowSummary = [];
+        (result.due_types || []).forEach(function (type) {
+          var workflow = result.workflows[type] || {};
+          var counts = workflow.counts || {};
+          totals.eligible_tenants += Number(counts.eligible_tenants || 0);
+          totals.email += Number(counts.email_sendable || 0);
+          totals.sms += Number(counts.sms_sendable || 0);
+          totals.suppressed += Number(counts.suppressed_channel_rows || 0);
+          totals.held += Number(counts.held_channel_rows || 0);
+          totals.failed += Number(counts.failed_channel_rows || 0);
+          decisions = decisions.concat(workflow.decisions || []);
+          workflowSummary.push({ type: type, workflow: workflow, counts: counts });
+        });
+        state.notificationDecisions = decisions;
+
+        var summary = '';
+        summary += dashboardTile('Run date', escapeHtml(result.run_date || '—'));
+        summary += dashboardTile('Due workflows', String((result.due_types || []).length));
+        summary += dashboardTile('Eligible tenants', String(totals.eligible_tenants), 'good');
+        summary += dashboardTile('Email planned', String(totals.email), 'good');
+        summary += dashboardTile('SMS planned', String(totals.sms), 'good');
+        summary += dashboardTile('Suppressed rows', String(totals.suppressed));
+        if (totals.held > 0) summary += dashboardTile('Held rows', String(totals.held), 'pending');
+        if (totals.failed > 0) summary += dashboardTile('Errors', String(totals.failed), 'bad');
+        summary += dashboardTile('Time zone', escapeHtml(result.property_time_zone || '—'));
+        if (recorded && result.recorded) {
+          var ids = Object.keys(result.recorded).map(function (key) {
+            return result.recorded[key];
+          });
+          summary += dashboardTile('Recorded dry run', escapeHtml(ids.join(', ') || 'none'));
+        }
+        document.getElementById('nt-summary').innerHTML = summary;
+
+        var readiness = '';
+        workflowSummary.forEach(function (item) {
+          readiness += '<div class="scope-note" style="margin-top:.5rem">' +
+            '<span class="badge badge-warning">DRY RUN — NO MESSAGE SENT</span> ' +
+            '<strong>' + escapeHtml(item.type) + '</strong> · eligible ' +
+            escapeHtml(String(item.counts.eligible_tenants || 0)) + ' · email ' +
+            escapeHtml(String(item.counts.email_sendable || 0)) + ' · SMS ' +
+            escapeHtml(String(item.counts.sms_sendable || 0)) + ' · suppressed ' +
+            escapeHtml(String(item.counts.suppressed_channel_rows || 0)) + '</div>';
+          if (item.type !== 'OVERDUE_RENT') return;
+          readiness += '<div class="detail-grid">' +
+            '<div class="detail-item"><div class="detail-label">Stored readiness</div><div class="detail-value">' +
+              escapeHtml(item.workflow.stored_readiness || '—') + '</div></div>' +
+            '<div class="detail-item"><div class="detail-label">Effective ready</div><div class="detail-value">' +
+              escapeHtml(item.workflow.effective_ready ? 'YES' : 'NO') + '</div></div>' +
+            '<div class="detail-item"><div class="detail-label">Blockers</div><div class="detail-value">' +
+              escapeHtml((item.workflow.blockers || []).map(function (blocker) {
+                return blocker.type;
+              }).join(', ') || 'none') + '</div></div>' +
+            '</div>';
+        });
+        if (recorded) {
+          readiness += '<div class="scope-note" style="margin-top:.5rem">' +
+            'Dry run recorded. RunLog and AuditLog were written; no message was sent and no financial row changed.' +
+            '</div>';
+        }
+        document.getElementById('nt-readiness').innerHTML = readiness;
+
+        document.getElementById('nt-error').style.display = 'none';
+        document.getElementById('nt-content').style.display = 'block';
+        renderNotificationDecisions();
+      }
+
+      function notificationMatchesFilters(decision) {
+        var type = document.getElementById('nt-filter-type').value || 'all';
+        var channel = document.getElementById('nt-filter-channel').value || 'all';
+        var outcome = document.getElementById('nt-filter-decision').value || 'all';
+        var reason = (document.getElementById('nt-filter-reason').value || '').trim().toLowerCase();
+        if (type !== 'all' && decision.notice_type !== type) return false;
+        if (channel !== 'all' && decision.channel !== channel) return false;
+        if (outcome !== 'all' && decision.decision !== outcome) return false;
+        if (reason && String(decision.reason_code || '').toLowerCase().indexOf(reason) === -1) return false;
+        return true;
+      }
+
+      function renderNotificationDecisions() {
+        var body = document.getElementById('nt-decision-body');
+        if (!body) return;
+        body.innerHTML = '';
+        var visible = (state.notificationDecisions || []).filter(notificationMatchesFilters);
+        var wrap = document.getElementById('nt-decision-wrap');
+        var empty = document.getElementById('nt-empty');
+        if (visible.length === 0) {
+          wrap.style.display = 'none';
+          empty.style.display = 'block';
+        } else {
+          wrap.style.display = 'block';
+          empty.style.display = 'none';
+        }
+        visible.forEach(function (decision) {
+          var tr = document.createElement('tr');
+          var entity = decision.notice_type === 'LEASE_RENEWAL'
+            ? decision.lease_id : (decision.tenant_id + ' · ' + (decision.tenant_name || ''));
+          var breakdown = decision.amount_breakdown || {};
+          var detail =
+            '<details><summary>Details</summary>' +
+            '<div class="scope-note">Template ' +
+              escapeHtml(decision.template_id || '—') + ' v' +
+              escapeHtml(decision.template_version || '—') + ' · duplicate ' +
+              escapeHtml(decision.duplicate_status || 'NONE') + ' · holds ' +
+              escapeHtml((decision.hold_ids || []).join(', ') || 'none') + '</div>' +
+            '<div>Rent ' + formatMoney(breakdown.unpaid_rent_cents) +
+              ' · Fee ' + formatMoney(breakdown.unpaid_fee_cents) +
+              ' · Prior ' + formatMoney(breakdown.prior_balance_cents) + '</div>' +
+            (decision.subject_preview
+              ? '<div><strong>' + escapeHtml(decision.subject_preview) + '</strong></div>' : '') +
+            (decision.body_preview
+              ? '<div class="warn-text" style="white-space:pre-wrap">' +
+                escapeHtml(decision.body_preview) + '</div>' : '') +
+            '</details>';
+          tr.innerHTML =
+            '<td>' + escapeHtml(decision.notice_type) + '</td>' +
+            '<td>' + escapeHtml(entity) + '</td>' +
+            '<td>' + escapeHtml(decision.channel) + '</td>' +
+            '<td><span class="badge ' + notificationDecisionClass(decision.decision) + '">' +
+              escapeHtml(decision.decision) + '</span></td>' +
+            '<td>' + escapeHtml(decision.reason_code) +
+              (decision.reason_detail ? '<br><small>' + escapeHtml(decision.reason_detail) + '</small>' : '') +
+            '</td>' +
+            '<td>' + escapeHtml(formatMoney(decision.amount_snapshot_cents)) + '</td>' +
+            '<td>' + escapeHtml(decision.recipient_masked || '—') + '</td>' +
+            '<td><code>' + escapeHtml(decision.event_key) + '</code></td>' +
+            '<td>' + detail + '</td>';
+          body.appendChild(tr);
+        });
+        document.getElementById('nt-count').textContent =
+          'Showing ' + visible.length + ' of ' + (state.notificationDecisions || []).length + ' decisions';
       }
 
       // ============================================================

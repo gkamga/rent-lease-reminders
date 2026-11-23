@@ -1,6 +1,6 @@
 # Rent & Lease Reminder Manager
 
-An owner-operated Google Apps Script web application backed by the landlord's existing Google Sheets workbook, designed for approximately 50 tenants. **INC-00 through INC-05 are implemented:** owner-only web dashboard, tenant and lease management, versioned Google Sheets schema with lock-protected storage, synthetic-data import/reconciliation, backup/restore and audit foundations, a verified rent ledger (charges, payments, allocations, corrections, balances), lease-scoped late-fee policies with candidate review/approval/waiver, dispute holds, a period-level `OPEN/READY` reconciliation gate, and a read-only operator dashboard for collection, balances, readiness, holds, payment history and exceptions. Live email, SMS, and automatic fee posting remain disabled; production fee posting requires verified per-lease authorization.
+An owner-operated Google Apps Script web application backed by the landlord's existing Google Sheets workbook, designed for approximately 50 tenants. **INC-00 through INC-06 are implemented:** owner-only web dashboard, tenant and lease management, versioned Google Sheets schema with lock-protected storage, synthetic-data import/reconciliation, backup/restore and audit foundations, a verified rent ledger (charges, payments, allocations, corrections, balances), lease-scoped late-fee policies with candidate review/approval/waiver, dispute holds, a period-level `OPEN/READY` reconciliation gate, a read-only operator dashboard, and a dry-run scheduled-reminder decision engine with owner-only preview and recorded evidence. Live email, SMS, triggers, and automatic fee posting remain disabled; production fee posting requires verified per-lease authorization.
 
 The approved architecture remains Apps Script HTML Service + Google Sheets, with MailApp and Twilio planned for later increments. There is no application server, external database, AI agent, or additional application cloud infrastructure.
 
@@ -19,6 +19,7 @@ The approved architecture remains Apps Script HTML Service + Google Sheets, with
 - [INC-03 verification report](docs/INC-03-REPORT.md)
 - [INC-04 verification report](docs/INC-04-REPORT.md)
 - [INC-05 implementation plan](docs/INC-05-PLAN.md) and [verification report](docs/INC-05-REPORT.md)
+- [INC-06 implementation plan](docs/INC-06-PLAN.md) and [verification report](docs/INC-06-REPORT.md)
 
 ## Repository layout
 
@@ -30,7 +31,7 @@ src/
   security/             # Private owner authorization helper
   ui/                   # HTML Service single-page interface
   services/             # Schema, storage, import/backup, validation, tenant/lease CRUD
-  notifications/        # Reserved
+  notifications/        # Calendar, settings, templates, eligibility, idempotency, dry-run dispatcher
   integrations/         # Reserved
 config/                 # DEV/PROD Script Property examples; placeholders only
 tests/                  # Node tests, Apps Script fakes, Python tool/security tests
@@ -110,4 +111,4 @@ First follow [deployment instructions](docs/DEPLOYMENT.md) for login, properties
 - The skeleton rejects attempted live-delivery/automatic-fee enablement, including in PROD. No provider adapters or triggers exist.
 - Quotas vary by account and can change. Published limits include 100 email recipients/day for consumer accounts, 1,500/day for Workspace, and six minutes per execution. Overlapping workflows and alerts matter at 50 tenants; future delivery code must preflight quotas. [Current Google quota table](https://developers.google.com/apps-script/guides/services/quotas)
 
-INC-05 is implemented and live-verified read-only against the synthetic DEV deployment (322 Node + 15 Python tests pass), including the I5-06 correction so a stored READY period with active blockers displays REVIEW REQUIRED rather than green READY. INC-05 is technically accepted and merged to `main` (merge commit `df5e9c8`); no PROD deployment has occurred. Production fee posting remains gated on owner authorization and verified per-lease fee authorization (PRE-04, D2). INC-01 migration mapping still requires a redacted sample of the current Sheet (PRE-01); synthetic data supports isolated development only.
+INC-05 is implemented and live-verified read-only against the synthetic DEV deployment; INC-05 is technically accepted and merged to `main` (merge commit `df5e9c8`). INC-06 adds the dry-run notification decision engine and Notifications page. Its acceptance gate reproduces all 300 fixture channel decisions and all three aggregate run rows; 398 Node + 15 Python tests pass; and 63/63 read-only live checks passed on a temporary DEV deployment that was deleted and whose content was restored from `main`. No dry-run evidence was written to the baseline DEV workbook (PD-15). Nothing sends email or SMS and no trigger is installed; INC-07 has not started. Production fee posting remains gated on owner authorization and verified per-lease fee authorization (PRE-04, D2). INC-01 migration mapping still requires a redacted sample of the current Sheet (PRE-01); synthetic data supports isolated development only.
