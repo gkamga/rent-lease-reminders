@@ -1,6 +1,6 @@
 # Rent & Lease Reminder Manager
 
-An owner-operated Google Apps Script web application backed by the landlord's existing Google Sheets workbook, designed for approximately 50 tenants. **INC-00 through INC-05 are implemented:** owner-only web dashboard, tenant and lease management, versioned Google Sheets schema with lock-protected storage, synthetic-data import/reconciliation, backup/restore and audit foundations, a verified rent ledger (charges, payments, allocations, corrections, balances), lease-scoped late-fee policies with candidate review/approval/waiver, dispute holds, a period-level `OPEN/READY` reconciliation gate, and a read-only operator dashboard for collection, balances, readiness, holds, payment history and exceptions. Live email, SMS, and automatic fee posting remain disabled; production fee posting requires verified per-lease authorization.
+An owner-operated Google Apps Script web application backed by the landlord's existing Google Sheets workbook, designed for approximately 50 tenants. **INC-00 through INC-06 are implemented:** owner-only web dashboard, tenant and lease management, versioned Google Sheets schema with lock-protected storage, synthetic-data import/reconciliation, backup/restore and audit foundations, a verified rent ledger (charges, payments, allocations, corrections, balances), lease-scoped late-fee policies with candidate review/approval/waiver, dispute holds, a period-level `OPEN/READY` reconciliation gate, a read-only operator dashboard, and a dry-run scheduled-reminder decision engine with owner-only preview and recorded evidence. Live email, SMS, production triggers, and automatic fee posting remain disabled; production fee posting requires verified per-lease authorization.
 
 The approved architecture remains Apps Script HTML Service + Google Sheets, with MailApp and Twilio planned for later increments. There is no application server, external database, AI agent, or additional application cloud infrastructure.
 
@@ -19,6 +19,7 @@ The approved architecture remains Apps Script HTML Service + Google Sheets, with
 - [INC-03 verification report](docs/INC-03-REPORT.md)
 - [INC-04 verification report](docs/INC-04-REPORT.md)
 - [INC-05 implementation plan](docs/INC-05-PLAN.md) and [verification report](docs/INC-05-REPORT.md)
+- [INC-06 implementation plan](docs/INC-06-PLAN.md) and [verification report](docs/INC-06-REPORT.md)
 
 ## Repository layout
 
@@ -30,7 +31,7 @@ src/
   security/             # Private owner authorization helper
   ui/                   # HTML Service single-page interface
   services/             # Schema, storage, import/backup, validation, tenant/lease CRUD
-  notifications/        # Reserved
+  notifications/        # Calendar, settings, templates, eligibility, idempotency, dry-run dispatcher
   integrations/         # Reserved
 config/                 # DEV/PROD Script Property examples; placeholders only
 tests/                  # Node tests, Apps Script fakes, Python tool/security tests
@@ -104,10 +105,10 @@ First follow [deployment instructions](docs/DEPLOYMENT.md) for login, properties
 
 ## Security and operating constraints
 
-- The manifest requests `userinfo.email`, `spreadsheets`, `drive.file`, and `script.locale`; there are no mail, SMS, URL Fetch, or trigger scopes. Authorization requires the admin to match both active caller and execution identity. Blank caller identity is denied; the effective user alone is insufficient. [Google Session reference](https://developers.google.com/apps-script/reference/base/session)
+- The manifest requests `userinfo.email`, `spreadsheets`, `drive.file`, `script.locale`, and `script.scriptapp` (trigger management only); there are no mail, SMS, URL Fetch, Drive-wide, or API-execution scopes. Authorization requires the admin to match both active caller and execution identity. Blank caller identity is denied; the effective user alone is insufficient. [Google Session reference](https://developers.google.com/apps-script/reference/base/session)
 - Every public RPC entry point calls `requireOwner_()` directly or through its private service function. Helpers end in `_`. Health returns version, environment, status, and disabled delivery flags; no identities, IDs, credentials, or tenant data.
 - `.gitignore`, staged-content scanning, pinned fixtures, and CI block credential caches, generated secrets, non-synthetic contact details, and unapproved exports. Keep real records outside the checkout. Automated matching cannot identify every possible personal name; review new prose/assets. Do not bypass hooks with `--no-verify`.
-- The skeleton rejects attempted live-delivery/automatic-fee enablement, including in PROD. No provider adapters or triggers exist.
+- The skeleton rejects attempted live-delivery/automatic-fee enablement, including in PROD. No provider adapters exist. Trigger management is confined to the private, owner-gated `TriggerInstaller.gs`; no trigger is installed by deployment, startup or page load.
 - Quotas vary by account and can change. Published limits include 100 email recipients/day for consumer accounts, 1,500/day for Workspace, and six minutes per execution. Overlapping workflows and alerts matter at 50 tenants; future delivery code must preflight quotas. [Current Google quota table](https://developers.google.com/apps-script/guides/services/quotas)
 
-INC-05 is implemented and live-verified read-only against the synthetic DEV deployment (322 Node + 15 Python tests pass), including the I5-06 correction so a stored READY period with active blockers displays REVIEW REQUIRED rather than green READY. INC-05 is technically accepted and merged to `main` (merge commit `df5e9c8`); no PROD deployment has occurred. Production fee posting remains gated on owner authorization and verified per-lease fee authorization (PRE-04, D2). INC-01 migration mapping still requires a redacted sample of the current Sheet (PRE-01); synthetic data supports isolated development only.
+INC-05 is implemented and live-verified read-only against the synthetic DEV deployment; INC-05 is technically accepted and merged to `main` (merge commit `df5e9c8`). INC-06 adds the dry-run notification decision engine and Notifications page. Its acceptance gate reproduces all 300 fixture channel decisions and all three aggregate run rows; 424 Node + 15 Python tests pass; 63/63 read-only live checks passed on a temporary DEV deployment; and an isolated sandbox recorded five dry runs plus one failed-config run while writing only `RunLog`/`AuditLog`, with 194/194 balances unchanged. A concurrency defect that duplicated evidence was found and fixed. No dry-run evidence was written to the baseline DEV workbook (PD-15). The I6-09 private, owner-gated trigger installer is implemented and covered by 24 tests. A real time-driven `dailyDispatcher_` invocation was verified in the isolated sandbox and then cleaned up: it recorded only `RunLog`/`AuditLog`, a repeat returned `already_recorded` with no new rows, `SendLog` stayed at 6 rows, every financial tab was unchanged, and all test triggers were removed. The standard `clasp run`/API path remains unavailable without owner-controlled GCP/OAuth setup, so no production trigger is installed. Nothing sends email or SMS; INC-07 has not started. Production fee posting remains gated on owner authorization and verified per-lease fee authorization (PRE-04, D2). INC-01 migration mapping still requires a redacted sample of the current Sheet (PRE-01); synthetic data supports isolated development only.

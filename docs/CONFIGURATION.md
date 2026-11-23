@@ -30,9 +30,26 @@ PropertiesService values are strings. Feature-flag matching is exact. Missing fl
 | `SMS_ENABLED` | `false` | `false` | Yes; other supplied values rejected |
 | `FEE_AUTO_POST_ENABLED` | `false` | `false` | Yes; other supplied values rejected |
 | `DRY_RUN_DEFAULT` | `true` | `true` | Yes; other supplied values rejected |
-| `APP_TIME_ZONE` | *(optional, e.g. `America/New_York`)* | *(optional)* | INC-02 display only; overrides the script/workbook timezone for Audit Log dates |
+| `APP_TIME_ZONE` | *(optional, e.g. `America/New_York`)* | *(optional)* | Audit-display and INC-06 scheduling timezone when valid |
 
 Owner placeholders intentionally cannot authorize a request. Substitute the actual owner only in Google project settings. The fixture landlord's `.test` address is not a Google login.
+
+## Notification settings (INC-06, read-only)
+
+The notification engine reads the workbook `Settings` tab once per preview and never writes it. A live-delivery or auto-post key must be absent or exactly `false` in **both** Script Properties and Settings; a true or malformed value refuses the run. The fixture's synthetic values are shown below.
+
+| Settings key | Accepted value in INC-06 | Effect if unsafe |
+|---|---|---|
+| `timezone` | Valid IANA zone, e.g. `America/New_York` | Falls back to `APP_TIME_ZONE`, then the script timezone; none valid → `TIME_ZONE_UNAVAILABLE`. |
+| `LIVE_SEND_ENABLED`, `EMAIL_ENABLED`, `SMS_ENABLED` | Absent or `false` | `CONFIG_CONFLICT`; run refused. |
+| `FEE_AUTO_POST_ENABLED` | Absent or `false` | `CONFIG_CONFLICT`; run refused. |
+| `DRY_RUN_DEFAULT` | Absent or `true` | `CONFIG_CONFLICT`; run refused. |
+| `REQUIRE_RECONCILIATION_READY` | Absent or `true` | `CONFIG_CONFLICT`; no overdue bypass. |
+| `OVERDUE_FEE_ONLY_ENABLED` | Absent or `false` | `CONFIG_CONFLICT`; no fee-only notice. |
+| `RUN_WINDOW_LOCAL` | Informational text, e.g. `09:00` | Stored as evidence only; no trigger is installed. |
+| `DEFAULT_CURRENCY` | Informational text, e.g. `USD` | Stored as evidence only. |
+
+INC-06 has no enable flag. It never posts a fee and never sends email/SMS. Trigger installation is managed only by the private, owner-gated `src/notifications/TriggerInstaller.gs`; no trigger is installed by deployment, startup, page load or a web RPC. `dailyDispatcher_` and both installer helpers are private and are not reachable through `google.script.run` or the editor's function picker. Installation requires `APP_ENV=DEV`, the dry-run safety flags below and an approved `America/New_York` timezone, and adds only the `script.scriptapp` scope. The standard `clasp run`/API path is unavailable without owner-controlled GCP/OAuth setup. The isolated sandbox S4 run used a temporary owner-gated runner that was deleted after verification, and no trigger is currently installed.
 
 ## Future inventory (not read by this skeleton)
 
@@ -49,7 +66,7 @@ Do not create provider credentials for INC-00.
 | Sender/reply details/test recipients | `REPLACE_WITH_APPROVED_CONTACT_SETTINGS` | Future private Settings; PRE-06/PRE-09 |
 | Schema version/policies/templates | `REPLACE_WITH_REVIEWED_SETTINGS` | Future structured tabs; no credentials |
 
-The manifest's `America/New_York` matches the fixtures; production timezone remains provisional until PRE-08. No schedule is installed. No workbook `Settings` tab is read or written. Fixture safety flags remain unchanged.
+The manifest's `America/New_York` matches the fixtures; production timezone remains provisional until PRE-08. No schedule is installed. INC-06 reads the workbook `Settings` tab read-only for the notification preview; it never writes Settings, `RunLog` or `AuditLog` during a preview, and a recorded dry run writes only `RunLog`/`AuditLog`. Fixture safety flags remain unchanged.
 
 Audit Log timestamps are displayed in the application's configured timezone: `APP_TIME_ZONE` when supplied (validated IANA name), otherwise the script timezone from `appsscript.json`, otherwise the workbook timezone. `getAuditLog()` formats only its response; stored `AuditLog.at` values are never rewritten.
 

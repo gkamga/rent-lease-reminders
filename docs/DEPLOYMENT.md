@@ -14,7 +14,7 @@ These are owner procedures. Automated tests run locally without Google credentia
 
 ## Versioned DEV web app
 
-The manifest sets `webapp.access=MYSELF` and `executeAs=USER_DEPLOYING`. Also verify the actual deployment dialog: **Execute as: Me** (configured landlord owner), **Who has access: Only myself**. Never broaden access to work around an identity error. Runtime requests `userinfo.email`, `spreadsheets`, `drive.file`, and `script.locale`; no mail, SMS, external-request, or trigger scopes. The application does not widen iframe framing (`XFrameOptionsMode.ALLOWALL` was removed; Apps Script's default applies). [Google manifest reference](https://developers.google.com/apps-script/manifest/web-app-api-executable)
+The manifest sets `webapp.access=MYSELF` and `executeAs=USER_DEPLOYING`. Also verify the actual deployment dialog: **Execute as: Me** (configured landlord owner), **Who has access: Only myself**. Never broaden access to work around an identity error. Runtime requests `userinfo.email`, `spreadsheets`, `drive.file`, `script.locale`, and `script.scriptapp` (private trigger management only); no mail, SMS, external-request, Drive-wide, or API-execution scopes. Deploying the I6-09 change requires owner reauthorization for `script.scriptapp`; a bearer-token call cannot supply that consent. The application does not widen iframe framing (`XFrameOptionsMode.ALLOWALL` was removed; Apps Script's default applies). [Google manifest reference](https://developers.google.com/apps-script/manifest/web-app-api-executable)
 
 ```bash
 npm run clasp:dev -- create-deployment --description "INC-00 foundation"

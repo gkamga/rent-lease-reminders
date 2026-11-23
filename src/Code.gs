@@ -1,4 +1,4 @@
-const APP_VERSION_ = '0.0.0-inc05';
+const APP_VERSION_ = '0.0.0-inc06';
 
 /** Owner-only foundation page. Request parameters confer no authority. */
 function doGet() {

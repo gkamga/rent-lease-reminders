@@ -264,13 +264,22 @@ function latestRunOutcome_(runRows) {
   var best = null;
   for (var i = 0; i < (runRows || []).length; i++) {
     var run = runRows[i];
+    var status = String(run.status || '');
+    var runId = String(run.run_id || '');
+    var mode = 'LIVE';
+    if (status.indexOf('DRY_RUN') === 0 || /-DRY(?:-R\d+)?$/.test(runId)) {
+      mode = 'DRY_RUN';
+    } else if (status.indexOf('_TEST') !== -1) {
+      mode = 'HISTORICAL_TEST';
+    }
     var candidate = {
-      run_id: String(run.run_id || ''),
+      run_id: runId,
       job_name: String(run.job_name || ''),
       scheduled_for: normalizeDateOnlyValue_(run.scheduled_for),
       started_at: normalizeTimestampValue_(run.started_at),
       ended_at: normalizeTimestampValue_(run.ended_at),
-      status: String(run.status || ''),
+      status: status,
+      mode: mode,
       eligible_count: parseInt(run.eligible_count, 10) || 0,
       sent_count: parseInt(run.sent_count, 10) || 0,
       held_count: parseInt(run.held_count, 10) || 0,
@@ -432,7 +441,11 @@ function buildDashboardExceptions_(period, data, readiness, unreconciledPayments
     ));
   }
 
-  // Deterministic order even if the source row order changes.
+  return sortDashboardExceptions_(exceptions);
+}
+
+/** Deterministic order even if the source row order changes. */
+function sortDashboardExceptions_(exceptions) {
   exceptions.sort(function (a, b) {
     var aRank = DASHBOARD_SEVERITY_RANK_[a.severity];
     var bRank = DASHBOARD_SEVERITY_RANK_[b.severity];
@@ -446,6 +459,165 @@ function buildDashboardExceptions_(period, data, readiness, unreconciledPayments
     return 0;
   });
   return exceptions;
+}
+
+/**
+ * INC-06 operator exceptions. Read-only: it inspects the same snapshot the
+ * dashboard already read and never plans a send or mutates a row.
+ */
+function buildNotificationDashboardExceptions_(data, period, today, readiness) {
+  var exceptions = [];
+  var leases = data.Leases || [];
+  var runRows = data.RunLog || [];
+
+  function hasRunEvidence(jobName, runDate) {
+    for (var i = 0; i < runRows.length; i++) {
+      if (String(runRows[i].job_name || '') !== jobName) {continue;}
+      if (normalizeDateOnlyValue_(runRows[i].scheduled_for) === runDate) {return true;}
+    }
+    return false;
+  }
+
+  var dueTypes = determineDueNoticeTypes_(today, leases);
+  for (var d = 0; d < dueTypes.length; d++) {
+    var type = dueTypes[d];
+    if (!hasRunEvidence(type, today)) {
+      exceptions.push(dashboardException_(
+        'NOTIFICATION_PREVIEW_DUE', 'INFO',
+        'Notification preview due for ' + type,
+        'Today (' + today + ') is a scheduled ' + type + ' date and no dry-run ' +
+          'evidence is recorded. Open Notifications to preview it.',
+        'notifications',
+        { notice_type: type, scheduled_for: today, period: period }
+      ));
+    }
+  }
+
+  if (dueTypes.indexOf('OVERDUE_RENT') !== -1 && readiness && !readiness.effective_ready) {
+    exceptions.push(dashboardException_(
+      'NOTIFICATION_PERIOD_BLOCKED', 'HIGH',
+      period + ' blocks the overdue notification',
+      'An overdue preview is due today, but effective readiness is false (stored ' +
+        (readiness.stored_status || 'OPEN') + '). No overdue notice can be eligible.',
+      'fees',
+      { period: period }
+    ));
+  }
+
+  var noticeTypeList = ['UPCOMING_RENT', 'OVERDUE_RENT', 'LEASE_RENEWAL'];
+  for (var t = 0; t < noticeTypeList.length; t++) {
+    for (var c = 0; c < 2; c++) {
+      var channel = c === 0 ? 'EMAIL' : 'SMS';
+      var selected = selectNotificationTemplate_(data.Templates || [], noticeTypeList[t], channel);
+      if (selected.ok) {continue;}
+      exceptions.push(dashboardException_(
+        selected.reasonCode === 'TEMPLATE_CONFLICT'
+          ? 'NOTIFICATION_TEMPLATE_CONFLICT' : 'NOTIFICATION_TEMPLATE_MISSING',
+        'MEDIUM',
+        'Notification template ' + selected.reasonCode.toLowerCase().replace(/_/g, ' ') +
+          ' for ' + noticeTypeList[t] + ' ' + channel,
+        'No single approved active template can be selected; this channel will be ' +
+          'suppressed in every dry-run preview.',
+        'notifications',
+        { notice_type: noticeTypeList[t], channel: channel, period: period }
+      ));
+    }
+  }
+
+  // Data conflicts that would suppress a decision, scoped to the period and
+  // the next period (the upcoming-rent target).
+  var scopedPeriods = [period, nextRentPeriod_(period)].filter(Boolean);
+  var rentChargeCounts = {};
+  for (var ch = 0; ch < (data.Charges || []).length; ch++) {
+    var charge = data.Charges[ch];
+    if (charge.category !== 'RENT' || charge.status !== CHARGE_STATUS_POSTED_) {continue;}
+    if (scopedPeriods.indexOf(charge.rent_period) === -1) {continue;}
+    var chargeKey = charge.lease_id + '|' + charge.rent_period;
+    if (!rentChargeCounts[chargeKey]) {rentChargeCounts[chargeKey] = [];}
+    rentChargeCounts[chargeKey].push(charge.charge_id);
+  }
+  for (var key in rentChargeCounts) {
+    if (!hasOwn_(rentChargeCounts, key)) {continue;}
+    if (rentChargeCounts[key].length < 2) {continue;}
+    exceptions.push(dashboardException_(
+      'NOTIFICATION_DATA_CONFLICT', 'MEDIUM',
+      'Duplicate rent charge for ' + key.split('|')[0],
+      'Charges ' + rentChargeCounts[key].join(', ') + ' both post rent for ' + key +
+        '; upcoming/overdue decisions are suppressed as DUPLICATE_RENT_CHARGE.',
+      'notifications',
+      { lease_id: key.split('|')[0], rent_period: key.split('|')[1], period: period }
+    ));
+  }
+
+  for (var p = 0; p < scopedPeriods.length; p++) {
+    var eligible = eligibleLeasesForPeriod_(leases, data.Tenants || [], scopedPeriods[p]);
+    var byTenant = {};
+    for (var e = 0; e < eligible.length; e++) {
+      if (!byTenant[eligible[e].tenant_id]) {byTenant[eligible[e].tenant_id] = [];}
+      byTenant[eligible[e].tenant_id].push(eligible[e].lease_id);
+    }
+    for (var tenantId in byTenant) {
+      if (!hasOwn_(byTenant, tenantId) || byTenant[tenantId].length < 2) {continue;}
+      exceptions.push(dashboardException_(
+        'NOTIFICATION_DATA_CONFLICT', 'MEDIUM',
+        'Conflicting active leases for ' + tenantId,
+        'Leases ' + byTenant[tenantId].join(', ') + ' all cover ' + scopedPeriods[p] +
+          '; decisions are suppressed as CONFLICTING_ACTIVE_LEASE.',
+        'notifications',
+        { tenant_id: tenantId, rent_period: scopedPeriods[p], period: period }
+      ));
+    }
+  }
+
+  var sendLogCounts = {};
+  for (var s = 0; s < (data.SendLog || []).length; s++) {
+    var eventKey = String(data.SendLog[s].event_key || '');
+    if (!eventKey) {continue;}
+    sendLogCounts[eventKey] = (sendLogCounts[eventKey] || 0) + 1;
+  }
+  for (var eventKey2 in sendLogCounts) {
+    if (!hasOwn_(sendLogCounts, eventKey2) || sendLogCounts[eventKey2] < 2) {continue;}
+    exceptions.push(dashboardException_(
+      'NOTIFICATION_DATA_CONFLICT', 'HIGH',
+      'Duplicate SendLog key',
+      'Event key ' + eventKey2 + ' appears ' + sendLogCounts[eventKey2] +
+        ' times; the decision is suppressed as DUPLICATE_SENDLOG_KEY.',
+      'notifications',
+      { event_key: eventKey2, period: period }
+    ));
+  }
+
+  for (var l = 0; l < leases.length; l++) {
+    if (leases[l].status !== 'ACTIVE') {continue;}
+    if (isValidDateOnly_(normalizeDateOnlyValue_(leases[l].end_date))) {continue;}
+    exceptions.push(dashboardException_(
+      'NOTIFICATION_DATA_CONFLICT', 'MEDIUM',
+      'Invalid lease end date for ' + leases[l].lease_id,
+      'The renewal workflow cannot compute a reminder date for this lease.',
+      'leases',
+      { lease_id: leases[l].lease_id, tenant_id: leases[l].tenant_id, period: period }
+    ));
+  }
+
+  // Missed schedule dates are reported, never backfilled or sent.
+  for (var back = 1; back <= 31; back++) {
+    var day = addDaysToDateOnly_(today, -back);
+    if (!day) {continue;}
+    var dayTypes = determineDueNoticeTypes_(day, leases);
+    for (var m = 0; m < dayTypes.length; m++) {
+      if (hasRunEvidence(dayTypes[m], day)) {continue;}
+      exceptions.push(dashboardException_(
+        'NOTIFICATION_MISSED', 'MEDIUM',
+        'Missed notification date ' + day + ' (' + dayTypes[m] + ')',
+        'No run evidence exists for this expected schedule date. Nothing is sent ' +
+          'automatically; review and record a dry run if appropriate.',
+        'notifications',
+        { notice_type: dayTypes[m], scheduled_for: day, period: period }
+      ));
+    }
+  }
+
+  return sortDashboardExceptions_(exceptions);
 }
 
 // ---------------------------------------------------------------------------
@@ -628,6 +800,10 @@ function getDashboard_(period, options) {
     targetPeriod, data, readiness, unreconciledPayments, feeSplit,
     holdsResult.holds || [], expiring
   );
+  exceptions = exceptions.concat(buildNotificationDashboardExceptions_(
+    data, targetPeriod, today, readiness
+  ));
+  exceptions = sortDashboardExceptions_(exceptions);
 
   var priorTotal = sumObjectValues_(prior);
   var creditTotal = sumObjectValues_(credits);

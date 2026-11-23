@@ -19,6 +19,16 @@ function withLock_(fn, timeoutMs) {
     }
     return fn();
   } finally {
+    // Spreadsheet writes are queued. Commit them while the lock is still held;
+    // otherwise the next execution can acquire the lock and read the pre-write
+    // state, which duplicated INC-06 dry-run evidence under concurrency.
+    try {
+      if (typeof SpreadsheetApp !== 'undefined' && typeof SpreadsheetApp.flush === 'function') {
+        SpreadsheetApp.flush();
+      }
+    } catch (_flushError) {
+      // Never mask the real result or error; the lock is still released below.
+    }
     lock.releaseLock();
   }
 }

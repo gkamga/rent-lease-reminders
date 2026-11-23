@@ -27,7 +27,11 @@ test('both isolated clasp targets upload only the application source', () => {
       'src/services/Validation.gs', 'src/services/TenantLease.gs',
       'src/services/LedgerMath.gs', 'src/services/RentLedger.gs',
       'src/services/LateFee.gs', 'src/services/Reconciliation.gs',
-      'src/services/Dashboard.gs', 'src/ui/Index.html',
+      'src/services/Dashboard.gs', 'src/notifications/Calendar.gs',
+      'src/notifications/Settings.gs', 'src/notifications/Templates.gs',
+      'src/notifications/Idempotency.gs', 'src/notifications/Eligibility.gs',
+      'src/notifications/Dispatcher.gs', 'src/notifications/TriggerInstaller.gs',
+      'src/ui/Index.html',
     ].sort());
   }
 });
