@@ -1038,9 +1038,15 @@ test('INC-06: the Notifications page exposes preview and record controls only', 
   for (const forbidden of [
     'sendNotification', 'retryNotification', 'postLateFee', 'MailApp', 'GmailApp',
     'UrlFetchApp', 'ScriptApp', 'approveLateFee', 'markPeriodReady',
+    'installDailyScheduler_', 'removeDailyScheduler_', 'dailyDispatcher_', 'newTrigger',
   ]) {
     assert.equal(script.includes(forbidden), false,
       `notification page must not reference ${forbidden}`);
+  }
+  for (const forbidden of ['installDailyScheduler_', 'removeDailyScheduler_',
+    'dailyDispatcher_', 'ScriptApp', 'newTrigger']) {
+    assert.equal(html.includes(forbidden), false,
+      `the page must not expose trigger management: ${forbidden}`);
   }
 });
 

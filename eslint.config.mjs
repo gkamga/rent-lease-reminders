@@ -391,6 +391,18 @@ export default [
         buildNotificationPreviewFromWorkbook_: 'readonly',
         computeNotificationPreview_: 'readonly',
         requireScheduledOwner_: 'readonly',
+        dailyDispatcher_: 'readonly',
+        // INC-06 I6-09 trigger management (the only ScriptApp module)
+        SCHEDULER_HANDLER_: 'readonly',
+        SCHEDULER_TIME_ZONE_: 'readonly',
+        SCHEDULER_HOUR_: 'readonly',
+        SCHEDULER_APPROVED_ENVIRONMENTS_: 'readonly',
+        requireSchedulerOwner_: 'readonly',
+        schedulerConfiguration_: 'readonly',
+        ownedSchedulerTriggers_: 'readonly',
+        isClockTrigger_: 'readonly',
+        installDailyScheduler_: 'readonly',
+        removeDailyScheduler_: 'readonly',
         // Apps Script built-ins
         SpreadsheetApp: 'readonly',
         LockService: 'readonly',

@@ -10,7 +10,8 @@ export const sourceFiles = ['src/config/Config.gs', 'src/security/Auth.gs', 'src
   'src/services/LateFee.gs', 'src/services/Reconciliation.gs', 'src/services/Dashboard.gs',
   'src/notifications/Calendar.gs', 'src/notifications/Settings.gs',
   'src/notifications/Templates.gs', 'src/notifications/Idempotency.gs',
-  'src/notifications/Eligibility.gs', 'src/notifications/Dispatcher.gs'];
+  'src/notifications/Eligibility.gs', 'src/notifications/Dispatcher.gs',
+  'src/notifications/TriggerInstaller.gs'];
 export const owner = 'owner@foundation.test';
 
 export function runtime({ properties = {}, active = owner, effective = owner, identityError = false } = {}) {

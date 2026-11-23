@@ -1031,12 +1031,18 @@ test('SEC-01/SEC-02: notification RPCs are owner-only', () => {
   assert.throws(() => scheduledNonOwner.context.dailyDispatcher_(), /Access denied/);
 });
 
-test('SEC-03: no provider, trigger or URL API is touched', () => {
+test('SEC-03: the dry-run path touches no provider, trigger or URL API', () => {
   const { context } = createWorkbookRuntime();
   assert.doesNotThrow(() => context.previewNotifications('2026-12-06'));
   assert.equal(typeof context.MailApp, 'undefined');
   assert.equal(typeof context.UrlFetchApp, 'undefined');
-  assert.equal(typeof context.ScriptApp, 'undefined');
+  assert.equal(typeof context.ScriptApp, 'undefined',
+    'preview and evidence paths never consult ScriptApp');
+  // TriggerInstaller.gs is loaded but dormant; only its private entry points
+  // reference ScriptApp, and the static boundary is pinned in
+  // tests/trigger-installer.test.mjs.
+  assert.equal(typeof context.installDailyScheduler_, 'function');
+  assert.equal(typeof context.dailyDispatcher_, 'function');
 });
 
 test('getNotificationScheduleStatus reports due and missed evidence read-only', () => {
