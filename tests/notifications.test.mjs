@@ -788,6 +788,7 @@ class MockRange {
   }
   setValues(data) {
     this.sheet.shared.writes++;
+    this.sheet.shared.events.push('write');
     for (let r = 0; r < data.length; r++) {
       const rowIndex = this.row + r - 1;
       while (this.sheet.rows.length <= rowIndex) { this.sheet.rows.push([]); }
@@ -814,15 +815,24 @@ class MockSpreadsheet {
 }
 
 function createWorkbookRuntime(options = {}) {
-  const shared = { writes: 0 };
+  const shared = { writes: 0, events: [] };
   const ss = new MockSpreadsheet('notifications-test', shared);
   const properties = {
     APP_ENV: 'DEV', ADMIN_EMAIL: options.adminEmail || OWNER,
     APP_TIME_ZONE: TZ, ...(options.properties || {}),
   };
   const sandbox = {
-    LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock: () => {} }) },
-    SpreadsheetApp: { getActiveSpreadsheet: () => ss, openById: () => ss },
+    LockService: {
+      getScriptLock: () => ({
+        tryLock: () => true,
+        releaseLock: () => shared.events.push('release'),
+      }),
+    },
+    SpreadsheetApp: {
+      getActiveSpreadsheet: () => ss,
+      openById: () => ss,
+      flush: () => shared.events.push('flush'),
+    },
     PropertiesService: {
       getScriptProperties: () => ({
         getProperties: () => ({ ...properties }),
@@ -902,6 +912,20 @@ test('RUN-01/RUN-04/RUN-05: a recorded dry run writes only RunLog and AuditLog',
   const forced = context.runNotificationDryRun('2026-12-06', { force: true, reason: 'Owner re-check' });
   assert.equal(rowsOf(ss, 'RunLog').length, runLogBefore + 2);
   assert.equal(forced.recorded.OVERDUE_RENT, 'RUN-20261206-OVERDUE_RENT-DRY' + '-R2');
+});
+
+test('concurrent-safe evidence: writes are flushed before the lock is released', () => {
+  const { context, shared } = createWorkbookRuntime();
+  context.runNotificationDryRun('2026-12-06');
+
+  const firstWrite = shared.events.indexOf('write');
+  const flush = shared.events.indexOf('flush');
+  const release = shared.events.indexOf('release');
+  assert.ok(firstWrite !== -1, 'the run writes evidence');
+  assert.ok(flush > firstWrite,
+    `flush must follow the evidence writes: ${JSON.stringify(shared.events)}`);
+  assert.ok(release > flush,
+    `flush must happen while the lock is still held: ${JSON.stringify(shared.events)}`);
 });
 
 test('forced dry runs require a reason and still cannot send', () => {
