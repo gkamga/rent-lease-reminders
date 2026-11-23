@@ -38,9 +38,9 @@ Alternatively use **Deploy → New deployment → Web app** in the Apps Script e
 
 Local tests exercise both public endpoints with fake identities/configuration and fakes that fail on any Sheet/mail/SMS/trigger/Drive access. They do not establish Google-hosted access control. Record real owner/signed-out/second-account evidence in the readiness record before production. Those external checks remain pending.
 
-## INC-07 email scope and readiness gate (not deployed)
+## INC-07 email scope and readiness gate (not activated)
 
-INC-07 implementation is code and automated-test only. **No deployment, no `script.send_mail` reauthorization, no TEST/LIVE property, no trigger and no email send was performed.**
+INC-07 implementation is committed and was isolated-live verified read-only. **No DEV or PROD deployment, no `script.send_mail` reauthorization, no TEST/LIVE property, no trigger and no email send was performed.** A temporary, owner-only versioned deployment in a separate synthetic sandbox was used for the read-only checks and then deleted; its `/exec` returns 404.
 
 The manifest now requests exactly one new runtime scope: `https://www.googleapis.com/auth/script.send_mail`. Before any authorized send the owner must:
 

@@ -51,9 +51,9 @@ The notification engine reads the workbook `Settings` tab once per preview and n
 
 INC-06 has no enable flag. It never posts a fee and never sends email/SMS. Trigger installation is managed only by the private, owner-gated `src/notifications/TriggerInstaller.gs`; no trigger is installed by deployment, startup, page load or a web RPC. `dailyDispatcher_` and both installer helpers are private and are not reachable through `google.script.run` or the editor's function picker. Installation requires `APP_ENV=DEV`, the dry-run safety flags below and an approved `America/New_York` timezone, and adds only the `script.scriptapp` scope. The standard `clasp run`/API path is unavailable without owner-controlled GCP/OAuth setup. The isolated sandbox S4 run used a temporary owner-gated runner that was deleted after verification, and no trigger is currently installed.
 
-## Email delivery settings (INC-07, code-only)
+## Email delivery settings (INC-07, implemented; not activated)
 
-INC-07 implements the email gate but does **not** activate it. The committed examples keep `EMAIL_SEND_MODE=DISABLED`; no TEST or LIVE mode is configured in the repository. Any real send requires a separate owner authorization, the `script.send_mail` reauthorization, PRE-06 and PRE-09.
+INC-07 implements the email gate and passed isolated read-only live verification, but it does **not** activate it. The committed examples keep `EMAIL_SEND_MODE=DISABLED`; no TEST or LIVE mode is configured in the repository. Any real send requires a separate owner authorization, the `script.send_mail` reauthorization, PRE-06 and PRE-09.
 
 **Mode matrix (enforced in code):**
 

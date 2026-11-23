@@ -3,8 +3,10 @@
 **Product:** Rent & Lease Reminder Manager  
 **Increment:** INC-07 — Email sender, alerts and error handling  
 **Baseline:** `main` at `4397ff3` (INC-00 through INC-06 technically accepted)  
-**Authorization:** Owner authorization dated 2026-11-22 approving PD-18 through PD-35 with the PD-23 (whole-batch quota) and PD-34 (account capacity) amendments. Implementation and automated testing were authorized; **no `MailApp.sendEmail()` call, TEST/LIVE activation, trigger installation, deployment or real transmission was authorized.**  
-**Date:** 2026-11-22  
+**Status:** **Implemented, committed and isolated-live verified read-only.** No TEST or LIVE delivery was activated.  
+**Authorization:** Owner authorization dated 2026-11-22 approving PD-18 through PD-35 with the PD-23 (whole-batch quota) and PD-34 (account capacity) amendments, plus the 2026-11-22 authorization for version control and isolated read-only live verification. **No `MailApp.sendEmail()` call, TEST/LIVE activation, trigger installation, real transmission or merge was authorized.**  
+**Commit:** `02f7c63` on the INC-07 feature branch, pushed to `origin`; based on `4397ff3`.  
+**Date:** Implementation 2026-11-22; commit and isolated live verification 2026-11-23  
 **Audience:** Landlord/owner, developer, QA/reviewer
 
 ## 1. Outcome
@@ -29,8 +31,10 @@ INC-07 is implemented in source and covered by automated tests. The implementati
 - No TEST or LIVE Script Property is active; the committed examples remain `EMAIL_SEND_MODE=DISABLED`.
 - No `script.send_mail` consent/reauthorization has been performed.
 - No trigger is installed; `EMAIL_KILL_SWITCH=false` and the production scheduler remains disabled.
-- No deployment, workbook migration, financial mutation, SMS path or provider credential.
+- No DEV, PROD or production deployment. A temporary versioned deployment existed only in the isolated sandbox for read-only verification and was deleted; its `/exec` now returns 404.
+- No workbook migration, financial mutation, SMS path or provider credential.
 - No TEST email, real tenant recipient or production message has been transmitted.
+- No `script.send_mail` reauthorization has been granted; the provider quota read still fails closed.
 
 ## 2. Authorization safeguards honored
 
@@ -92,6 +96,8 @@ INC-07 is implemented in source and covered by automated tests. The implementati
 | Synthetic data validation | **PASS** |
 | Static provider boundary | MailApp referenced only in `EmailAdapter.gs`; no GmailApp, UrlFetchApp, Twilio or new ScriptApp use |
 | Manifest scope list | Accepted scopes plus only `script.send_mail`; `members: []`; `access=MYSELF`; no `executionApi` |
+| Commit gate | `npm run check` re-run on a clean tree before commit: 514 Node + 15 Python pass, data validation passes, security scan passes (124 files). Commit `02f7c63`; no credentials or real tenant data staged. |
+| Isolated live verification | **PASS (read-only/fail-closed only).** Deployed source 29/29 byte-identical; default `DISABLED`; mode matrix, kill switch, allowlist and tenant-overlap refusals verified; 300/300 decisions unchanged; all 15 workbook tabs identical; no send path reached. See §9. |
 
 Key behaviour tests include: every mode × environment cell; strict address/header-injection rejection; adapter argument shape and no-lock-during-send; recognized failure vs unknown outcome; duplicate/blocked event keys; stale `RESERVED`/`SUBMITTING` recovery; whole-batch quota refusal and mid-run quota stop; kill switch mid-run (including alert suppression); time budget; pre-send READY/revision/hold/amount/contact/template revalidation; TEST isolation with no `SendLog` writes; retry payload-drift refusal; unknown-outcome evidence requirement; masked/escaped UI evidence; and non-owner denial on every new RPC.
 
@@ -137,6 +143,86 @@ Key behaviour tests include: every mode × environment cell; strict address/head
 
 ## 8. Stop point and next action
 
-The implementation stops at the local verification gate and read-only acceptance review. No real TEST email may be transmitted, and no LIVE configuration, trigger or deployment may be activated, without a separate explicit owner authorization that names the recipients, notice types, maximum message count and time window.
+The implementation is committed and the isolated read-only live gate has passed. **The stop point is immediately before `MailApp.sendEmail()`.** No real TEST email may be transmitted, and no LIVE configuration, trigger or deployment may be activated, without a separate explicit owner authorization that names the recipients, notice types, maximum message count and time window.
 
-Suggested next action: review this report, run `npm run check`, and perform the read-only live acceptance checks in `docs/DEPLOYMENT.md`. Then decide whether to authorize the `script.send_mail` reauthorization and a named DEV TEST-mode exercise (ELIVE-01–ELIVE-12). INC-07 must not be merged and INC-08 must not begin without explicit approval.
+Suggested next action: review §9 and §10, then decide whether to authorize the `script.send_mail` reauthorization and a named DEV TEST-mode exercise (ELIVE-01–ELIVE-12). INC-07 must not be merged and INC-08 must not begin without explicit approval.
+
+## 9. Isolated live verification (Phase 2)
+
+### 9.1 Environment and method
+
+Verification used a **separate, owner-only Apps Script sandbox** and its disposable synthetic workbook — not the accepted DEV project or workbook. The sandbox source was replaced with the committed branch, and a temporary versioned owner-only web-app deployment was created and driven with the owner's bearer token from headless Chrome through `google.script.run`.
+
+The workbook was reset to the canonical synthetic baseline through the application's own `importData` RPC (15 canonical fixture tabs, `COMMITTED`, 0 errors). Before property scenarios, the baseline was: 50 tenants, 51 leases, 210 charges, 184 payments, 184 allocations, 4 reconciliation rows, 2 holds, 3 fee policies, 6 templates, 6 `SendLog` rows, 3 `RunLog` rows and 197 `AuditLog` rows.
+
+A temporary, uncommitted sandbox helper was used only to read/set/delete Script Properties while exercising fail-closed configurations. Each helper still required the active **and** effective user to equal `ADMIN_EMAIL`; it skipped flag validation only so a deliberately invalid configuration could be restored. The helper file was removed and the sandbox source restored to the committed branch before the final source comparison.
+
+### 9.2 Deployed source and manifest
+
+| Check | Result |
+|---|---|
+| Versioned deployment source | **29/29 committed files byte-identical; 0 missing; 0 extra.** The Apps Script API file names omit `.gs`/`.html`, and the content was compared after normalising those names. |
+| Restored HEAD source after helper removal | **29/29 byte-identical; 0 missing; 0 extra.** |
+| OAuth scopes | Exactly `userinfo.email`, `spreadsheets`, `drive.file`, `script.locale`, `script.scriptapp`, `script.send_mail`. No Gmail, URL Fetch, Drive-wide or API-execution scope. |
+| Manifest web-app settings | `access=MYSELF`; no `executionApi`. |
+| Anonymous access | Versioned `/exec` without credentials returned **302** to Google sign-in. |
+| Private RPC surface | `submitEmail_`, `runEmailDispatchForDate_`, `dailyDispatcher_`, `reserveNotificationEventInternal_`, `emailTestConfigOrRefusal_` and the temporary helper returned **“RPC method not found.”** Only the owner-gated public RPCs are exposed; each calls `requireOwner_` before configuration or workbook access. |
+
+### 9.3 Safety checks
+
+| Requirement | Live result |
+|---|---|
+| Default mode is `DISABLED` | `getHealth` returned `deliveryMode=DISABLED`, `dryRun=true`, `liveSendEnabled=false`, `emailEnabled=false`, `smsEnabled=false`; `getEmailDeliveryStatus` returned `configuration_ok=true`, `kill_switch=false`, no TEST/LIVE controls active. |
+| Unsafe flag combinations fail closed | `EMAIL_SEND_MODE=TEST` with `EMAIL_ENABLED=false`; TEST with `LIVE_SEND_ENABLED=true`; TEST with `SMS_ENABLED=true`; and an invalid mode all failed with **`Application configuration is unavailable.`** before any workbook read or provider call. |
+| DEV cannot enter LIVE | LIVE flags with `APP_ENV=DEV` failed with **`LIVE email is permitted only in PROD.`** |
+| PROD cannot enter TEST | TEST flags with `APP_ENV=PROD` failed with **`TEST email is permitted only in DEV.`** |
+| Kill switch prevents sending | With a valid DEV TEST configuration and `EMAIL_KILL_SWITCH=true`, status reported `BLOCKED_KILL_SWITCH`; `sendTestEmail` and `runTestEmailDispatch` both returned `BLOCKED_KILL_SWITCH`. No `TEST_SEND` run row, no `TEST_EMAIL_*` audit row and no `SendLog` row was written. |
+| Only allowlisted recipients qualify for TEST | With one allowlisted tester, `previewEmailDispatch` planned 43 email events and **every item was redirected to the masked allowlist address**; `is_test=true` for every item; the raw tenant address did not appear in the response. |
+| TEST cannot use a tenant address | Setting `EMAIL_TEST_RECIPIENTS` to a real synthetic tenant address was refused with **`EMAIL_TEST_RECIPIENT_IS_TENANT`**; no send occurred. |
+| TEST cannot consume production event keys | TEST previews are read-only: `SendLog` stayed at 6 rows, no `TEST_SEND` run row and no `TEST_EMAIL_*` audit row was created. A real TEST send was **not** executed, so the live send path was not exercised. |
+| No public RPC bypasses owner authorization | Anonymous `/exec` is denied; private helpers are not callable; every public email RPC calls `requireOwner_` before any read or provider access. A second-account negative test was not possible in the owner-only sandbox and remains a code/automated-test result. |
+
+### 9.4 Decision and financial invariants
+
+| Check | Result |
+|---|---|
+| Notification decisions | **300 expected / 300 actual, 0 mismatches** against `ExpectedNotifications.csv` for `2026-11-20`, `2026-11-25` and `2026-12-06`, comparing notice type, tenant, lease, channel, `should_send`, reason code, reference/period and amount. |
+| Workflow coverage | The three previews returned 100 decisions each for `LEASE_RENEWAL`, `UPCOMING_RENT` and `OVERDUE_RENT`. |
+| Financial and operational tabs | **All 15 tabs identical before and after** the read-only checks: `Charges` 210, `Payments` 184, `Allocations` 184, `Reconciliation` 4, `Holds` 2, `FeePolicies` 3, `Tenants` 50, `Leases` 51, `SendLog` 6, `RunLog` 3, `AuditLog` 197, `Templates` 6, `Settings` 21, `Properties` 12, `Landlords` 1. |
+| No email transmitted | No `MailApp.sendEmail()` call was made. No `TEST_EMAIL_SENT`/`TEST_EMAIL_FAILED` audit row and no `TEST_SEND` run row exists. `SendLog` remained 6 rows. |
+| Provider quota | `MailApp.getRemainingDailyQuota()` returned unavailable (`ok=false`, `remaining=null`) in every TEST configuration. The manifest requests `script.send_mail`, but the owner has not reauthorized the project for it. A send would therefore fail closed at quota preflight even if the other TEST gates were opened. |
+
+### 9.5 Cleanup and isolation
+
+- The temporary versioned sandbox deployment was deleted through the Apps Script API; its `/exec` now returns **404**. Only the pre-existing owner-only HEAD deployment remains.
+- The temporary property helper was removed and the sandbox source restored to the committed branch (29/29 files, 0 mismatches).
+- Script Properties were restored exactly to their pre-verification values; the diff check returned no differences.
+- The sandbox workbook's Settings tab was restored from the baseline fixture; all 15 tabs are identical to the pre-check baseline.
+- The accepted DEV project and workbook were **not** modified. Every push, deployment and RPC in this phase targeted the sandbox. The DEV project's last update predates this verification and its existing deployments (HEAD, v9, v10) are unchanged.
+- The sandbox project and workbook remain for owner-UI cleanup; their identifiers are retained outside Git with the sanitized evidence. They contain synthetic data only.
+
+### 9.6 Limitations of the live gate
+
+1. **No TEST or LIVE send was executed.** The live evidence covers the read-only, configuration-refusal and kill-switch paths. The actual adapter call, acceptance handling, `ACCEPTED` finalization, owner alert and retry/resolve paths remain covered by automated tests only.
+2. No second Google account was available, so non-owner denial is proven by the owner gate, the anonymous `/exec` denial and automated tests rather than a live second-account call.
+3. `PROD`/`DISABLED` and `LIVE` dispatch were not exercised beyond the mode-matrix refusals.
+4. No trigger, schedule, Workspace quota or real tenant recipient was involved.
+5. `SCRIPT.send_mail` consent was not granted; the provider quota read failing closed confirms the send dependency is not yet authorized.
+
+## 10. Exact remaining TEST prerequisites
+
+A real TEST send remains blocked until every item below is satisfied and separately authorized.
+
+1. **Owner reauthorization of `script.send_mail`.** Reauthorize the sandbox or DEV project in a real browser and confirm the consent screen. `getRemainingDailyQuota()` must return a number rather than `EMAIL_QUOTA_UNAVAILABLE`.
+2. **PRE-06 sender approval.** Approve the owner Google account, display name (`EMAIL_FROM_NAME`) and monitored reply-to (`EMAIL_REPLY_TO`).
+3. **PRE-09 copy and destinations.** Approve non-fixture email copy for each notice type, the exact test destinations and the retry/escalation policy. LIVE rejects `TEST`, `FIXTURE`, `FICTIONAL` and `FOR TESTING ONLY` copy; TEST accepts the approved copy under the TEST envelope.
+4. **Named TEST authorization.** A separate owner authorization naming the tester address(es), notice types, maximum number of messages and time window. This report does not grant it.
+5. **Mode and flags.** Set `APP_ENV=DEV`, `EMAIL_SEND_MODE=TEST`, `EMAIL_ENABLED=true`, `LIVE_SEND_ENABLED=false`, `DRY_RUN_DEFAULT=true`, `SMS_ENABLED=false`, `FEE_AUTO_POST_ENABLED=false`, `EMAIL_KILL_SWITCH=false`, `EMAIL_FROM_NAME`, `EMAIL_REPLY_TO`, `EMAIL_ALERT_RECIPIENT` and 1–3 `EMAIL_TEST_RECIPIENTS`.
+6. **Align the Settings tab and Script Properties.** Live verification found that the fixture `Settings` tab can disagree with Script Properties; disagreement is refused as `EMAIL_CONFIG_CONFLICT`. Both sources must carry the same `EMAIL_ENABLED`, `LIVE_SEND_ENABLED`, `DRY_RUN_DEFAULT`, `SMS_ENABLED` and `FEE_AUTO_POST_ENABLED` values.
+7. **Recipient isolation.** Every TEST recipient must pass strict address validation, must not match any tenant email and must not be a tenant address; the code refuses with `EMAIL_TEST_RECIPIENT_IS_TENANT`.
+8. **Disposable workbook.** Use the isolated or a disposable synthetic workbook, keep the accepted DEV workbook out of the exercise, and verify after each test that `SendLog` and every financial tab are unchanged.
+9. **Quota and caps.** Keep at least the alert reserve available; `EMAIL_TEST_MAX_PER_DAY` remains 1–5 and the batch remains owner-triggered only. The scheduled trigger stays dry-run; no trigger is installed.
+10. **No LIVE.** `LIVE_SEND_ENABLED` stays false, `EMAIL_SEND_MODE` never becomes `LIVE` in DEV, `SMS_ENABLED` stays false, and no production deployment or trigger is created.
+11. **Post-test evidence.** Record which message arrived, sender display name, reply-to, TEST envelope, masked tester, template id/version, payload digest and quota change; then remove the test properties if TEST is no longer authorized.
+
+Even after TEST passes, LIVE remains blocked by PRE-02/03/05/08/09, the legal/consent review, the Workspace/quota decision and a separate LIVE authorization and deployment approval.
