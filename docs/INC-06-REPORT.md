@@ -203,6 +203,8 @@ Each run wrote exactly one redacted `AuditLog` row (`NOTIFICATION_DRY_RUN`). The
 
 A real time-driven invocation was **not observed**. The I6-09 remediation now provides the private, owner-gated installer, but the owner's existing Apps Script setup cannot invoke it securely (§5.6). No trigger was installed in the sandbox, DEV or production, and no scheduled execution ran.
 
+**Actual scheduled-execution evidence: none.** Because no trigger was installed, there is no scheduled `RunLog`/`AuditLog` execution to report. The evidence for this increment is the 24-test installer suite and the earlier manual isolated dry-run evidence in §5.2; no scheduled evidence is claimed.
+
 What is verified instead:
 
 - `TriggerInstaller.gs` is the only module that references `ScriptApp`.
@@ -270,6 +272,7 @@ Until those steps are performed and approved, S4 remains **BLOCKED**, not merely
 - `TriggerInstaller.gs` was not pushed to the sandbox because pushing the new `script.scriptapp` scope would require owner reauthorization and would change the environment under test.
 - The accepted DEV project/workbook were not called or changed.
 - No trigger exists in the sandbox, DEV or production; no scheduled execution was observed.
+- **Trigger removal:** not applicable live because no trigger was installed. The automated suite covers safe, repeated and unrelated-preserving removal. No test trigger remains because none was created.
 - Automated evidence: **424 Node + 15 Python tests** pass; the security scan passes over 106 files with protected fixtures unchanged.
 
 **Evidence files (sanitized; outside Git):**
