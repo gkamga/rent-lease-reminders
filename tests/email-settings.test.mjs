@@ -85,11 +85,11 @@ test('mode parsing is exact and never defaults to a permissive value', () => {
   assert.equal(build(disabledProps({ APP_ENV: '' })).reasonCode, 'EMAIL_CONFIG_INVALID');
 });
 
-test('DISABLED preserves every INC-06 rejection', () => {
+test('DISABLED preserves every INC-06 rejection except the SMS flag', () => {
   for (const overrides of [
-    { EMAIL_ENABLED: 'true' }, { LIVE_SEND_ENABLED: 'true' }, { SMS_ENABLED: 'true' },
+    { EMAIL_ENABLED: 'true' }, { LIVE_SEND_ENABLED: 'true' },
     { FEE_AUTO_POST_ENABLED: 'true' }, { DRY_RUN_DEFAULT: 'false' },
-    { EMAIL_ENABLED: 'TRUE' }, { SMS_ENABLED: '' },
+    { EMAIL_ENABLED: 'TRUE' },
   ]) {
     const result = build(disabledProps(overrides));
     assert.equal(result.ok, false, JSON.stringify(overrides));
@@ -101,11 +101,18 @@ test('DISABLED preserves every INC-06 rejection', () => {
   assert.equal(ok.killSwitch, false);
 });
 
+test('email no longer treats SMS_ENABLED as an email conflict (PD-40)', () => {
+  // The email channel owns EMAIL_* only. SMS_ENABLED is validated against
+  // SMS_SEND_MODE by the SMS settings module, not by the email validator.
+  assert.equal(build(disabledProps({ SMS_ENABLED: 'true' })).ok, true);
+  assert.equal(build(testProps({ SMS_ENABLED: 'true' })).ok, true);
+  assert.equal(build(testProps({ SMS_ENABLED: '' })).ok, true);
+});
+
 test('TEST requires the exact flag combination and a DEV allowlist', () => {
   assert.equal(build(testProps({ EMAIL_ENABLED: 'false' })).reasonCode, 'EMAIL_CONFIG_CONFLICT');
   assert.equal(build(testProps({ LIVE_SEND_ENABLED: 'true' })).reasonCode, 'EMAIL_CONFIG_CONFLICT');
   assert.equal(build(testProps({ DRY_RUN_DEFAULT: 'false' })).reasonCode, 'EMAIL_CONFIG_CONFLICT');
-  assert.equal(build(testProps({ SMS_ENABLED: 'true' })).reasonCode, 'EMAIL_CONFIG_CONFLICT');
   assert.equal(build(testProps({ FEE_AUTO_POST_ENABLED: 'true' })).reasonCode, 'EMAIL_CONFIG_CONFLICT');
   assert.equal(build(testProps({ EMAIL_TEST_RECIPIENTS: '' })).reasonCode, 'EMAIL_CONFIG_INVALID');
   assert.equal(build(testProps({ EMAIL_TEST_RECIPIENTS: 'a@example.test,b@example.test,c@example.test,d@example.test' })).reasonCode, 'EMAIL_CONFIG_INVALID');

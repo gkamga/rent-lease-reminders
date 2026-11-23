@@ -1,4 +1,4 @@
-const APP_VERSION_ = '0.0.0-inc07';
+const APP_VERSION_ = '0.0.0-inc08';
 
 /** Owner-only foundation page. Request parameters confer no authority. */
 function doGet() {
@@ -14,6 +14,7 @@ function doGet() {
 function getHealth() {
   const config = requireOwner_();
   const deliveryMode = config.emailMode || 'DISABLED';
+  const sms = readSmsHealth_();
   return {
     status: 'OK',
     version: APP_VERSION_,
@@ -21,8 +22,14 @@ function getHealth() {
     dryRun: deliveryMode !== 'LIVE',
     liveSendEnabled: deliveryMode === 'LIVE',
     emailEnabled: deliveryMode !== 'DISABLED',
-    smsEnabled: false,
+    smsEnabled: sms.enabled,
     deliveryMode: deliveryMode,
+    smsDeliveryMode: sms.mode,
+    smsKillSwitch: sms.killSwitch,
+    smsBrandClass: sms.brandClass,
+    smsBrandClassVerified: sms.brandClassVerified,
+    smsConsentSync: sms.consentSync,
+    smsCaps: sms.caps,
   };
 }
 
