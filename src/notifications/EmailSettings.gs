@@ -436,7 +436,8 @@ function buildEmailDeliverySettings_(settingsRows, scriptProperties, now, option
     emailBooleanFlag_(settings, properties, 'LIVE_SEND_ENABLED', 'true', mode, conflicts);
     emailBooleanFlag_(settings, properties, 'DRY_RUN_DEFAULT', 'false', mode, conflicts);
   }
-  emailFlagAbsentOrFalse_(settings, properties, 'SMS_ENABLED', conflicts);
+  // SMS_ENABLED is the SMS channel's flag and is validated against SMS_SEND_MODE
+  // by the SMS settings module; a valid SMS mode is not an email conflict (PD-40).
   emailFlagAbsentOrFalse_(settings, properties, 'FEE_AUTO_POST_ENABLED', conflicts);
   emailFlagAbsentOrTrue_(settings, properties, 'REQUIRE_RECONCILIATION_READY', conflicts);
   emailFlagAbsentOrFalse_(settings, properties, 'OVERDUE_FEE_ONLY_ENABLED', conflicts);
@@ -610,9 +611,12 @@ function buildEmailDeliverySettings_(settingsRows, scriptProperties, now, option
  */
 function buildNotificationSettingsForMode_(settingsRows, scriptProperties, tenantRows) {
   var properties = scriptProperties || {};
-  var rawMode = properties.EMAIL_SEND_MODE;
-  if (rawMode === undefined || rawMode === null || String(rawMode).trim() === '' ||
-      resolveEmailMode_(properties) === EMAIL_MODE_DISABLED_) {
+  var emailMode = resolveEmailMode_(properties);
+  var smsMode = resolveSmsMode_(properties);
+
+  // Both channels unconfigured: the accepted INC-06 validator is authoritative
+  // and the 300-decision oracle stays byte-identical.
+  if (emailMode === EMAIL_MODE_DISABLED_ && smsMode === SMS_MODE_DISABLED_) {
     return buildNotificationSettings_(settingsRows, properties);
   }
 
@@ -629,31 +633,50 @@ function buildNotificationSettingsForMode_(settingsRows, scriptProperties, tenan
     currency: map.DEFAULT_CURRENCY || 'USD',
   };
 
-  var emailConfig = buildEmailDeliverySettings_(settingsRows || [], properties, new Date(),
-    { tenantRows: tenantRows || [] });
-  if (!emailConfig.ok) {
-    return {
-      ok: false,
-      conflicts: emailConfig.conflicts && emailConfig.conflicts.length > 0
+  var conflicts = [];
+  var ok = true;
+
+  if (emailMode !== EMAIL_MODE_DISABLED_) {
+    var emailConfig = buildEmailDeliverySettings_(settingsRows || [], properties, new Date(),
+      { tenantRows: tenantRows || [] });
+    if (!emailConfig.ok) {
+      ok = false;
+      conflicts = conflicts.concat(emailConfig.conflicts && emailConfig.conflicts.length > 0
         ? emailConfig.conflicts
-        : [{ key: 'EMAIL_SEND_MODE', source: 'CONFIG', value: emailConfig.reasonCode }],
-      settings: base.settings,
-      timeZone: base.timeZone,
-      requireReconciliationReady: true,
-      overdueFeeOnlyEnabled: false,
-      dryRunDefault: true,
-      runWindowLocal: base.runWindowLocal,
-      currency: base.currency,
-    };
+        : [{ key: 'EMAIL_SEND_MODE', source: 'CONFIG', value: emailConfig.reasonCode }]);
+    } else {
+      base.dryRunDefault = emailConfig.mode !== EMAIL_MODE_LIVE_;
+    }
+  } else {
+    // Email is DISABLED. Preserve every INC-06 email rejection except the SMS
+    // flag, which the SMS validator owns (PD-40 cross-channel independence).
+    var emailOnlyConflicts = buildNotificationSettings_(settingsRows, properties).conflicts
+      .filter(function (conflict) { return conflict.key !== 'SMS_ENABLED'; });
+    if (emailOnlyConflicts.length > 0) {
+      ok = false;
+      conflicts = conflicts.concat(emailOnlyConflicts);
+    }
   }
+
+  if (smsMode !== SMS_MODE_DISABLED_) {
+    var smsConfig = buildSmsDeliverySettings_(settingsRows || [], properties, new Date(),
+      { tenantRows: tenantRows || [] });
+    if (!smsConfig.ok) {
+      ok = false;
+      conflicts = conflicts.concat(smsConfig.conflicts && smsConfig.conflicts.length > 0
+        ? smsConfig.conflicts
+        : [{ key: 'SMS_SEND_MODE', source: 'CONFIG', value: smsConfig.reasonCode }]);
+    }
+  }
+
   return {
-    ok: true,
-    conflicts: [],
+    ok: ok,
+    conflicts: conflicts,
     settings: base.settings,
     timeZone: base.timeZone,
     requireReconciliationReady: true,
     overdueFeeOnlyEnabled: false,
-    dryRunDefault: emailConfig.mode !== EMAIL_MODE_LIVE_,
+    dryRunDefault: base.dryRunDefault,
     runWindowLocal: base.runWindowLocal,
     currency: base.currency,
   };

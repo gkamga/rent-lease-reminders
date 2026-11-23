@@ -275,12 +275,35 @@ test('no usable timezone is a configuration conflict', () => {
 });
 
 test('live-delivery Script Properties refuse installation', () => {
-  for (const key of ['LIVE_SEND_ENABLED', 'EMAIL_ENABLED', 'SMS_ENABLED', 'FEE_AUTO_POST_ENABLED']) {
+  for (const key of ['LIVE_SEND_ENABLED', 'EMAIL_ENABLED', 'FEE_AUTO_POST_ENABLED']) {
     const { context, state } = createRuntime({ properties: { [key]: 'true' } });
     assert.throws(() => context.installDailyScheduler_(),
       /Live delivery and automatic fees are disabled/);
     assert.equal(state.newTriggerCalls.length, 0, `${key} must not create a trigger`);
   }
+});
+
+test('inconsistent SMS flags refuse installation (PD-40)', () => {
+  // SMS_ENABLED=true with no SMS mode is a contradiction of the DISABLED SMS
+  // mode and fails closed, but through the SMS consistency gate, not the email
+  // live-delivery gate.
+  const { context, state } = createRuntime({ properties: { SMS_ENABLED: 'true' } });
+  assert.throws(() => context.installDailyScheduler_(),
+    /SMS delivery flags are inconsistent/);
+  assert.equal(state.newTriggerCalls.length, 0, 'inconsistent SMS flags must not create a trigger');
+});
+
+test('a valid SMS TEST configuration keeps the dry-run trigger safe', () => {
+  const { context, state } = createRuntime({
+    properties: {
+      SMS_SEND_MODE: 'TEST', SMS_ENABLED: 'true', SMS_LIVE_SEND_ENABLED: 'false',
+      SMS_DRY_RUN_DEFAULT: 'true', SMS_KILL_SWITCH: 'false',
+    },
+  });
+  const result = context.installDailyScheduler_();
+  assert.equal(result.ok, true);
+  assert.equal(result.installed, true);
+  assert.equal(state.newTriggerCalls.length, 1);
 });
 
 test('a live-delivery Settings row refuses installation', () => {

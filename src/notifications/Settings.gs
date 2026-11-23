@@ -7,7 +7,7 @@
  */
 
 var NOTIFICATION_LIVE_FLAG_KEYS_ = [
-  'LIVE_SEND_ENABLED', 'EMAIL_ENABLED', 'SMS_ENABLED', 'FEE_AUTO_POST_ENABLED',
+  'LIVE_SEND_ENABLED', 'EMAIL_ENABLED', 'FEE_AUTO_POST_ENABLED',
 ];
 
 /** Convert Settings tab rows to a deterministic key -> trimmed string map. */
@@ -78,6 +78,14 @@ function buildNotificationSettings_(settingsRows, scriptProperties) {
     });
   }
 
+  // INC-08 (PD-40): SMS_ENABLED is the SMS channel's flag, not an email
+  // conflict. It is rejected here only when SMS is unconfigured; a configured
+  // SMS mode owns the flag and is validated by the SMS settings module.
+  var smsConflicts = smsEnabledModeConflicts_(settings, properties);
+  for (var s = 0; s < smsConflicts.length; s++) {
+    conflicts.push(smsConflicts[s]);
+  }
+
   var timeZone = settings.timezone !== undefined && settings.timezone !== ''
     ? settings.timezone
     : (properties.APP_TIME_ZONE !== undefined ? String(properties.APP_TIME_ZONE).trim() : '');
@@ -93,4 +101,24 @@ function buildNotificationSettings_(settingsRows, scriptProperties) {
     runWindowLocal: settings.RUN_WINDOW_LOCAL || '',
     currency: settings.DEFAULT_CURRENCY || 'USD',
   };
+}
+
+/**
+ * SMS_ENABLED consistency for the INC-06 baseline validator. When SMS is
+ * configured (TEST/LIVE), the flag is owned by the SMS settings module and is
+ * not treated as an email conflict. When SMS is unconfigured, SMS_ENABLED must
+ * be absent or exactly "false" in both sources.
+ */
+function smsEnabledModeConflicts_(settings, properties) {
+  if (resolveSmsMode_(properties) !== SMS_MODE_DISABLED_) { return []; }
+  var conflicts = [];
+  var propertyValue = properties.SMS_ENABLED;
+  if (propertyValue !== undefined && propertyValue !== null && !isExplicitFalse_(propertyValue)) {
+    conflicts.push({ key: 'SMS_ENABLED', source: 'SCRIPT_PROPERTY', value: String(propertyValue) });
+  }
+  var settingsValue = settings.SMS_ENABLED;
+  if (settingsValue !== undefined && settingsValue !== '' && !isExplicitFalse_(settingsValue)) {
+    conflicts.push({ key: 'SMS_ENABLED', source: 'SETTINGS', value: String(settingsValue) });
+  }
+  return conflicts;
 }

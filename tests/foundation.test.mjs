@@ -34,6 +34,19 @@ for (const environment of ['DEV', 'PROD']) {
       status: 'OK', version: pkg.version, environment,
       dryRun: true, liveSendEnabled: false, emailEnabled: false, smsEnabled: false,
       deliveryMode: 'DISABLED',
+      smsDeliveryMode: 'DISABLED',
+      smsKillSwitch: true,
+      smsBrandClass: 'NOT_CONFIGURED',
+      smsBrandClassVerified: false,
+      smsConsentSync: 'NOT_CONFIGURED',
+      smsCaps: {
+        maxRecipientsPerRun: 50,
+        maxSegmentsPerRun: 100,
+        maxRecipientsPerDay: 75,
+        maxSegmentsPerDay: 150,
+        maxSegmentsPerMonth: 450,
+        monthlyBudgetUsd: 15,
+      },
     });
     assert.deepEqual(calls.privileged, []);
   });

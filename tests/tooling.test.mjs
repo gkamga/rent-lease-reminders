@@ -28,7 +28,8 @@ test('both isolated clasp targets upload only the application source', () => {
       'src/services/LedgerMath.gs', 'src/services/RentLedger.gs',
       'src/services/LateFee.gs', 'src/services/Reconciliation.gs',
       'src/services/Dashboard.gs', 'src/notifications/Calendar.gs',
-      'src/notifications/Settings.gs', 'src/notifications/Templates.gs',
+      'src/notifications/Settings.gs', 'src/notifications/SmsSettings.gs',
+      'src/notifications/Templates.gs',
       'src/notifications/Idempotency.gs', 'src/notifications/Eligibility.gs',
       'src/notifications/Dispatcher.gs', 'src/notifications/TriggerInstaller.gs',
       'src/notifications/EmailSettings.gs', 'src/notifications/EmailAdapter.gs',
@@ -48,10 +49,12 @@ test('INC-07: MailApp is confined to EmailAdapter.gs and no other provider exist
       assert.equal(/\bMailApp\b/.test(source), false,
         `${path} must not reference MailApp`);
     }
-    for (const forbidden of ['GmailApp', 'UrlFetchApp', 'Twilio', 'twilio']) {
+    for (const forbidden of ['GmailApp', 'UrlFetchApp', 'Twilio', 'twilio', 'api.twilio.com']) {
       assert.equal(source.includes(forbidden), false,
         `${path} must not reference ${forbidden}`);
     }
+    assert.equal(/function\s+doPost\b/.test(source), false,
+      `${path} must not define a public webhook entry point`);
   }
 });
 

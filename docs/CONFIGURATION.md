@@ -88,6 +88,52 @@ Every mode also requires exact flag consistency. `DISABLED` requires `EMAIL_ENAB
 
 **Kill switch:** set `EMAIL_KILL_SWITCH=true` in Script Properties. The next run records `BLOCKED_KILL_SWITCH`, submits nothing (including the owner alert) and the UI shows a persistent banner. No redeploy is needed. Only `false` is safe; any other value fails configuration validation.
 
+## SMS configuration (INC-08 Step 1, configuration gate only)
+
+INC-08 Step 1 adds a pure, fail-closed SMS configuration gate (`src/notifications/SmsSettings.gs`) and additive health fields. It makes **no network call**, writes no consent, sends no SMS, adds no adapter/dispatcher/RPC/trigger/deployment, and does not change the manifest. In `DISABLED`/absent mode the application behaves exactly as before; SMS stays `DISABLED` and the independent SMS kill switch defaults **ON**.
+
+**Mode matrix (enforced in code):**
+
+| `APP_ENV` | `SMS_SEND_MODE` | Allowed |
+|---|---|---|
+| `DEV` | `DISABLED` | Yes |
+| `DEV` | `TEST` | Yes |
+| `DEV` | `LIVE` | **No** |
+| `PROD` | `DISABLED` | Yes |
+| `PROD` | `TEST` | **No** |
+| `PROD` | `LIVE` | Only after external approvals |
+
+Flag consistency: `DISABLED` requires `SMS_ENABLED=false`, `SMS_LIVE_SEND_ENABLED=false`, `SMS_DRY_RUN_DEFAULT=true`; `TEST` requires `SMS_ENABLED=true`, `SMS_LIVE_SEND_ENABLED=false`, `SMS_DRY_RUN_DEFAULT=true`; `LIVE` requires `SMS_ENABLED=true`, `SMS_LIVE_SEND_ENABLED=true`, `SMS_DRY_RUN_DEFAULT=false`. `FEE_AUTO_POST_ENABLED` must always be `false`; `REQUIRE_RECONCILIATION_READY` true/absent; `OVERDUE_FEE_ONLY_ENABLED` false/absent. Email and SMS flags are independent: `SMS_ENABLED` is validated against `SMS_SEND_MODE`, not against the email mode (PD-40). A conflict between Script Properties and the `Settings` tab fails closed.
+
+**Kill switch:** the independent `SMS_KILL_SWITCH` defaults to **ON** when absent; only an explicit `false` permits TEST/LIVE. `DISABLED` is unaffected by the switch (it already sends nothing). No redeploy is needed to stop SMS.
+
+**Key inventory** (all values are strings; no secret is ever returned by configuration or health):
+
+| Key | Accepted values | Required | Purpose |
+|---|---|---|---|
+| `SMS_SEND_MODE` | `DISABLED`, `TEST`, `LIVE`; absent = `DISABLED` | Yes for INC-08 | Authoritative SMS mode. |
+| `SMS_ENABLED` | `false` for `DISABLED`; `true` for `TEST`/`LIVE` | Consistency | Mirrors the SMS mode. |
+| `SMS_LIVE_SEND_ENABLED` | `false` for `DISABLED`/`TEST`; `true` for `LIVE` | Consistency | Second live key. |
+| `SMS_DRY_RUN_DEFAULT` | `true` for `DISABLED`/`TEST`; `false` for `LIVE` | Consistency | Scheduled dry-run default. |
+| `SMS_KILL_SWITCH` | `false` to allow; absent/`true` stops SMS | Yes | Emergency stop; defaults ON. |
+| `TWILIO_ACCOUNT_SID`, `TWILIO_API_KEY_SID`, `TWILIO_API_KEY_SECRET`, `TWILIO_MESSAGING_SERVICE_SID` | Non-empty | TEST/LIVE | Credential presence only; the secret is never returned or logged. |
+| `TWILIO_FROM` | E.164 | No | Single-sender fallback; refused together with a Messaging Service. |
+| `SMS_ALERT_RECIPIENT` | Strict email; defaults to `ADMIN_EMAIL` | TEST/LIVE | Operational alerts. |
+| `SMS_TEST_RECIPIENTS` | 1–3 comma-separated E.164 numbers | TEST | Sole TEST destinations; must not match any tenant phone. |
+| `SMS_SENDER_APPROVED_BY`, `SMS_COPY_APPROVED_BY`, `SMS_CAMPAIGN_APPROVED_BY` | Non-empty | LIVE | Approval evidence. |
+| `SMS_BRAND_CLASS` | `SOLE_PROPRIETOR`, `LOW_VOLUME_STANDARD`, `STANDARD` | LIVE | Must match the EIN/legal-status tree. |
+| `SMS_LEGAL_STATUS` | `REGISTERED_ENTITY`, `INDIVIDUAL_SOLE_PROPRIETOR` | LIVE | Used with `SMS_EIN_VERIFIED`. |
+| `SMS_EIN_VERIFIED` | `true`/`false` | LIVE | Verification status only; never the EIN. |
+| `SMS_EIN_EVIDENCE_REF` | Non-empty when `SMS_EIN_VERIFIED=true` | Conditional | Evidence pointer, not the EIN. |
+| `SMS_BUSINESS_NAME`, `SMS_BRAND_APPROVED_AT` | Non-empty | LIVE | Brand identity and approval evidence. |
+| `SMS_SEND_WINDOW_START`/`_END` | `HH:MM` local; start < end | LIVE | Send window (recommended 09:00–17:00 `America/New_York`). |
+| `SMS_ALLOWED_COUNTRY_CODES` | Comma-separated; default `1` | No | US-only recipient policy. |
+| `SMS_PILOT_TENANT_IDS` | 0–5 `T-###` | No | First-live-cycle pilot. |
+| `SMS_ENROLLMENT_REQUIRED` | `true`/`false`; default `true` | No | `false` requires `SMS_ENROLLMENT_EXEMPTION_REF`. |
+| Per-run/day/month caps, budget, inbound-sync and status-sync keys | Bounded integers/decimals | No | `SMS_MAX_RECIPIENTS_PER_RUN` (≤50), `SMS_MAX_SEGMENTS_PER_RUN` (≤100), `SMS_MAX_RECIPIENTS_PER_DAY` (≤75), `SMS_MAX_SEGMENTS_PER_DAY` (≤150), `SMS_MAX_SEGMENTS_PER_MONTH` (≤450), `SMS_MONTHLY_BUDGET_USD` (default 15.00), `SMS_RUN_TIME_BUDGET_MS`, inbound overlap/page/record/staleness/backfill and status-sync settings. |
+
+No Twilio account, number, credential, registration, provider call or scope is added by Step 1; the `TWILIO_*` keys are validated for presence only. `getHealth()` adds `smsDeliveryMode`, `smsEnabled`, `smsKillSwitch`, `smsBrandClass`, `smsBrandClassVerified`, `smsConsentSync` (`NOT_CONFIGURED`) and `smsCaps` — none of which contain a secret, an EIN, a SID or a phone number.
+
 ## Future inventory (not read by this skeleton)
 
 Do not create provider credentials for INC-00.
