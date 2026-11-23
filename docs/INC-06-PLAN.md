@@ -1,7 +1,7 @@
 # INC-06 Implementation Plan — Scheduled Reminder Decision Engine (Dry Run)
 
 **Baseline:** accepted `main` at `893e905` (INC-00 through INC-05 technically accepted)  
-**Status:** **IMPLEMENTED — DRY RUN ONLY** (2026-11-22)  
+**Status:** **IMPLEMENTED AND ISOLATED-LIVE VERIFIED — DRY RUN ONLY** (2026-11-22; real scheduled-trigger invocation NOT VERIFIED)  
 **Scope:** one landlord, approximately 50 tenants, existing Google Apps Script + Google Sheets architecture  
 **Authoritative inputs:** [`01-PRD.md`](01-PRD.md), [`02-ARCHITECTURE.md`](02-ARCHITECTURE.md), [`03-IMPLEMENTATION-PLAN.md`](03-IMPLEMENTATION-PLAN.md), [`READINESS-CHECKLIST.md`](READINESS-CHECKLIST.md), [`INC-04-REPORT.md`](INC-04-REPORT.md), [`INC-05-REPORT.md`](INC-05-REPORT.md)
 
