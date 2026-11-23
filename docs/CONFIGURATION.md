@@ -53,7 +53,7 @@ INC-06 has no enable flag. It never posts a fee and never sends email/SMS. Trigg
 
 ## Email delivery settings (INC-07, implemented; not activated)
 
-INC-07 implements the email gate and passed isolated read-only live verification, but it does **not** activate it. The committed examples keep `EMAIL_SEND_MODE=DISABLED`; no TEST or LIVE mode is configured in the repository. Any real send requires a separate owner authorization, the `script.send_mail` reauthorization, PRE-06 and PRE-09.
+INC-07 implements the email gate, passed isolated read-only live verification, and delivered one owner-authorized TEST message in the disposable sandbox on 2026-11-23. It does **not** activate email elsewhere. The committed examples keep `EMAIL_SEND_MODE=DISABLED`; no TEST or LIVE mode is configured in the repository, and the sandbox was returned to `DISABLED` with the kill switch active. Any further real send requires a new owner authorization and, for LIVE, PRE-06 and PRE-09.
 
 **Mode matrix (enforced in code):**
 
@@ -84,7 +84,7 @@ Every mode also requires exact flag consistency. `DISABLED` requires `EMAIL_ENAB
 | `EMAIL_SENDER_APPROVED_BY` / `EMAIL_COPY_APPROVED_BY` | Non-empty owner-approved identifier | PRE-06/PRE-09 evidence for LIVE. |
 | `EMAIL_PILOT_TENANT_IDS` | 0–5 comma-separated `T-###` | Optional first-live-cycle pilot. |
 
-**Scope change:** `src/appsscript.json` now includes exactly one additional scope, `https://www.googleapis.com/auth/script.send_mail`. No Gmail, URL Fetch, Twilio or API-execution scope is present. The owner must reauthorize the project after this manifest change before any real send; that reauthorization has not been performed as part of INC-07 implementation.
+**Scope change:** `src/appsscript.json` now includes exactly one additional scope, `https://www.googleapis.com/auth/script.send_mail`. No Gmail, URL Fetch, Twilio or API-execution scope is present. The disposable sandbox project was reauthorized for this scope and used it for one authorized TEST message; the accepted DEV and PROD projects have **not** been reauthorized, so any real send there still requires an owner browser consent.
 
 **Kill switch:** set `EMAIL_KILL_SWITCH=true` in Script Properties. The next run records `BLOCKED_KILL_SWITCH`, submits nothing (including the owner alert) and the UI shows a persistent banner. No redeploy is needed. Only `false` is safe; any other value fails configuration validation.
 

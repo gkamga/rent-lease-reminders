@@ -40,9 +40,9 @@ Local tests exercise both public endpoints with fake identities/configuration an
 
 ## INC-07 email scope and readiness gate (not activated)
 
-INC-07 implementation is committed and was isolated-live verified read-only. **No DEV or PROD deployment, no `script.send_mail` reauthorization, no TEST/LIVE property, no trigger and no email send was performed.** A temporary, owner-only versioned deployment in a separate synthetic sandbox was used for the read-only checks and then deleted; its `/exec` returns 404.
+INC-07 implementation is committed, was isolated-live verified read-only, and delivered one owner-authorized TEST message in the disposable sandbox on 2026-11-23. **No DEV or PROD deployment, no production trigger and no production email send exists.** The sandbox was restored to `DISABLED` with the kill switch active. A temporary, owner-only versioned deployment in the synthetic sandbox was used for verification and then deleted; its `/exec` returns 404.
 
-The manifest now requests exactly one new runtime scope: `https://www.googleapis.com/auth/script.send_mail`. Before any authorized send the owner must:
+The manifest requests exactly one new runtime scope: `https://www.googleapis.com/auth/script.send_mail`. It was consented to in the disposable sandbox only. Before any authorized send in DEV or PROD the owner must:
 
 1. Review the consent screen showing permission to send email as the owner.
 2. Reauthorize the DEV/PROD project after the manifest push.

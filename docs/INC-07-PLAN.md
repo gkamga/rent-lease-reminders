@@ -2,7 +2,7 @@
 
 **Product:** Rent & Lease Reminder Manager  
 **Increment:** INC-07 — Email sender, alerts and error handling  
-**Status:** **Implemented, committed and isolated-live verified read-only** under the owner authorization dated 2026-11-22 (PD-18–PD-35 approved with the PD-23/PD-34 amendments; version control and isolated read-only verification approved 2026-11-22). No `MailApp.sendEmail()` call has been made, no TEST or LIVE configuration is active, no `script.send_mail` reauthorization has been performed, no trigger is installed, and no DEV/PROD deployment occurred. A temporary versioned deployment in an isolated sandbox was used for read-only checks and deleted. See [`INC-07-REPORT.md`](INC-07-REPORT.md) §9–§10.  
+**Status:** **Implemented, isolated-live verified, and TEST-delivered once** under the owner authorization dated 2026-11-22 (PD-18–PD-35 approved with the PD-23/PD-34 amendments; version control and isolated read-only verification approved 2026-11-22) and a separate one-message TEST authorization dated 2026-11-23. One authorized `UPCOMING_RENT` TEST email was submitted once, accepted by Google and owner-confirmed in the intended inbox. No second send exists; no TEST or LIVE configuration is active; the sandbox is `DISABLED` with the kill switch active; no trigger is installed; no DEV/PROD deployment occurred. A temporary versioned deployment in the isolated sandbox was used for checks and deleted. See [`INC-07-REPORT.md`](INC-07-REPORT.md) §9–§11.  
 **Baseline:** `main` at `4397ff3` (INC-00 through INC-06 technically accepted)  
 **Date:** 2026-11-22  
 **Audience:** Landlord/owner, developer, QA/reviewer
