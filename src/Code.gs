@@ -390,6 +390,11 @@ function saveLease(data) {
   return saveLease_(data);
 }
 
+/** Read-only report of invalid supersession links and unresolved overlaps. */
+function getLeaseSupersessionReport() {
+  return getLeaseSupersessionReport_();
+}
+
 // =========================================================================
 // INC-03: Charges, Payments, Allocations and Corrections
 // =========================================================================

@@ -864,6 +864,165 @@ test('saveLease_ detects overlapping dates and still saves', () => {
 });
 
 // =====================================================================
+// Lease supersession integrity
+// =====================================================================
+
+function setupSupersessionContext(leases, tenants) {
+  const ss = new MockSpreadsheet('Test');
+  const { context } = createRuntime(ss);
+  populateSheet(context, ss, 'Tenants', tenants || [
+    { tenant_id: 'T-001', name: 'Tenant One', property_id: 'P1', active: 'True' },
+    { tenant_id: 'T-002', name: 'Tenant Two', property_id: 'P1', active: 'True' },
+  ]);
+  populateSheet(context, ss, 'Leases', leases || []);
+  return { ss, context };
+}
+
+function supersessionLease(id, tenantId, start, end, successor, status) {
+  return {
+    lease_id: id, tenant_id: tenantId, start_date: start, end_date: end,
+    rent_cents: '150000', due_day: '1', status: status || 'ACTIVE',
+    renewal_status: '', superseded_by_lease_id: successor || '',
+    late_fee_policy_id: '', updated_at: 'now',
+  };
+}
+
+test('saveLease_ preserves superseded_by_lease_id when an edit omits the field', () => {
+  const { context } = setupSupersessionContext([
+    supersessionLease('L-001', 'T-001', '2026-01-01', '2027-01-31', 'L-002'),
+    supersessionLease('L-002', 'T-001', '2027-02-01', '2028-01-31', '', 'FUTURE'),
+  ]);
+
+  const result = context.saveLease_({
+    lease_id: 'L-001', tenant_id: 'T-001',
+    start_date: '2026-01-01', end_date: '2027-01-31',
+    rent_cents: '150000', due_day: '1', status: 'ACTIVE',
+  });
+  assert.equal(result.success, true);
+  assert.equal(context.getLease_('L-001').superseded_by_lease_id, 'L-002');
+
+  // An explicit blank from an old client must not erase the link either.
+  const blank = context.saveLease_({
+    lease_id: 'L-001', tenant_id: 'T-001',
+    start_date: '2026-01-01', end_date: '2027-01-31',
+    rent_cents: '150000', due_day: '1', status: 'ACTIVE',
+    superseded_by_lease_id: '',
+  });
+  assert.equal(blank.success, true);
+  assert.equal(context.getLease_('L-001').superseded_by_lease_id, 'L-002');
+});
+
+test('saveLease_ clears superseded_by_lease_id only on an explicit clear', () => {
+  const { context } = setupSupersessionContext([
+    supersessionLease('L-001', 'T-001', '2026-01-01', '2027-01-31', 'L-002'),
+    supersessionLease('L-002', 'T-001', '2027-02-01', '2028-01-31', '', 'FUTURE'),
+  ]);
+
+  const result = context.saveLease_({
+    lease_id: 'L-001', tenant_id: 'T-001',
+    start_date: '2026-01-01', end_date: '2027-01-31',
+    rent_cents: '150000', due_day: '1', status: 'ACTIVE',
+    superseded_by_lease_id: '', clear_superseded: true,
+  });
+  assert.equal(result.success, true);
+  assert.equal(context.getLease_('L-001').superseded_by_lease_id, '');
+});
+
+test('saveLease_ refuses self-reference, missing, cross-tenant and gap successors', () => {
+  const { context } = setupSupersessionContext([
+    supersessionLease('L-001', 'T-001', '2026-01-01', '2027-01-31', ''),
+    supersessionLease('L-002', 'T-001', '2027-02-01', '2028-01-31', '', 'FUTURE'),
+    supersessionLease('L-003', 'T-002', '2027-02-01', '2028-01-31', '', 'FUTURE'),
+    supersessionLease('L-004', 'T-001', '2027-03-15', '2028-03-14', '', 'FUTURE'),
+  ]);
+
+  const base = {
+    lease_id: 'L-001', tenant_id: 'T-001',
+    start_date: '2026-01-01', end_date: '2027-01-31',
+    rent_cents: '150000', due_day: '1', status: 'ACTIVE',
+  };
+
+  const self = context.saveLease_(Object.assign({}, base, { superseded_by_lease_id: 'L-001' }));
+  assert.equal(self.success, false);
+  assert.ok(self.errors.some(e => e.indexOf('cannot be superseded by itself') !== -1));
+
+  const missing = context.saveLease_(Object.assign({}, base, { superseded_by_lease_id: 'L-999' }));
+  assert.equal(missing.success, false);
+  assert.ok(missing.errors.some(e => e.indexOf('does not exist') !== -1));
+
+  const crossTenant = context.saveLease_(Object.assign({}, base, { superseded_by_lease_id: 'L-003' }));
+  assert.equal(crossTenant.success, false);
+  assert.ok(crossTenant.errors.some(e => e.indexOf('belongs to tenant') !== -1));
+
+  const gap = context.saveLease_(Object.assign({}, base, { superseded_by_lease_id: 'L-004' }));
+  assert.equal(gap.success, false);
+  assert.ok(gap.errors.some(e => e.indexOf('uncovered gap') !== -1));
+});
+
+test('saveLease_ refuses a supersession cycle', () => {
+  const { context } = setupSupersessionContext([
+    supersessionLease('L-001', 'T-001', '2026-01-01', '2028-01-31', 'L-002'),
+    supersessionLease('L-002', 'T-001', '2026-01-01', '2028-01-31', ''),
+  ]);
+
+  const result = context.saveLease_({
+    lease_id: 'L-002', tenant_id: 'T-001',
+    start_date: '2026-01-01', end_date: '2028-01-31',
+    rent_cents: '150000', due_day: '1', status: 'ACTIVE',
+    superseded_by_lease_id: 'L-001',
+  });
+  assert.equal(result.success, false);
+  assert.ok(result.errors.some(e => e.indexOf('creates a cycle') !== -1));
+});
+
+test('editing a lease refuses to invalidate a link held by another lease', () => {
+  const { context } = setupSupersessionContext([
+    supersessionLease('L-001', 'T-001', '2026-01-01', '2027-01-31', 'L-002'),
+    supersessionLease('L-002', 'T-001', '2027-02-01', '2028-01-31', '', 'FUTURE'),
+  ]);
+
+  const result = context.saveLease_({
+    lease_id: 'L-002', tenant_id: 'T-002',
+    start_date: '2027-02-01', end_date: '2028-01-31',
+    rent_cents: '150000', due_day: '1', status: 'FUTURE',
+  });
+  assert.equal(result.success, false);
+  assert.ok(result.errors.some(e => e.indexOf('Affected lease L-001') !== -1));
+  // The refused edit did not change the stored tenant.
+  assert.equal(context.getLease_('L-002').tenant_id, 'T-001');
+});
+
+test('getLeaseSupersessionReport_ reports invalid links and unresolved overlaps without writing', () => {
+  const { ss, context } = setupSupersessionContext([
+    supersessionLease('L-001', 'T-001', '2025-01-01', '2025-12-31', 'L-999'),
+    supersessionLease('L-002', 'T-001', '2026-01-01', '2026-12-31', ''),
+    supersessionLease('L-003', 'T-001', '2026-06-01', '2027-05-31', ''),
+  ]);
+  const before = ss.getSheetByName('Leases').rows.length;
+
+  const report = context.getLeaseSupersessionReport_();
+  assert.equal(report.invalid_link_count, 1);
+  assert.equal(report.invalid_links[0].lease_id, 'L-001');
+  assert.ok(report.invalid_links[0].codes.indexOf('SUCCESSOR_NOT_FOUND') !== -1);
+  assert.equal(report.unresolved_overlap_count, 1);
+  assert.equal(report.unresolved_overlaps[0].lease_ids.join(','), 'L-002,L-003');
+  assert.equal(ss.getSheetByName('Leases').rows.length, before, 'report must not write');
+});
+
+test('validateLeaseSupersession_ accepts a contiguous renewal', () => {
+  const { context } = createRuntime(new MockSpreadsheet('Test'));
+  const leases = [
+    supersessionLease('L-001', 'T-001', '2026-01-01', '2027-01-31', ''),
+    supersessionLease('L-002', 'T-001', '2027-02-01', '2028-01-31', '', 'FUTURE'),
+  ];
+  const result = context.validateLeaseSupersession_(
+    'L-001', 'T-001', 'L-002', '2026-01-01', '2027-01-31', leases
+  );
+  assert.equal(result.valid, true);
+  assert.equal(result.errors.length, 0);
+});
+
+// =====================================================================
 // findActiveLease_ Tests
 // =====================================================================
 

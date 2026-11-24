@@ -408,6 +408,42 @@ test('generateRentCharges creates one charge per eligible lease and is idempoten
   assert.equal(ss.shared.writesOutsideLock, 0);
 });
 
+test('generateRentCharges refuses duplicate charges for unresolved overlapping active leases', () => {
+  const tenants = [tenantRow()];
+  const leases = [
+    leaseRow({lease_id: 'L-001', start_date: '2026-01-01', end_date: '2026-12-31'}),
+    leaseRow({lease_id: 'L-002', start_date: '2026-06-01', end_date: '2027-12-31'}),
+  ];
+  const {context, ss} = setupMinimal({tenants, leases, charges: []});
+
+  const blocked = context.generateRentCharges_('2026-12');
+  assert.equal(blocked.success, true);
+  assert.equal(blocked.created, 0, 'no charge may be generated while the overlap is unresolved');
+  assert.equal(blocked.skipped, 2);
+  assert.equal(blocked.conflicts.length, 1);
+  assert.equal(blocked.conflicts[0].tenant_id, 'T-001');
+  assert.equal(blocked.conflicts[0].lease_ids.join(','), 'L-001,L-002');
+  assert.equal(readTab(context, 'Charges').length, 0);
+  assert.equal(ss.shared.writesOutsideLock, 0);
+
+  // Recording a valid supersession resolves the conflict: only the successor
+  // is billed, so the tenant never receives two rent charges for one period.
+  const linked = context.saveLease_({
+    lease_id: 'L-001', tenant_id: 'T-001', start_date: '2026-01-01',
+    end_date: '2026-12-31', rent_cents: '150000', due_day: '1', status: 'ACTIVE',
+    superseded_by_lease_id: 'L-002',
+  });
+  assert.equal(linked.success, true);
+
+  const generated = context.generateRentCharges_('2026-12');
+  assert.equal(generated.success, true);
+  assert.equal(generated.created, 1);
+  assert.equal(generated.conflicts.length, 0);
+  const charges = readTab(context, 'Charges');
+  assert.equal(charges.length, 1);
+  assert.equal(charges[0].lease_id, 'L-002');
+});
+
 test('generated charges preserve historical rent when the lease amount changes', () => {
   const {context} = setupMinimal({charges: []});
   const january = context.generateRentCharges_('2027-01');
