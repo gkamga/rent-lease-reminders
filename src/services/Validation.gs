@@ -331,6 +331,210 @@ function findConflictingLeases_(leases, tenantId, startDate, endDate, excludeLea
 }
 
 /**
+ * Validate one supersession link (lease -> successor).
+ *
+ * A successor must exist, belong to the same tenant, cannot be the lease
+ * itself and must not create a cycle. Its term must cover the end of the
+ * predecessor term: it may start no later than the day after the predecessor
+ * ends and must end on or after the predecessor end. A contiguous renewal
+ * therefore passes, while a gap or a successor that ends early fails.
+ *
+ * @param {string|null} leaseId - The lease being edited, or null for a new one.
+ * @param {string} tenantId - Tenant of the lease being edited.
+ * @param {string} successorId - Proposed successor lease ID.
+ * @param {string} startDate - Lease start date (YYYY-MM-DD).
+ * @param {string} endDate - Lease end date (YYYY-MM-DD).
+ * @param {Object[]} leases - Current lease rows.
+ * @returns {Object} { valid: boolean, errors: string[], codes: string[] }
+ */
+function validateLeaseSupersession_(leaseId, tenantId, successorId, startDate, endDate, leases) {
+  var errors = [];
+  var codes = [];
+
+  function fail(code, message) {
+    codes.push(code);
+    errors.push('Lease: ' + message);
+  }
+
+  if (!successorId) {
+    return { valid: true, errors: errors, codes: codes };
+  }
+
+  successorId = String(successorId).trim();
+  if (leaseId && successorId === String(leaseId)) {
+    fail('SELF_REFERENCE', 'a lease cannot be superseded by itself.');
+    return { valid: false, errors: errors, codes: codes };
+  }
+
+  if (!isValidId_('lease_id', successorId)) {
+    fail('INVALID_SUCCESSOR_ID', 'superseded_by_lease_id must be a valid L-### lease ID.');
+    return { valid: false, errors: errors, codes: codes };
+  }
+
+  var byId = {};
+  for (var i = 0; i < (leases || []).length; i++) {
+    byId[leases[i].lease_id] = leases[i];
+  }
+
+  var successor = byId[successorId];
+  if (!successor) {
+    fail('SUCCESSOR_NOT_FOUND', 'successor lease ' + successorId + ' does not exist.');
+    return { valid: false, errors: errors, codes: codes };
+  }
+
+  if (String(successor.tenant_id || '') !== String(tenantId || '')) {
+    fail('TENANT_MISMATCH', 'successor lease ' + successorId +
+      ' belongs to tenant ' + (successor.tenant_id || '(none)') +
+      ', not ' + (tenantId || '(none)') + '.');
+  }
+
+  var predecessorStart = parseDateOnlyToUtcMs_(startDate);
+  var predecessorEnd = parseDateOnlyToUtcMs_(endDate);
+  var successorStart = parseDateOnlyToUtcMs_(successor.start_date);
+  var successorEnd = parseDateOnlyToUtcMs_(successor.end_date);
+  if (predecessorStart !== null && predecessorEnd !== null) {
+    if (successorStart === null || successorEnd === null ||
+        !isValidDateRange_(successor.start_date, successor.end_date)) {
+      fail('SUCCESSOR_INVALID_DATES', 'successor lease ' + successorId +
+        ' does not have a valid start/end date range.');
+    } else {
+      if (successorEnd < predecessorEnd) {
+        fail('SUCCESSOR_ENDS_BEFORE_PREDECESSOR', 'successor lease ' + successorId +
+          ' ends before this lease, so it cannot cover the superseded term.');
+      }
+      if (successorStart > predecessorEnd + 86400000) {
+        fail('SUCCESSOR_GAP', 'successor lease ' + successorId +
+          ' starts more than one day after this lease ends, leaving an uncovered gap.');
+      }
+    }
+  }
+
+  // Walk the successor chain. Reaching the edited lease or revisiting any
+  // lease in the chain is a cycle and must be refused.
+  var seen = {};
+  seen[successorId] = true;
+  var cursor = successor;
+  while (cursor && String(cursor.superseded_by_lease_id || '').trim() !== '') {
+    var nextId = String(cursor.superseded_by_lease_id).trim();
+    if ((leaseId && nextId === String(leaseId)) || seen[nextId]) {
+      fail('CYCLE', 'supersession chain for ' + successorId + ' creates a cycle.');
+      break;
+    }
+    seen[nextId] = true;
+    cursor = byId[nextId];
+  }
+
+  return { valid: errors.length === 0, errors: errors, codes: codes };
+}
+
+/**
+ * Validate every existing link that points at an edited lease. The caller
+ * passes the lease array with the edited row already in place, so an edit that
+ * would break another lease's supersession (for example a tenant or end-date
+ * change) is refused before it is written.
+ */
+function validateAffectedSupersessionLinks_(editedLease, leases) {
+  var errors = [];
+  if (!editedLease || !editedLease.lease_id) {
+    return { valid: true, errors: errors };
+  }
+  for (var i = 0; i < (leases || []).length; i++) {
+    var lease = leases[i];
+    if (lease.lease_id === editedLease.lease_id) {continue;}
+    if (String(lease.superseded_by_lease_id || '').trim() !== editedLease.lease_id) {continue;}
+    var result = validateLeaseSupersession_(
+      lease.lease_id, lease.tenant_id, lease.superseded_by_lease_id,
+      lease.start_date, lease.end_date, leases
+    );
+    for (var e = 0; e < result.errors.length; e++) {
+      errors.push('Affected lease ' + lease.lease_id + ': ' + result.errors[e]);
+    }
+  }
+  return { valid: errors.length === 0, errors: errors };
+}
+
+/**
+ * Read-only inventory of invalid supersession relationships.
+ * @param {Object[]} leases
+ * @returns {Object[]}
+ */
+function evaluateLeaseSupersessionLinks_(leases) {
+  var issues = [];
+  for (var i = 0; i < (leases || []).length; i++) {
+    var lease = leases[i];
+    var successorId = String(lease.superseded_by_lease_id || '').trim();
+    if (!successorId) {continue;}
+    var result = validateLeaseSupersession_(
+      lease.lease_id, lease.tenant_id, successorId,
+      lease.start_date, lease.end_date, leases
+    );
+    if (!result.valid) {
+      issues.push({
+        lease_id: lease.lease_id,
+        tenant_id: lease.tenant_id,
+        superseded_by_lease_id: successorId,
+        codes: result.codes,
+        errors: result.errors,
+      });
+    }
+  }
+  return issues;
+}
+
+/**
+ * Find tenants whose overlapping ACTIVE/FUTURE leases have no explicit
+ * supersession link. These are the tenants for which rent-charge generation
+ * must refuse to pick a lease automatically.
+ * @param {Object[]} leases
+ * @returns {Object[]}
+ */
+function findUnresolvedOverlappingActiveLeases_(leases) {
+  var byTenant = {};
+  for (var i = 0; i < (leases || []).length; i++) {
+    var lease = leases[i];
+    if (lease.status !== 'ACTIVE' && lease.status !== 'FUTURE') {continue;}
+    if (!byTenant[lease.tenant_id]) {byTenant[lease.tenant_id] = [];}
+    byTenant[lease.tenant_id].push(lease);
+  }
+
+  var issues = [];
+  for (var tenantId in byTenant) {
+    if (!Object.prototype.hasOwnProperty.call(byTenant, tenantId)) {continue;}
+    var tenantLeases = byTenant[tenantId];
+    for (var a = 0; a < tenantLeases.length; a++) {
+      for (var b = a + 1; b < tenantLeases.length; b++) {
+        var left = tenantLeases[a];
+        var right = tenantLeases[b];
+        var leftStart = parseDateOnlyToUtcMs_(left.start_date);
+        var leftEnd = parseDateOnlyToUtcMs_(left.end_date);
+        var rightStart = parseDateOnlyToUtcMs_(right.start_date);
+        var rightEnd = parseDateOnlyToUtcMs_(right.end_date);
+        if (leftStart === null || leftEnd === null ||
+            rightStart === null || rightEnd === null) {continue;}
+        if (leftStart > rightEnd || rightStart > leftEnd) {continue;}
+        var resolved = String(left.superseded_by_lease_id || '').trim() === right.lease_id ||
+          String(right.superseded_by_lease_id || '').trim() === left.lease_id;
+        if (resolved) {continue;}
+        issues.push({
+          tenant_id: tenantId,
+          lease_ids: [left.lease_id, right.lease_id],
+          statuses: [left.status, right.status],
+          start_dates: [normalizeDateOnlyValue_(left.start_date), normalizeDateOnlyValue_(right.start_date)],
+          end_dates: [normalizeDateOnlyValue_(left.end_date), normalizeDateOnlyValue_(right.end_date)],
+        });
+      }
+    }
+  }
+
+  issues.sort(function (left, right) {
+    if (left.tenant_id < right.tenant_id) {return -1;}
+    if (left.tenant_id > right.tenant_id) {return 1;}
+    return 0;
+  });
+  return issues;
+}
+
+/**
  * Normalize a stored boolean-like consent/opt-out value to "True"/"False".
  * Anything other than a recognized true value is treated as false so a
  * malformed cell can never grant authorization.
