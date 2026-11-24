@@ -1,0 +1,49 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(npm run check)",
+      "Bash(npm run lint)",
+      "Bash(npm run validate:data)",
+      "Bash(npm run security:scan)",
+      "Bash(npm run prepare)",
+      "Bash(npm test)",
+      "Bash(node --test:*)",
+      "Bash(python3 -m unittest:*)",
+      "Bash(python3 scripts/security_scan.py --staged)",
+      "Bash(git status:*)",
+      "Bash(git diff:*)",
+      "Bash(git log:*)",
+      "Bash(git show:*)",
+      "Bash(git rev-parse:*)",
+      "Bash(ls:*)",
+      "Bash(wc:*)",
+      "Bash(head:*)",
+      "Bash(tail:*)"
+    ],
+    "deny": [
+      "Bash(clasp push:*)",
+      "Bash(clasp deploy:*)",
+      "Bash(clasp create-deployment:*)",
+      "Bash(clasp update-deployment:*)",
+      "Bash(clasp undeploy:*)",
+      "Bash(clasp run:*)",
+      "Bash(npx clasp push:*)",
+      "Bash(npx clasp deploy:*)",
+      "Bash(npx clasp run:*)"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/production-safety-guard.mjs\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}
