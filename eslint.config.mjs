@@ -92,6 +92,7 @@ export default [
         buildImportPreview_: 'readonly',
         computeReconciliationReport_: 'readonly',
         executeImport_: 'readonly',
+        sanitizeImportedTenantRows_: 'readonly',
         fullImport_: 'readonly',
         parseCsvText_: 'readonly',
         parseCsvLine_: 'readonly',
@@ -118,6 +119,11 @@ export default [
         validateTenantData_: 'readonly',
         validateLeaseData_: 'readonly',
         findDuplicateTenantsByUnit_: 'readonly',
+        normalizeConsentFlag_: 'readonly',
+        consentFlagIsTrue_: 'readonly',
+        normalizeSmsAuthorizationInitials_: 'readonly',
+        isValidSmsAuthorizationInitials_: 'readonly',
+        validateSmsAuthorizationRequest_: 'readonly',
         findConflictingLeases_: 'readonly',
         sanitizeHtml_: 'readonly',
         generateNextId_: 'readonly',
@@ -155,6 +161,10 @@ export default [
         listLeases_: 'readonly',
         getLease_: 'readonly',
         saveLease_: 'readonly',
+        smsAuthorizationAuditSnapshot_: 'readonly',
+        authorizeTenantSms_: 'readonly',
+        authorizeTenantsSms_: 'readonly',
+        disableTenantSms_: 'readonly',
         findActiveLease_: 'readonly',
         decorateTenant_: 'readonly',
         buildRowFromColumns_: 'readonly',
@@ -589,7 +599,7 @@ export default [
     rules: {
       // In Apps Script, trailing-underscore functions are shared across .gs files
       // and RPC handlers are called by name from the client.
-      'no-unused-vars': ['error', { argsIgnorePattern: '^_', caughtErrors: 'none', varsIgnorePattern: '^(_|.*_$|doGet|getHealth|getSchemaVersion|validateId|validateEventKey|importData|initializeTabs|verifyTabs|getReconciliationReport|createBackup|verifyBackup|exportAllData|getTenantBalance|getAuditLog|testLock|listTenants|getTenant|listProperties|saveTenant|deactivateTenant|listLeases|getLease|saveLease|generateRentCharges|generateNextMonthCharges|listCharges|getCharge|recordPayment|reconcilePayment|reversePayment|replacePayment|listPayments|getPayment|getTenantAccount|getOutstandingBalances|getUnpaidRentProjection|detectUnpaidRentDiscrepancies|listFeePolicies|listLateFeeCandidates|generateLateFeeCandidates|approveLateFee|waiveLateFee|adjustLateFee|placeHold|clearHold|listHolds|markPeriodReady|getReconciliationStatus|getDashboard|previewNotifications|runNotificationDryRun|getNotificationScheduleStatus|getEmailDeliveryStatus|previewEmailDispatch|sendTestEmail|runTestEmailDispatch|retryFailedEmailEvent|resolveUnknownEmailEvent|SHEET_CACHE_DURATION_MS_|TAB_SCHEMAS_|PROTECTED_TABS_|ID_PATTERNS_|EVENT_KEY_PATTERN_|SCHEMA_VERSION_)$' }],
+      'no-unused-vars': ['error', { argsIgnorePattern: '^_', caughtErrors: 'none', varsIgnorePattern: '^(_|.*_$|doGet|getHealth|getSchemaVersion|validateId|validateEventKey|importData|initializeTabs|verifyTabs|getReconciliationReport|createBackup|verifyBackup|exportAllData|getTenantBalance|getAuditLog|testLock|listTenants|getTenant|listProperties|saveTenant|deactivateTenant|authorizeTenantSms|authorizeTenantsSms|disableTenantSms|listLeases|getLease|saveLease|generateRentCharges|generateNextMonthCharges|listCharges|getCharge|recordPayment|reconcilePayment|reversePayment|replacePayment|listPayments|getPayment|getTenantAccount|getOutstandingBalances|getUnpaidRentProjection|detectUnpaidRentDiscrepancies|listFeePolicies|listLateFeeCandidates|generateLateFeeCandidates|approveLateFee|waiveLateFee|adjustLateFee|placeHold|clearHold|listHolds|markPeriodReady|getReconciliationStatus|getDashboard|previewNotifications|runNotificationDryRun|getNotificationScheduleStatus|getEmailDeliveryStatus|previewEmailDispatch|sendTestEmail|runTestEmailDispatch|retryFailedEmailEvent|resolveUnknownEmailEvent|SHEET_CACHE_DURATION_MS_|TAB_SCHEMAS_|PROTECTED_TABS_|ID_PATTERNS_|EVENT_KEY_PATTERN_|SCHEMA_VERSION_)$' }],
     },
   },
 ];

@@ -472,7 +472,10 @@
         <div class="card">
           <div class="card-header">
             <h2>Tenants</h2>
-            <button class="btn btn-primary" onclick="openTenantForm()">+ Add Tenant</button>
+            <div style="display:flex;gap:.5rem;flex-wrap:wrap">
+              <button class="btn" onclick="openBulkSmsAuthorization()">Authorize SMS for selected</button>
+              <button class="btn btn-primary" onclick="openTenantForm()">+ Add Tenant</button>
+            </div>
           </div>
           <div class="search-bar">
             <input type="text" id="tenant-search" placeholder="Search name, ID, email, unit…" oninput="debounceSearch('tenants')">
@@ -492,12 +495,14 @@
             <table>
               <thead>
                 <tr>
+                  <th><input type="checkbox" id="tenant-select-all" onclick="toggleAllTenants(this.checked)" title="Select all"></th>
                   <th>Name</th>
                   <th>ID</th>
                   <th>Property / Unit</th>
                   <th>Email / Phone</th>
                   <th>Leases</th>
                   <th>Status</th>
+                  <th>SMS</th>
                   <th></th>
                 </tr>
               </thead>
@@ -973,11 +978,8 @@
           <div class="form-group">
             <label><input type="checkbox" id="tf-email-allowed" checked> Email allowed</label>
           </div>
-          <div class="form-group">
-            <label><input type="checkbox" id="tf-sms-consent" checked> SMS consent</label>
-          </div>
           <div class="form-group full">
-            <label><input type="checkbox" id="tf-sms-optout"> SMS opt-out</label>
+            <div class="scope-note">SMS reminders are authorized only from the tenant detail page after you verify affirmative initials on the signed lease. Saving this form never grants SMS authorization or clears an opt-out.</div>
           </div>
         </div>
         <div id="tenant-form-errors" class="error-text" style="margin-top:.75rem"></div>
@@ -1120,6 +1122,55 @@
       </div>
     </div>
 
+    <!-- ======== SMS Authorization Modal (single tenant) ======== -->
+    <div id="sms-auth-modal" class="modal-overlay" style="display:none">
+      <div class="modal">
+        <h3>Authorize SMS reminders</h3>
+        <p id="sms-auth-tenant" style="color:var(--text-muted)"></p>
+        <div class="form-grid">
+          <div class="form-group full">
+            <label for="sms-auth-lease">Signed lease *</label>
+            <select id="sms-auth-lease"></select>
+          </div>
+          <div class="form-group full">
+            <label for="sms-auth-initials">Tenant initials next to the SMS clause *</label>
+            <input id="sms-auth-initials" maxlength="4" placeholder="e.g. AB" autocomplete="off">
+          </div>
+          <div class="form-group full">
+            <label class="filter-check">
+              <input type="checkbox" id="sms-auth-confirm">
+              I verified affirmative SMS initials on this tenant's signed lease.
+            </label>
+          </div>
+        </div>
+        <div id="sms-auth-errors" class="error-text" style="margin-top:.5rem"></div>
+        <div class="form-actions">
+          <button class="btn btn-primary" id="sms-auth-submit" onclick="submitSmsAuthorization()">Authorize</button>
+          <button class="btn" onclick="closeModal('sms-auth-modal')">Cancel</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ======== Bulk SMS Authorization Modal ======== -->
+    <div id="sms-bulk-modal" class="modal-overlay" style="display:none">
+      <div class="modal">
+        <h3>Authorize SMS reminders for selected tenants</h3>
+        <div class="scope-note" style="margin-bottom:.75rem">Enter the initials you verified next to the SMS clause on each tenant's signed lease. If any row is invalid, no tenant in the batch is changed.</div>
+        <div id="sms-bulk-rows"></div>
+        <div class="form-group full" style="margin-top:.75rem">
+          <label class="filter-check">
+            <input type="checkbox" id="sms-bulk-confirm">
+            I verified affirmative SMS initials on each selected tenant's signed lease.
+          </label>
+        </div>
+        <div id="sms-bulk-errors" class="error-text" style="margin-top:.5rem"></div>
+        <div class="form-actions">
+          <button class="btn btn-primary" id="sms-bulk-submit" onclick="submitBulkSmsAuthorization()">Authorize selected</button>
+          <button class="btn" onclick="closeModal('sms-bulk-modal')">Cancel</button>
+        </div>
+      </div>
+    </div>
+
     <!-- ======== Lease Detail Modal ======== -->
     <div id="lease-detail-modal" class="modal-overlay" style="display:none">
       <div class="modal">
@@ -1147,6 +1198,7 @@
         tenantFilter: { search: '', activeStatus: 'active', propertyId: '' },
         currentTenantId: null,
         currentLeaseId: null,
+        detailTenant: null,
         editingTenantId: null,
         editingLeaseId: null,
         // INC-03 rent ledger state.
@@ -1750,8 +1802,14 @@
           var activeBadge = t.active
             ? '<span class="badge badge-active">Active</span>'
             : '<span class="badge badge-inactive">Inactive</span>';
+          var smsBadge = t.sms_opt_out
+            ? '<span class="badge badge-inactive">Opted out</span>'
+            : (t.sms_consent
+              ? '<span class="badge badge-active">Authorized</span>'
+              : '<span class="badge badge-status">Not authorized</span>');
 
           tr.innerHTML =
+            '<td><input type="checkbox" class="tenant-select" value="' + escapeHtml(t.tenant_id) + '"></td>' +
             '<td class="clickable" onclick="showTenantDetail(\'' + t.tenant_id + '\')">' + escapeHtml(t.name) +
               (t.tenant_id ? '<br><small style="color:var(--text-muted)">' + escapeHtml(t.tenant_id) + '</small>' : '') +
             '</td>' +
@@ -1762,6 +1820,7 @@
             '<td><small>' + escapeHtml(t.email) + '<br>' + escapeHtml(t.phone_e164) + '</small></td>' +
             '<td>' + (t.leaseCount || 0) + '</td>' +
             '<td>' + activeBadge + '</td>' +
+            '<td>' + smsBadge + '</td>' +
             '<td><button class="btn btn-sm" onclick="showTenantDetail(\'' + t.tenant_id + '\')">View</button></td>';
 
           tbody.appendChild(tr);
@@ -1920,8 +1979,6 @@
               document.getElementById('tf-active').value = t.active ? 'True' : 'False';
               document.getElementById('tf-channel').value = t.preferred_channel || '';
               document.getElementById('tf-email-allowed').checked = t.email_allowed;
-              document.getElementById('tf-sms-consent').checked = t.sms_consent;
-              document.getElementById('tf-sms-optout').checked = t.sms_opt_out;
 
               // Set property dropdown
               var sel = document.getElementById('tf-property');
@@ -1949,8 +2006,6 @@
           document.getElementById('tf-active').value = 'True';
           document.getElementById('tf-channel').value = '';
           document.getElementById('tf-email-allowed').checked = true;
-          document.getElementById('tf-sms-consent').checked = true;
-          document.getElementById('tf-sms-optout').checked = false;
           document.getElementById('tf-property').value = '';
           showModal('tenant-modal');
         }
@@ -1982,8 +2037,6 @@
           zip: document.getElementById('tf-zip').value.trim(),
           active: document.getElementById('tf-active').value,
           email_allowed: document.getElementById('tf-email-allowed').checked ? 'True' : 'False',
-          sms_consent: document.getElementById('tf-sms-consent').checked ? 'True' : 'False',
-          sms_opt_out: document.getElementById('tf-sms-optout').checked ? 'True' : 'False',
           preferred_channel: document.getElementById('tf-channel').value,
           property: '',  // will be set server-side
         };
@@ -2035,6 +2088,7 @@
             }
 
             document.getElementById('detail-tenant-name').textContent = t.name;
+            state.detailTenant = t;
 
             var deactivateBtn = document.getElementById('detail-deactivate-btn');
             deactivateBtn.style.display = t.active ? '' : 'none';
@@ -2048,8 +2102,8 @@
               (t.email ? '<div class="detail-item"><div class="detail-label">Email</div><div class="detail-value">' + escapeHtml(t.email) + '</div></div>' : '') +
               (t.phone_e164 ? '<div class="detail-item"><div class="detail-label">Phone</div><div class="detail-value">' + escapeHtml(t.phone_e164) + '</div></div>' : '') +
               '<div class="detail-item"><div class="detail-label">Email Allowed</div><div class="detail-value">' + (t.email_allowed ? 'Yes' : 'No') + '</div></div>' +
-              '<div class="detail-item"><div class="detail-label">SMS Consent</div><div class="detail-value">' + (t.sms_consent ? 'Yes' : 'No') + '</div></div>' +
-              '<div class="detail-item"><div class="detail-label">SMS Opt-Out</div><div class="detail-value">' + (t.sms_opt_out ? 'Yes' : 'No') + '</div></div>' +
+              '<div class="detail-item"><div class="detail-label">SMS reminders authorized</div><div class="detail-value">' + (t.sms_consent ? 'Yes' : 'No') + '</div></div>' +
+              '<div class="detail-item"><div class="detail-label">SMS opt-out (suppression)</div><div class="detail-value">' + (t.sms_opt_out ? 'Yes' : 'No') + '</div></div>' +
               (t.preferred_channel ? '<div class="detail-item"><div class="detail-label">Preferred Channel</div><div class="detail-value">' + escapeHtml(t.preferred_channel) + '</div></div>' : '') +
               '</div>';
 
@@ -2091,6 +2145,18 @@
               }
             }
 
+            if (!t.phone_e164) {
+              html += '<div class="warn-text" style="margin-top:.75rem">A valid E.164 phone number is required before SMS reminders can be authorized.</div>';
+            }
+            if (t.sms_opt_out) {
+              html += '<div class="warn-text" style="margin-top:.75rem">This tenant has opted out. SMS delivery stays suppressed even if authorization is recorded.</div>';
+            }
+            html += '<div class="form-actions" style="justify-content:flex-start;margin-top:.75rem">' +
+              (t.sms_consent
+                ? '<button class="btn btn-danger btn-sm" onclick="disableSmsFromDetail()">Disable SMS reminders</button>'
+                : '<button class="btn btn-primary btn-sm" onclick="openSmsAuthorization()">Authorize SMS reminders</button>') +
+              '</div>';
+
             document.getElementById('detail-tenant-content').innerHTML = html;
           },
           failure: function (err) {
@@ -2119,6 +2185,215 @@
           },
           failure: function (err) {
             alert('Error: ' + err);
+          }
+        });
+      }
+
+      // ============================================================
+      // SMS reminder authorization
+      // ============================================================
+      function toggleAllTenants(checked) {
+        var boxes = document.querySelectorAll('.tenant-select');
+        for (var i = 0; i < boxes.length; i++) {
+          boxes[i].checked = !!checked;
+        }
+      }
+
+      function selectedTenantIds() {
+        var boxes = document.querySelectorAll('.tenant-select');
+        var ids = [];
+        for (var i = 0; i < boxes.length; i++) {
+          if (boxes[i].checked && boxes[i].value) {
+            ids.push(boxes[i].value);
+          }
+        }
+        return ids;
+      }
+
+      function findStateTenant(tenantId) {
+        for (var i = 0; i < (state.tenants || []).length; i++) {
+          if (state.tenants[i].tenant_id === tenantId) {
+            return state.tenants[i];
+          }
+        }
+        return null;
+      }
+
+      function openSmsAuthorization() {
+        var tenant = state.detailTenant;
+        if (!tenant) { return; }
+        var leaseSelect = document.getElementById('sms-auth-lease');
+        leaseSelect.innerHTML = '';
+        var leases = tenant.leases || [];
+        var preferred = tenant.activeLease ? tenant.activeLease.lease_id : '';
+        for (var i = 0; i < leases.length; i++) {
+          var lease = leases[i];
+          var opt = document.createElement('option');
+          opt.value = lease.lease_id;
+          opt.textContent = lease.lease_id + ' (' + lease.start_date + ' — ' +
+            lease.end_date + ', ' + lease.status + ')';
+          leaseSelect.appendChild(opt);
+        }
+        if (preferred && optionExists(leaseSelect, preferred)) {
+          leaseSelect.value = preferred;
+        }
+        document.getElementById('sms-auth-tenant').textContent =
+          tenant.name + ' (' + tenant.tenant_id + ') · ' +
+          (tenant.phone_e164 || 'no phone on file');
+        document.getElementById('sms-auth-initials').value = '';
+        document.getElementById('sms-auth-confirm').checked = false;
+        document.getElementById('sms-auth-errors').textContent = '';
+        document.getElementById('sms-auth-submit').disabled = false;
+        showModal('sms-auth-modal');
+      }
+
+      function submitSmsAuthorization() {
+        var tenant = state.detailTenant;
+        if (!tenant) { return; }
+        var leaseId = document.getElementById('sms-auth-lease').value;
+        var initials = document.getElementById('sms-auth-initials').value.trim();
+        var confirmed = document.getElementById('sms-auth-confirm').checked;
+        var errors = document.getElementById('sms-auth-errors');
+        if (!leaseId) {
+          errors.textContent = 'Select the signed lease.';
+          return;
+        }
+        if (!/^[A-Za-z]{2,4}$/.test(initials)) {
+          errors.textContent = 'Enter the 2-4 letter initials from the signed lease.';
+          return;
+        }
+        if (!confirmed) {
+          errors.textContent = 'Confirm that you verified the signed-lease initials.';
+          return;
+        }
+
+        document.getElementById('sms-auth-submit').disabled = true;
+        errors.textContent = '';
+        serverCall('authorizeTenantSms', [{
+          tenant_id: tenant.tenant_id,
+          lease_id: leaseId,
+          initials: initials,
+          confirmed: true,
+        }], {
+          success: function (result) {
+            document.getElementById('sms-auth-submit').disabled = false;
+            if (result && result.success) {
+              closeModal('sms-auth-modal');
+              showTenantDetail(tenant.tenant_id);
+              loadTenants();
+            } else {
+              errors.textContent = ((result && result.errors) || ['Authorization failed.']).join('\n');
+            }
+          },
+          failure: function (err) {
+            document.getElementById('sms-auth-submit').disabled = false;
+            errors.textContent = err;
+          }
+        });
+      }
+
+      function disableSmsFromDetail() {
+        if (!detailTenantId) { return; }
+        if (!confirm('Disable SMS reminders for this tenant? The opt-out and phone number are not changed.')) {
+          return;
+        }
+        serverCall('disableTenantSms', [detailTenantId, 'Disabled from tenant detail'], {
+          success: function (result) {
+            if (result && result.success) {
+              showTenantDetail(detailTenantId);
+              loadTenants();
+            } else {
+              alert(((result && result.errors) || ['Could not disable SMS reminders.']).join('\n'));
+            }
+          },
+          failure: function (err) {
+            alert('Error: ' + err);
+          }
+        });
+      }
+
+      function openBulkSmsAuthorization() {
+        var ids = selectedTenantIds();
+        if (ids.length === 0) {
+          alert('Select one or more tenants first.');
+          return;
+        }
+        var targets = [];
+        var html = '<div class="table-wrap"><table><thead><tr>' +
+          '<th>Tenant</th><th>Signed lease</th><th>Initials</th></tr></thead><tbody>';
+        for (var i = 0; i < ids.length; i++) {
+          var tenant = findStateTenant(ids[i]);
+          if (!tenant) { continue; }
+          targets.push(tenant.tenant_id);
+          var lease = tenant.activeLease;
+          html += '<tr><td>' + escapeHtml(tenant.name) +
+            '<br><small>' + escapeHtml(tenant.tenant_id) + '</small></td>';
+          if (lease) {
+            html += '<td><select id="sms-bulk-lease-' + escapeHtml(tenant.tenant_id) + '">' +
+              '<option value="' + escapeHtml(lease.lease_id) + '">' +
+              escapeHtml(lease.lease_id) + ' (' + escapeHtml(lease.start_date) + ' — ' +
+              escapeHtml(lease.end_date) + ')</option></select></td>';
+          } else {
+            html += '<td><span class="warn-text">No active lease — cannot authorize</span></td>';
+          }
+          html += '<td><input id="sms-bulk-initials-' + escapeHtml(tenant.tenant_id) +
+            '" maxlength="4" placeholder="AB" style="width:5rem"></td></tr>';
+        }
+        html += '</tbody></table></div>';
+        state.bulkSmsTargets = targets;
+        document.getElementById('sms-bulk-rows').innerHTML = html;
+        document.getElementById('sms-bulk-confirm').checked = false;
+        document.getElementById('sms-bulk-errors').textContent = '';
+        document.getElementById('sms-bulk-submit').disabled = false;
+        showModal('sms-bulk-modal');
+      }
+
+      function submitBulkSmsAuthorization() {
+        var errors = document.getElementById('sms-bulk-errors');
+        if (!document.getElementById('sms-bulk-confirm').checked) {
+          errors.textContent = 'Confirm that you verified the signed-lease initials for every selected tenant.';
+          return;
+        }
+        var tenants = [];
+        var problems = [];
+        for (var i = 0; i < (state.bulkSmsTargets || []).length; i++) {
+          var tenantId = state.bulkSmsTargets[i];
+          var leaseEl = document.getElementById('sms-bulk-lease-' + tenantId);
+          var initialsEl = document.getElementById('sms-bulk-initials-' + tenantId);
+          var initials = initialsEl ? initialsEl.value.trim() : '';
+          if (!leaseEl) {
+            problems.push(tenantId + ': no active lease selected.');
+            continue;
+          }
+          if (!/^[A-Za-z]{2,4}$/.test(initials)) {
+            problems.push(tenantId + ': enter the 2-4 letter signed-lease initials.');
+            continue;
+          }
+          tenants.push({ tenant_id: tenantId, lease_id: leaseEl.value, initials: initials });
+        }
+        if (problems.length > 0) {
+          errors.textContent = problems.join('\n');
+          return;
+        }
+
+        document.getElementById('sms-bulk-submit').disabled = true;
+        errors.textContent = '';
+        serverCall('authorizeTenantsSms', [{ tenants: tenants, confirmed: true }], {
+          success: function (result) {
+            document.getElementById('sms-bulk-submit').disabled = false;
+            if (result && result.success) {
+              closeModal('sms-bulk-modal');
+              var selectAll = document.getElementById('tenant-select-all');
+              if (selectAll) { selectAll.checked = false; }
+              toggleAllTenants(false);
+              loadTenants();
+            } else {
+              errors.textContent = ((result && result.errors) || ['Bulk authorization failed.']).join('\n');
+            }
+          },
+          failure: function (err) {
+            document.getElementById('sms-bulk-submit').disabled = false;
+            errors.textContent = err;
           }
         });
       }

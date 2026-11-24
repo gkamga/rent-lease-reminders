@@ -370,6 +370,26 @@ function deactivateTenant(tenantId, reason) {
 }
 
 /**
+ * Authorize SMS reminders for one tenant after signed-lease initials are
+ * verified. This records authorization only; it never sends a message.
+ */
+function authorizeTenantSms(request) {
+  return authorizeTenantSms_(request);
+}
+
+/**
+ * Authorize SMS reminders for selected tenants in one atomic operation.
+ */
+function authorizeTenantsSms(request) {
+  return authorizeTenantsSms_(request);
+}
+
+/** Disable SMS reminders for one tenant; opt-out and phone are preserved. */
+function disableTenantSms(tenantId, reason) {
+  return disableTenantSms_(tenantId, reason);
+}
+
+/**
  * List leases with optional filters.
  */
 function listLeases(filters) {
