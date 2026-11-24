@@ -2,10 +2,10 @@
 
 **Product:** Rent & Lease Reminder Manager\
 **Increment:** INC-08 — Twilio SMS, consent and operational controls\
-**Status:** **Planning remains authoritative; Step 1 is implemented, merged and closed.** Step 1 (SMS configuration gate) was authorized separately, merged in PR #5 (merge `3e49476`) and recorded closed at `1fbff42`. **Steps 2–14 are not authorized for implementation by this document.** No Twilio account, phone number, sender registration, credential, SMS, trigger, deployment or production configuration has been created or changed by this plan. The Step 2 proposal is a companion planning document: [`INC-08-STEP2-PROPOSAL.md`](INC-08-STEP2-PROPOSAL.md).\
+**Status:** **Planning remains authoritative; Step 1 is implemented, merged and closed.** Step 1 (SMS configuration gate) was authorized separately, merged in PR #5 (merge `3e49476`) and recorded closed at `1fbff42`. **Steps 2–14 are not authorized for implementation by this document.** No Twilio account, phone number, sender registration, credential, SMS, trigger, deployment or production configuration has been created or changed by this plan. The Step 2 proposal is a companion planning document, revised on 2026-11-23 to the owner's simplified authorization scope: [`INC-08-STEP2-PROPOSAL.md`](INC-08-STEP2-PROPOSAL.md).\
 **Baseline:** accepted `main` at `1fbff42` (Step 1 merged and closed); the original plan was prepared against `ff2d301` (INC-07 merged and closed).\
 **Date:** 2026-11-23\
-**Plan version:** 1.2 — Step 1 status recorded; approved decision register unchanged\
+**Plan version:** 1.3 — Step 2 simplified scope recorded; approved decision register unchanged\
 **Audience:** Landlord/owner, developer, QA/reviewer
 
 **Revision 1.1 (owner review).** This revision retains the Google Apps Script + Sheets architecture, the Twilio Messaging Service design, the INC-06 decision engine and the no-public-webhook decision. It changes five things:
@@ -26,6 +26,15 @@ No implementation is authorized by this revision. The Step 1 proposal is in §14
 4. adds the separate Step 2 consent/opt-out proposal as a companion planning document, not part of this plan's authorization.
 
 Steps 2–14 remain unauthorized. The Step 2 proposal is [`INC-08-STEP2-PROPOSAL.md`](INC-08-STEP2-PROPOSAL.md).
+
+**Revision 1.3 (final Step 2 scope).** This revision records the owner's finalized Step 2 business requirements and the simplified architecture. It changes no approved decision (PD-36–PD-70 remain as approved) and adds no implementation authorization. It:
+
+1. replaces the Step 2 proposal's earlier consent infrastructure — a dedicated consent service, HMAC suppression ledger and sharding, write-ahead journal, inbound reconciliation engine, complex state machine and consent-specific storage — with an owner authorization checkbox, bulk authorization, `AuditLog` lease evidence and a small send gate;
+2. keeps the existing `sms_consent`, `sms_opt_out`, eligibility, `SendLog`, event-key and idempotency rules unchanged;
+3. records that no new tab, column or Script Property is added by Step 2;
+4. amends only the Step 2 delivery rows and the affected explanatory sections below; the earlier wording remains visible where it describes a later authorized step or a superseded proposal.
+
+Step 2 remains unauthorized. PR #6 is documentation-only.
 
 ---
 
@@ -79,7 +88,7 @@ INC-06 decides *who should receive what, and why*, deterministically, for three 
 | Registration | Conditional on verified EIN and legal status: Sole Proprietor only when the sender is an individual/sole proprietor **without** an EIN; Low-Volume Standard when a registered entity has a verifiable EIN; Standard only above the volume threshold | Twilio does not permit an applicant with an EIN to register as Sole Proprietor. The class must be selected from verified facts, not cost preference. |
 | Inbound STOP | No public endpoint. Twilio Advanced Opt-Out is authoritative; `21610` is handled synchronously and asynchronously; inbound Messages are polled as best-effort evidence | Apps Script cannot read the `X-Twilio-Signature` header (§7.2). Polling improves local state but Twilio publishes no opt-out-list API and may filter keywords before webhooks, so provider block remains the guarantee. |
 | Delivery status | Polling by SID / list-by-date; no status callback | Satisfies FR-20 without exposing the owner-only application; also surfaces asynchronous `21610`. |
-| Consent | Existing booleans + required `AuditLog` evidence; no new tab; watermark and processed inbound SIDs in Script Properties | Minimal schema change; evidence remains queryable and append-only; losing the watermark cannot re-enable a tenant. |
+| Consent | Existing booleans + required `AuditLog` evidence; no new tab or column; no consent-specific storage in Step 2 | Minimal schema change; evidence remains queryable and append-only; the owner authorizes after verifying signed-lease initials. Inbound polling, if later authorized, uses the runtime state described in §6.9. |
 | Consent sync | Inbound keyword reconciliation before every LIVE run; watermark with overlap; SID dedupe; unmatched senders queued for review | Detects STOP/HELP/START where Twilio exposes them without adding a public endpoint or a second runtime. |
 | Caps and budget | Per-run, per-day and per-month recipient/segment/spend caps; Twilio Usage Records cross-check; balance preflight | Prevents an uncontrolled partial batch or cost overrun at realistic carrier-inclusive prices. |
 | Templates | Business-name and STOP required in every template; enrollment confirmation with frequency/rates/HELP/STOP; GSM-7 and length policy | Meets carrier/campaign expectations for the first message and every subsequent notice. |
@@ -446,7 +455,7 @@ flowchart TD
 | File | Status | Responsibility |
 |---|---|---|
 | `src/notifications/SmsSettings.gs` | New | SMS mode matrix, flag consistency, credentials presence, kill switch, send window, per-run/day/month caps, budget, allowed country codes, conditional brand-class/EIN validation, inbound-sync configuration and consent/opt-out policy constants. Pure and testable. |
-| `src/notifications/SmsConsent.gs` | New | Consent/opt-out state helpers, source validation, suppression precedence, audit payload builders, **inbound keyword classification, watermark and SID-dedupe planning, tenant/phone matching, unmatched-sender queueing and fail-closed sync policy**. Pure planning only; no network and no direct Sheet writes. The dispatcher applies the planned writes under lock. |
+| `src/notifications/SmsConsent.gs` | New | **Step 2:** consent flag parsing, `evaluateSmsConsentGate_`, signed-lease authorization validation (tenant/lease binding and attestation), bulk validation, audit payload builders and redaction. **Later step, if authorized:** inbound keyword classification, watermark and SID-dedupe planning, tenant/phone matching, unmatched-sender queueing and fail-closed sync policy. Pure only; no network and no direct Sheet writes. The locked tenant write path applies the authorization. |
 | `src/notifications/SmsAdapter.gs` | New | **The only module allowed to reference `UrlFetchApp` or `api.twilio.com`.** Strict payload validation, one POST, response parsing, error classification, status/balance GETs, **inbound Messages list pagination and Usage Records reads**. No retry loop. |
 | `src/notifications/SmsPlanner.gs` | New | Pure planning: map INC-06 SMS decisions to work items, apply SMS suppression, TEST redirect, pilot, per-run/day/month recipient/segment/spend caps, ordering, budgets. No writes or sends. |
 | `src/notifications/SmsDispatcher.gs` | New | Orchestration: inbound consent sync, run marker, stale-attempt recovery, status sync, pre-send guard, reservation/submission/finalization, asynchronous `21610` handling, run finalization, owner alerts. |
@@ -467,7 +476,7 @@ flowchart TD
 ### 5.3 Module boundaries
 
 - **`SmsSettings.gs`** returns a frozen configuration object; it never reads the workbook during pure validation and never returns a secret value.
-- **`SmsConsent.gs`** is pure for decisions: given a tenant, mode and prior state, it returns an allow/suppress decision and a reason code. For inbound reconciliation it classifies exact keyword messages, matches sender numbers to tenants, plans the ordered state changes, and returns the next watermark and processed-SID set. The dispatcher applies writes under lock; `SmsConsent.gs` performs no network call.
+- **`SmsConsent.gs`** is pure for decisions: given a tenant, mode and prior state, it returns an allow/suppress decision and a reason code. In Step 2 it also validates owner authorization against the tenant's existing lease and builds the audit payload. A later authorized step may add inbound reconciliation: classifying exact keyword messages, matching sender numbers to tenants, planning ordered state changes, and returning the next watermark and processed-SID set. The locked tenant path applies writes; `SmsConsent.gs` performs no network call.
 - **`SmsAdapter.gs`** receives a fully rendered payload and either returns a parsed Twilio result or throws one classified error. It also performs the read-only Messages-list and Usage-Records GETs and returns normalized records. It does not read Sheets, decide eligibility or write logs.
 - **`SmsPlanner.gs`** is pure: decisions in, ordered work items out, plus cap/budget disposition. It makes no writes.
 - **`SmsDispatcher.gs`** owns locks, state transitions, inbound and status synchronization, run lifecycle, recovery and alerts. It is the only module that composes the pieces.
@@ -562,9 +571,12 @@ Inbound reconciliation follows the same split: the adapter lists and paginates M
 | RPC | Mode | Purpose | Confirmation | Writes |
 |---|---|---|---|---|
 | `getSmsDeliveryStatus(runDate)` | Any | Mode, last runs, counts, balance, consent-sync watermark, cap usage, exceptions; masked only | None | Nothing |
-| `getSmsConsentStatus()` | Any | Watermark, last sync result, unmatched senders, START review queue, tenant consent summary; masked only | None | Nothing |
-| `recordSmsConsent(tenantId, source, evidenceRef, consentTextVersion, confirmation)` | Any (owner) | Set `sms_consent=true` with required source/evidence; never sends | Exact phrase | Tenants + AuditLog |
-| `clearSmsOptOut(tenantId, evidence, reason, confirmation)` | Any (owner) | Clear `sms_opt_out` after verifying the tenant's request; START alone is insufficient | Exact phrase | Tenants + AuditLog |
+| `getSmsConsentStatus()` | Any | **Step 2:** consent summary, masked phones, latest signed-lease authorization evidence, legacy-unverified and malformed rows. **Later:** watermark, sync result, unmatched senders, START review queue. Masked only | None | Nothing |
+| `recordSmsConsentAuthorization(request, confirmation)` | Any (owner) | Set `sms_consent=true` after the owner verifies affirmative initials in the tenant's signed lease; `request` carries `tenantId`, `leaseId`, optional document reference and `initialsAttested`; records `lease_id`; never sends | Exact phrase | Tenants + AuditLog |
+| `recordSmsConsentAuthorizationBulk(items, confirmation)` | Any (owner) | Authorize selected tenants after per-tenant lease verification and `initialsAttested`; one audit row per tenant plus a batch summary; never sends | Exact phrase | Tenants + AuditLog |
+| `revokeSmsConsentAuthorization(tenantId, reason, confirmation)` | Any (owner) | Set `sms_consent=false` with a reason; never changes `sms_opt_out` | Exact phrase | Tenants + AuditLog |
+| `resetLegacySmsConsent(confirmation)` | Any (owner) | One-time reset of pre-Step-2 `sms_consent=true` values that have no signed-lease authorization; audited | Exact phrase | Tenants + AuditLog |
+| `clearSmsOptOut(tenantId, evidence, reason, confirmation)` | Any (owner) | Clear `sms_opt_out` after verifying the tenant's request; START alone is insufficient. **Not part of Step 2**; retained for the later opt-out step | Exact phrase | Tenants + AuditLog |
 | `previewSmsDispatch(runDate)` | TEST/LIVE | Reuse INC-06 SMS decisions and show the SMS work plan without sending | None | Nothing |
 | `sendTestSms(noticeType, confirmation)` | TEST | Render the approved SMS template with synthetic values and send to one allowlisted handset | Exact phrase | AuditLog + RunLog `TEST_SEND` |
 | `runTestSmsDispatch(runDate, maxSends, confirmation)` | TEST | Send at most three representative eligible SMS messages to allowlisted handsets | Exact phrase | AuditLog + RunLog `TEST_SEND` |
@@ -585,6 +597,7 @@ Rules:
 - `backfillSmsConsentEvents`, `retryFailedSmsEvent`, `resolveUnknownSmsEvent`, `lookupTwilioEvidence` and `syncSmsDeliveryStatuses` require `APP_ENV=PROD` and `SMS_SEND_MODE=LIVE`; a DEV/TEST verification path may be allowed only for synthetic data under explicit test configuration.
 - Every RPC rechecks the owner gate, mode, kill switch and event state. A stale UI is never sufficient authorization.
 - Private helpers keep the trailing underscore so they are absent from `google.script.run`.
+- **Step 2 scope note (revision 1.3):** the earlier proposed `recordSmsConsent(tenantId, source, evidenceRef, consentTextVersion, confirmation)` signature was not adopted. The finalized owner requirement uses the tenant's existing `lease_id` and an initials attestation. `clearSmsOptOut` remains a later-step RPC and is not implemented by Step 2.
 
 ### 5.9 Example provider request
 
@@ -644,19 +657,22 @@ Monthly usage uses `GET /2010-04-01/Accounts/{AccountSid}/Usage/Records/ThisMont
 - how replies, complaints and wrong-number reports are handled;
 - the retention period for consent evidence and message logs.
 
-**Recommended default (PD-43): no new tab.** Keep `sms_consent`/`sms_opt_out` as the current state and record every change in `AuditLog` with a structured payload:
+**Recommended default (PD-43): no new tab.** Keep `sms_consent`/`sms_opt_out` as the current state and record every change in `AuditLog` with a structured payload. **Final owner requirements (revision 1.3)** replace the earlier "source + evidence reference + consent text version" proposal: the owner verifies affirmative initials in the signed lease, selects the tenant's existing `lease_id`, attests to the verification and confirms. The audit payload is:
 
 ```json
 {
   "sms_consent": true,
-  "source": "SIGNED_FORM",
-  "evidence_ref": "consent-form-2026-11-23",
-  "consent_text_version": "v1",
-  "recorded_at": "2026-11-23T15:00:00Z"
+  "sms_opt_out": false,
+  "source": "SIGNED_LEASE",
+  "lease_id": "L-2026-001",
+  "document_reference": "signed-lease-2026-001.pdf",
+  "initials_verified": true,
+  "authorized_at": "2026-11-23T15:00:00Z",
+  "phone_masked": "***0101"
 }
 ```
 
-The UI must require a source and evidence reference when the owner enables SMS consent. A toggle without evidence is refused. Current consent history is displayable from `AuditLog`; a dedicated `SmsConsent` tab is a deferred schema decision.
+The UI requires the lease, the per-tenant attestation and an exact confirmation phrase whenever the owner enables SMS consent. A checkbox without that evidence is refused. A bulk action repeats the lease and attestation per selected tenant. Unverified tenants default `sms_consent=false`. Current consent history is displayable from `AuditLog`; a dedicated `SmsConsent` tab remains a deferred schema decision. The earlier `SIGNED_FORM`/`evidence_ref`/`consent_text_version` payload is retained here only as decision history and was not implemented.
 
 **Consent is not a send.** Enabling `sms_consent` records permission; it does not by itself text the tenant. Before the first notice SMS, the owner sends the approved enrollment confirmation (§6.10) through the owner-gated RPC. The confirmation records its own `SendLog` row and evidence; it does not change consent. A tenant who has consented but not received the confirmation is held for the first cycle rather than sent a notice first.
 
@@ -778,6 +794,8 @@ If the local suppression write fails, the send is still failed/undelivered and t
 - It must not present a rent reminder as a statutory notice, eviction notice or legal demand.
 
 ### 6.9 Inbound STOP/START reconciliation by polling Messages
+
+> **Scope note (revision 1.3):** the owner removed inbound reconciliation from Step 2. This section remains the approved design for a later, separately authorized step if the owner wants best-effort inbound visibility. Step 2 neither implements nor depends on it; the provider block and `sms_opt_out` remain the protections.
 
 #### Why polling, and what it is not
 
@@ -1100,7 +1118,10 @@ Multiple `SendLog` rows for one canonical key are a data conflict:
 | `SMS_OPT_OUT_CLEARED` | `TENANT` | evidence, reason, prior source, timestamp |
 | `SMS_ENROLLMENT_SENT` | `SEND_EVENT` | tenant, template id/version, masked recipient, SID, digest |
 | `SMS_ENROLLMENT_HELD` | `SEND_EVENT` | reason (`SMS_ENROLLMENT_REQUIRED`), tenant |
-| `SMS_CONSENT_RECORDED` | `TENANT` | source, evidence ref, consent text version |
+| `SMS_CONSENT_RECORDED` | `TENANT` | source `SIGNED_LEASE`, `lease_id`, optional document reference, `initials_verified=true`, before/after, masked phone, batch id (bulk) |
+| `SMS_CONSENT_BATCH_RECORDED` | `SMS_CONSENT_BATCH` | batch id, item count, tenant ids, success/unchanged counts; no lease reference duplicated |
+| `SMS_CONSENT_REVOKED` | `TENANT` | reason, before/after, masked phone |
+| `SMS_CONSENT_RESET_UNVERIFIED` | `TENANT` | prior value, new `false`, reason `LEGACY_UNVERIFIED`, masked phone; one-time legacy reset |
 | `SMS_PROVIDER_REFUSED` | `SEND_EVENT` | Twilio code, masked recipient, no raw body |
 | `SMS_QUOTA_BLOCKED` / `SMS_BALANCE_BLOCKED` / `SMS_DAILY_CAP_BLOCKED` / `SMS_MONTHLY_CAP_BLOCKED` | `SMS_RUN` | planned, segments, balance/usage, reserve, cap |
 | `SMS_CONFIG_REFUSED` | `SMS_RUN` | mode, reason code; no raw property values |
@@ -1180,7 +1201,7 @@ All SMS delivery settings live in Script Properties, never in HTML, Git or a She
 | `SMS_STATUS_SYNC_MAX` | Integer 1–200; default 100 | No | Status polling cap. |
 | `SMS_STATUS_SYNC_DAYS` | Integer 1–30; default 7 | No | Lookback window. |
 
-Runtime state, written by the application and never configured as user settings: `SMS_INBOUND_WATERMARK_UTC`, `SMS_INBOUND_WATERMARK_SID`, `SMS_INBOUND_PROCESSED_SIDS`, `SMS_INBOUND_BACKFILL_COMPLETED_AT`, `SMS_INBOUND_LAST_SUCCESS_AT`, `SMS_INBOUND_LAST_ERROR`. These contain no tenant PII beyond masked or classified values.
+Runtime state, written by the application and never configured as user settings: `SMS_INBOUND_WATERMARK_UTC`, `SMS_INBOUND_WATERMARK_SID`, `SMS_INBOUND_PROCESSED_SIDS`, `SMS_INBOUND_BACKFILL_COMPLETED_AT`, `SMS_INBOUND_LAST_SUCCESS_AT`, `SMS_INBOUND_LAST_ERROR`. These contain no tenant PII beyond masked or classified values. **Step 2 writes none of this runtime state**; it uses only `Tenants`, `Leases` and `AuditLog`.
 
 ### 9.2 Mode and flag consistency
 
@@ -1396,8 +1417,8 @@ Each step ends with focused tests and a reviewable result. No step enables LIVE 
 |---|---|---|---|
 | 0 | Plan review and owner decisions PD-36–PD-69 | This document | Owner approves; no code |
 | 1 | SMS mode/settings validator, kill switch, brand-class validation, caps parsing, cross-channel flag matrix — **implemented and merged** (PR #5, `3e49476`) | `SmsSettings.gs`, `Config.gs`, `Settings.gs`, `EmailSettings.gs` (only the blanket SMS flag check), `Code.gs` health, tests | Every mode × environment and email × SMS cell; DISABLED unchanged. **Closed at `1fbff42`; see [`INC-08-STEP1-REPORT.md`](INC-08-STEP1-REPORT.md).** |
-| 2a | Consent/opt-out helpers, evidence sources, contact validation | `SmsConsent.gs`, `Tenants` UI validation, tests | Consent matrix; evidence required; no decision-rule change |
-| 2b | Inbound reconciliation: keyword classification, matching, watermark, dedupe, fail-closed policy | `SmsConsent.gs`, `SmsAdapter.gs` read methods, tests | Inbound tests green; no network in consent module; no body stored |
+| 2a | Owner authorization: signed-lease validation, single/bulk/revoke RPCs, legacy reset, `AuditLog` lease evidence, tenant-screen checkbox, save/import guards — **proposed, not authorized** | `SmsConsent.gs`, `TenantLease.gs`, `Import.gs`, `Code.gs`, `Index.html`, tests | Lease/attestation required; defaults false; no send. **Revision 1.3 supersedes the earlier consent-service, ledger, journal and state-machine proposal.** |
+| 2b | Send gate and regression: `evaluateSmsConsentGate_`, opt-out preservation, status aggregation, no-send proof — **proposed, not authorized** | `SmsConsent.gs`, tests | Gate reason codes; opt-out never auto-cleared; 300/3/194 unchanged; no provider call. **Revision 1.3 supersedes the earlier inbound-reconciliation Step 2b proposal; inbound polling remains a later authorized step.** |
 | 3 | SMS template approval, landlord/STOP disclosure, enrollment confirmation, additive enrollment event key | `Templates.gs`, `Schema.gs`, tests | Template tests green; oracle unchanged |
 | 4 | Twilio adapter and opt-in `UrlFetchApp` double | `SmsAdapter.gs`, `tests/helpers/sms-runtime.mjs`, `tests/sms-adapter.test.mjs` | Adapter tests green; static boundary updated |
 | 5 | State-machine recovery, status transitions, retry/resolve | `Idempotency.gs`, tests | All transitions and duplicate cases green |
@@ -1433,6 +1454,8 @@ Each step ends with focused tests and a reviewable result. No step enables LIVE 
 ### 11.3 Modified source files
 
 - `src/config/Config.gs` — accept validated SMS flag combinations; preserve existing rejections when no SMS mode is configured.
+- `src/services/TenantLease.gs` — Step 2 locked authorization/revocation/legacy-reset writes and the tenant-save consent guard.
+- `src/services/Import.gs` — Step 2 consent default and coercion for imported tenants.
 - `src/notifications/Settings.gs` — additive SMS-aware validation; the accepted dry-run default remains.
 - `src/notifications/EmailSettings.gs` — only the blanket `SMS_ENABLED=false` check is relaxed to a cross-channel consistency check; email behavior is otherwise unchanged.
 - `src/notifications/Templates.gs` — SMS approval, encoding and length checks; rendering unchanged.
@@ -1451,7 +1474,8 @@ Each step ends with focused tests and a reviewable result. No step enables LIVE 
 
 - `tests/sms-settings.test.mjs`
 - `tests/sms-consent.test.mjs`
-- `tests/sms-inbound.test.mjs`
+- `tests/sms-consent-authorization.test.mjs` (Step 2 single/bulk/revoke/reset and gate)
+- `tests/sms-inbound.test.mjs` (later authorized inbound step)
 - `tests/sms-contacts.test.mjs`
 - `tests/sms-adapter.test.mjs`
 - `tests/sms-planner.test.mjs`
@@ -1585,7 +1609,7 @@ These continue the INC-06/INC-07 `PD` numbering. Each needs an owner decision be
 | PD-40 | SMS mode gate and cross-channel flag design | Prevents accidental live sending and email/SMS flag conflicts | `SMS_SEND_MODE` + `SMS_ENABLED` + `SMS_LIVE_SEND_ENABLED` + `SMS_DRY_RUN_DEFAULT` + `SMS_KILL_SWITCH`; email flags stay independent | Step 1 |
 | PD-41 | Inbound STOP/status callback strategy | Security and architecture | No public webhook. Advanced Opt-Out is authoritative; synchronous and asynchronous `21610` update local opt-out; inbound Messages polling is best-effort reconciliation with watermark, overlap, pagination cap, SID dedupe and unmatched review. | Step 1 |
 | PD-42 | Delivery status: polling or callback? | FR-20 and operational visibility | Polling by SID/list-by-date; no callback; status polling also routes asynchronous `21610` to consent | Step 6 |
-| PD-43 | Consent evidence storage | Compliance and audit | No new tab; `AuditLog` evidence + required source on toggle; watermark/processed SIDs in Script Properties; body never stored | Step 2 |
+| PD-43 | Consent evidence storage | Compliance and audit | No new tab or column; `AuditLog` evidence per authorization with the tenant's `lease_id` and initials attestation; no consent-specific storage in Step 2. The earlier watermark/processed-SID proposal applies only if inbound polling is later authorized. | Step 2 |
 | PD-44 | Does `preferred_channel` gate SMS? | Decision-rule change risk | No; it remains informational; use `sms_consent` for email-only | Step 3 |
 | PD-45 | Auto-suppress on `21610`? | STOP safety | Yes, on both synchronous submission and asynchronous SID/status polling; set `sms_opt_out=true`, audit, alert; never retry | Step 5 |
 | PD-46 | Does START/UNSTOP auto-clear local opt-out? | Re-subscription risk | No; sticky local opt-out until the owner verifies with evidence; START queues a review item; `YES` is not START | Step 5 |
@@ -1606,8 +1630,8 @@ These continue the INC-06/INC-07 `PD` numbering. Each needs an owner decision be
 | PD-61 | Allowed destination countries | Compliance | US only (`1`) initially; add others only with approval | Step 2 |
 | PD-62 | SMS validity period | Prevent stale late delivery | 3600 seconds (1 hour) for time-sensitive reminders | Step 4 |
 | PD-63 | Trigger order and shared budget when both channels are LIVE | Avoid 6-minute execution overrun | SMS consent sync → status sync → SMS dispatch, then email, under one shared deadline | Step 9 |
-| PD-64 | Inbound consent reconciliation and watermark strategy | Detect STOP/START without a public webhook | Best-effort Messages-list polling; UTC watermark + overlap; pagination/record caps; SID dedupe; exact keyword classes; unmasked body never stored | Step 2b |
-| PD-65 | Fail-closed policy when consent sync fails or is stale | Prevent sending on stale consent state | LIVE blocks with `BLOCKED_CONSENT_SYNC`; TEST records and continues; kill switch still allows reconciliation; backfill required before first LIVE send | Step 2b |
+| PD-64 | Inbound consent reconciliation and watermark strategy | Detect STOP/START without a public webhook | Best-effort Messages-list polling; UTC watermark + overlap; pagination/record caps; SID dedupe; exact keyword classes; unmasked body never stored. **Not implemented by Step 2 (revision 1.3); remains available for a later authorized step.** | Later step |
+| PD-65 | Fail-closed policy when consent sync fails or is stale | Prevent sending on stale consent state | LIVE blocks with `BLOCKED_CONSENT_SYNC`; TEST records and continues; kill switch still allows reconciliation; backfill required before first LIVE send. **Not implemented by Step 2 (revision 1.3); remains available for a later authorized step.** | Later step |
 | PD-66 | Production template disclosure and enrollment confirmation | Meet initial-message opt-out/campaign expectations | Every template identifies the landlord and includes STOP; a one-time enrollment confirmation carries brand, purpose, frequency, rates, HELP and STOP; notices held until it is sent or exempted | Step 3 |
 | PD-67 | Asynchronous opt-out error classification | Advanced Opt-Out blocks can arrive after acceptance | `21610` on status polling sets opt-out and `UNDELIVERED`; `30034` stops the run; `30003–30008`/`21614` queue contact review without changing consent | Step 8 |
 | PD-68 | Monthly usage and budget source | Enforce a realistic carrier-inclusive budget | Local finalized `num_segments` from audit evidence plus Twilio Usage Records `ThisMonth` `Category=sms` as a cross-check; $15/month default cap; fail closed if LIVE usage is unavailable | Step 6 |
@@ -1686,7 +1710,7 @@ If a decision is unresolved when its step begins, stop and record it rather than
 
 1. SMS mode/kill-switch configuration that composes with the accepted validators and preserves email behavior; conditional brand-class validation; per-run/day/month caps.
 2. A Twilio adapter with strict payload validation, error classification, SID capture, read-only Messages/Usage GETs and no secret leakage.
-3. Consent/opt-out evidence and suppression precedence, including best-effort inbound reconciliation with a watermark and dedupe.
+3. Consent authorization, `AuditLog` lease evidence and suppression precedence. Step 2's simplified scope implements the signed-lease authorization, checkbox/bulk controls and send gate; best-effort inbound reconciliation with a watermark and dedupe remains a later authorized step (PD-64/PD-65).
 4. A pure SMS planner with TEST isolation, pilot, per-run/day/month recipient/segment/spend caps and usage preflight.
 5. A dispatcher with inbound/status preflight, run markers, pre-send guards, stale recovery, finalization, asynchronous `21610` handling and alerts.
 6. Owner consent/backfill/enrollment/retry/resolve/lookup/status RPCs and a delivery panel.
@@ -1711,9 +1735,9 @@ If a decision is unresolved when its step begins, stop and record it rather than
 
 **Step 1 status: complete.** The configuration gate, mode matrix, kill switch, brand-class validation, caps/budget parsing and cross-channel flag matrix were implemented, reviewed, merged in PR #5 (merge `3e49476`) and closed at `1fbff42`. See [`INC-08-STEP1-REPORT.md`](INC-08-STEP1-REPORT.md). Step 1 makes no provider call and cannot send.
 
-**Implementation readiness for Step 2: conditional.** Step 2 (SMS consent and opt-out management) is proposed in [`INC-08-STEP2-PROPOSAL.md`](INC-08-STEP2-PROPOSAL.md). Do not implement it until the owner approves that proposal, confirms the applicable PD decisions and records the proposed `S2-D*` decisions. Do not purchase Twilio services, register a sender, send an SMS, enable LIVE, install a trigger or deploy to PROD under this plan.
+**Implementation readiness for Step 2: conditional.** Step 2 (simplified SMS authorization) is proposed in [`INC-08-STEP2-PROPOSAL.md`](INC-08-STEP2-PROPOSAL.md). The revised design uses the existing tenant checkbox, bulk authorization, `AuditLog` lease evidence and a pure send gate; it adds no consent service, suppression ledger, journal, inbound engine or consent-specific storage. Do not implement it until the owner approves that proposal and records the legal determination in its §12/§13. Do not purchase Twilio services, register a sender, send an SMS, enable LIVE, install a trigger or deploy to PROD under this plan.
 
-**Suggested next action:** owner reviews §12 and the Step 2 proposal, records the decisions and prerequisites, then authorizes Step 2 in `DISABLED` code-only form. A separate, explicit authorization is required for Step 13 (sandbox TEST verification) and Step 14 (one provider SMS to the owner's handset, plus an optional separate inbound reconciliation test).
+**Suggested next action:** owner reviews §12 and the simplified Step 2 proposal, records the legal and operational determinations, then authorizes Step 2 in `DISABLED` code-only form. A separate, explicit authorization is required for Step 13 (sandbox TEST verification) and Step 14 (one provider SMS to the owner's handset, plus an optional separate inbound reconciliation test).
 
 ### 14.5 Step 1 implementation proposal (implemented and merged — historical record)
 
@@ -1782,7 +1806,7 @@ If a decision is unresolved when its step begins, stop and record it rather than
 - [`INC-06-PLAN.md`](INC-06-PLAN.md) and [`INC-06-REPORT.md`](INC-06-REPORT.md) — accepted decision engine, policy amendments, evidence, trigger blocker.
 - [`INC-07-PLAN.md`](INC-07-PLAN.md) and [`INC-07-REPORT.md`](INC-07-REPORT.md) — email mode/dispatch pattern, TEST isolation, state machine, owner RPCs.
 - [`INC-08-STEP1-REPORT.md`](INC-08-STEP1-REPORT.md) — Step 1 implementation, tests, static checks and merge record.
-- [`INC-08-STEP2-PROPOSAL.md`](INC-08-STEP2-PROPOSAL.md) — Step 2 consent/opt-out proposal (planning only; not authorized).
+- [`INC-08-STEP2-PROPOSAL.md`](INC-08-STEP2-PROPOSAL.md) — Step 2 simplified SMS authorization proposal: owner checkbox, bulk authorization, `AuditLog` lease evidence and send gate (planning only; not authorized).
 - [`CONFIGURATION.md`](CONFIGURATION.md) — Script Properties, flag policy, secret inventory.
 - [`DEPLOYMENT.md`](DEPLOYMENT.md) — owner-only deployment, scope and access checks.
 - [`READINESS-CHECKLIST.md`](READINESS-CHECKLIST.md) — PRE-01–PRE-10, D2, PD-15.
