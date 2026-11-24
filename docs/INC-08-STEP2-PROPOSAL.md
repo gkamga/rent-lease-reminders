@@ -2,7 +2,7 @@
 
 **Status:** **Proposal only — not authorized for implementation.** No code, provider call, credential, SMS, trigger, deployment, manifest scope or production configuration change is authorized or performed by this document.
 
-**Revision:** 2 (2026-11-23). Revision 2 tightens consent-evidence verification, adds number-level opt-out persistence, specifies crash-safe replay, bounds Script Properties capacity, separates synthetic reconciliation from real provider synchronization, and splits polling health from provider consent authority. It does not change the authorization state: Step 2 remains unauthorized.
+**Revision:** 3 (2026-11-23). Revision 2 tightened consent-evidence verification, added number-level opt-out persistence, specified crash-safe replay, bounded Script Properties capacity, separated synthetic reconciliation from real provider synchronization, and split polling health from provider consent authority. Revision 3 consolidates that refinement and closes three remaining review gaps: recovery from suppression-ledger loss, corruption or an incorrect restore; conservative handling of missing or ambiguous inbound timestamps; and an explicit boundary between architectural approval and outstanding legal/provider decisions. It does not change the authorization state: Step 2 remains unauthorized.
 
 **Baseline:** accepted `main` at `1fbff42` (INC-08 Step 1 merged and closed).
 
@@ -28,7 +28,7 @@ This proposal deliberately stops before implementation. It does **not**:
 - create a `SmsAdapter`, `SmsDispatcher`, `SmsPlanner` or `SmsTesting` module;
 - enable `SMS_SEND_MODE=TEST` or `LIVE`, or clear `SMS_KILL_SWITCH`.
 
-**Stop point:** owner review of §13. Implementation begins only after the owner approves the Step 2 scope and records the open decisions listed there. If a decision is unresolved when its sub-step begins, stop and record it rather than implementing an assumption.
+**Stop point:** owner review of §13. Implementation begins only after the owner approves the Step 2 scope and records the open decisions listed there. That approval is **architectural only**; it does not clear the legal and provider decisions described in §13, which remain outstanding. If a decision is unresolved when its sub-step begins, stop and record it rather than implementing an assumption.
 
 ---
 
@@ -46,7 +46,7 @@ The approved plan splits Step 2 into two reviewable sub-steps. This proposal kee
 1. Consent state derivation from `Tenants.sms_consent`, `sms_opt_out`, `active`, `phone_e164`, verified evidence and the number-level ledger.
 2. Consent and opt-out transition rules, including sticky opt-out and owner-authorized re-consent.
 3. Strict consent-evidence verification and the append-only `AuditLog` representation, including safe behaviour when evidence is missing or the audit is unreadable.
-4. Number-level opt-out persistence across tenant phone changes, row replacement and number reuse.
+4. Number-level opt-out persistence across tenant phone changes, row replacement and number reuse, including detection and audited recovery when the ledger is lost, corrupted or restored incorrectly.
 5. Shared-handset and duplicate-number behaviour.
 6. Exact STOP/START/HELP keyword classification.
 7. Offline reconciliation against synthetic Twilio Messages responses, explicitly separated from real provider synchronization.
@@ -124,7 +124,7 @@ Evidence validity is now a **state**, not a side flag: a `true` checkbox with no
 | Any | Owner reports an opt-out | `SMS_OPTED_OUT` (+ `SMS_NUMBER_SUPPRESSED` by number) | Evidence and reason; adds the number-ledger entry. | `SMS_OPT_OUT_RECORDED`, `SMS_NUMBER_OPT_OUT_RECORDED` |
 | `SMS_OPTED_OUT` / `SMS_NUMBER_SUPPRESSED` | Inbound exact START/UNSTOP | No change | **No state change**; queue owner review. `YES` is not START. | `SMS_START_REQUIRES_OWNER_REVIEW` |
 | `SMS_OPTED_OUT` / `SMS_NUMBER_SUPPRESSED` | Inbound exact HELP/INFO | No change | Informational only; no consent change. | `SMS_INBOUND_HELP` (or counted only) |
-| `SMS_OPTED_OUT` / `SMS_NUMBER_SUPPRESSED` | Owner clears opt-out | `SMS_CONSENTED` only if consent is `true` and evidence verifies; otherwise `SMS_NO_CONSENT` or `SMS_CONSENT_EVIDENCE_MISSING` | Required evidence, reason, exact phrase; START alone is insufficient; refuses while consent is false or unverifiable; removes the tenant flag **and** the number-level ledger entry in the same locked operation; refuses when the number is held by more than one tenant. | `SMS_OPT_OUT_CLEARED` |
+| `SMS_OPTED_OUT` / `SMS_NUMBER_SUPPRESSED` | Owner clears opt-out | `SMS_CONSENTED` only if consent is `true` and evidence verifies; otherwise `SMS_NO_CONSENT` or `SMS_CONSENT_EVIDENCE_MISSING` | Required evidence, reason, exact phrase; START alone is insufficient; refuses `LOCAL_ONLY` for a STOP/`21610`-origin entry; refuses while consent is false or unverifiable; removes the tenant flag **and** the number-level ledger entry in the same locked operation; refuses when the number is held by more than one tenant. | `SMS_OPT_OUT_CLEARED` |
 | `SMS_CONSENTED` | Owner clears opt-out (not set) | No change | Refused as a no-op or recorded as already clear. | None |
 | `SMS_CONSENT_UNKNOWN` | Owner corrects the field | Derived state after correction | Owner must use the consent controls or the sanctioned tenant correction path; any change is audited. | `SMS_CONSENT_CORRECTED` |
 
@@ -183,7 +183,7 @@ Evidence validity is now a **state**, not a side flag: a `true` checkbox with no
 | Record consent | `source`, `evidence_ref`, `consent_text_version` from the approved list, exact confirmation | Any field missing/blank; source or version not allowlisted; current phone cannot be normalized or hashed; confirmation wrong; tenant not found. |
 | Revoke consent | `reason`, `evidence_ref`, exact confirmation | Evidence/reason missing; confirmation wrong. |
 | Set opt-out (owner report) | `source=OWNER_REPORT`, `evidence_ref`, `reason`, exact confirmation | Any missing; current phone cannot be normalized. |
-| Clear opt-out | `evidence_ref`, `reason`, provider-state confirmation, exact confirmation | Any missing; consent false or evidence unverifiable; START-only evidence; the number is held by more than one tenant. |
+| Clear opt-out | `evidence_ref`, `reason`, provider-state confirmation, exact confirmation | Any missing; consent false or evidence unverifiable; START-only evidence; `LOCAL_ONLY` for a STOP/`21610`-origin entry; the number is held by more than one tenant. |
 
 `SMS_CONSENT_TEXT_VERSIONS` is the owner-maintained comma-separated list of approved consent wording versions (for example `v1,v2`). It is required in LIVE and recommended in TEST. A version outside the list is not evidence. The canonical wording for each version remains in the owner's evidence folder; the application stores only the version token.
 
@@ -234,8 +234,10 @@ Plan §8.8 names the core actions. Step 2 uses them and adds only these clarifyi
 | `SMS_CONSENT_REVOKED` | `TENANT` | reason, evidence ref, before/after. |
 | `SMS_CONSENT_CORRECTED` | `TENANT` | prior/new stored value and reason; used when repairing malformed data. |
 | `SMS_OPT_OUT_RECORDED` | `TENANT` | source, SID (if any), timestamp, masked recipient, before/after. |
-| `SMS_NUMBER_OPT_OUT_RECORDED` | `SMS_NUMBER` | masked last-4, source, SID, timestamp; records the number-level ledger write without a raw number. |
-| `SMS_NUMBER_OPT_OUT_CLEARED` | `SMS_NUMBER` | masked last-4, evidence, provider state, timestamp. |
+| `SMS_NUMBER_OPT_OUT_RECORDED` | `SMS_NUMBER` | masked last-4, source, SID, timestamp, resulting `ledger_generation`/`ledger_checksum`; records the number-level ledger write without a raw number. |
+| `SMS_NUMBER_OPT_OUT_CLEARED` | `SMS_NUMBER` | masked last-4, evidence, provider state, timestamp, resulting `ledger_generation`/`ledger_checksum`. |
+| `SMS_SUPPRESSION_LEDGER_SUSPECT` | `SMS_NUMBER` | integrity failure reason (`_CORRUPT`/`_MISMATCH`/`_STALE_RESTORE`); no state change; blocks all SMS. |
+| `SMS_SUPPRESSION_LEDGER_RECOVERED` | `SMS_NUMBER` | recovery source, entries rebuilt, unrecoverable count, new generation/checksum; never a hash or raw number. |
 | `SMS_OPT_OUT_CLEARED` | `TENANT` | evidence, reason, provider-unblock state, before/after. |
 | `SMS_CONSENT_EVIDENCE_REVIEW` | `TENANT` | evidence level, failing check, masked contact; no state change. |
 | `SMS_SUPPRESSION_LEDGER_PRUNED` | `SMS_NUMBER` | count, age floor, reason; never includes a hash or raw number. |
@@ -243,6 +245,7 @@ Plan §8.8 names the core actions. Step 2 uses them and adds only these clarifyi
 | `SMS_INBOUND_UNMATCHED` | `SMS_INBOUND` | SID, keyword class, timestamp, masked sender; no tenant state. |
 | `SMS_INBOUND_DUPLICATE_SKIPPED` | `SMS_INBOUND` | SID and tenant; counted, not re-applied. |
 | `SMS_INBOUND_SUPERSEDED` | `SMS_INBOUND` | SID, tenant, owner-clear timestamp; old STOP not re-applied. |
+| `SMS_INBOUND_UNDATED` | `SMS_INBOUND` | SID, keyword class, bounded timestamp fields, masked sender, reason (`MISSING`, `FUTURE`, `AMBIGUOUS_ORDER`); no state or watermark change. |
 | `SMS_INBOUND_HELP` | `SMS_INBOUND` or `TENANT` | SID, timestamp, masked sender; informational. |
 | `SMS_CONSENT_SYNC_STARTED` / `_COMPLETED` / `_FAILED` / `_PARTIAL` | `SMS_CONSENT_SYNC` | window, pages, records, keyword counts, new watermark, reason code, source (`PROVIDER` only). |
 | `SMS_CONSENT_BACKFILL_COMPLETED` | `SMS_CONSENT_SYNC` | window, counts, watermark, mode, source (`PROVIDER` only). |
@@ -279,7 +282,16 @@ A tenant who opted out can become sendable again only through this sequence:
 - `provider_state=VERIFIED_UNBLOCKED` with an evidence reference (for example a reviewed START or provider-console check); or
 - `provider_state=LOCAL_ONLY` for an owner-reported opt-out where no provider block is known to exist.
 
-The UI must show the warning and the recorded state. This is S2-D12.
+**Source requirement — STOP/21610 suppression is never cleared on local evidence alone.** The origin of the suppression decides what may clear it:
+
+| Suppression source | `LOCAL_ONLY` clear | Required clear evidence |
+|---|---|---|
+| `PROVIDER_INBOUND_STOP` | **Refused** | `VERIFIED_UNBLOCKED` with an evidence reference; START alone is insufficient until reviewed and recorded. |
+| `PROVIDER_SUBMISSION_21610`, `PROVIDER_STATUS_21610` | **Refused** | `VERIFIED_UNBLOCKED` with an evidence reference (provider-console check or a recorded reviewed unblock); the application never infers an unblock from silence or a successful poll. |
+| `OWNER_REPORT` only | Allowed | `LOCAL_ONLY` with reason and evidence reference, or `VERIFIED_UNBLOCKED` if one exists. |
+| Mixed sources (for example owner report plus a later STOP) | **Refused** | Treated as provider-origin: `VERIFIED_UNBLOCKED` only. |
+
+A clear that supplies `LOCAL_ONLY` for a provider-origin entry is refused with `SMS_STOP_CLEAR_REQUIRES_PROVIDER_EVIDENCE`; the tenant flag and ledger entry are unchanged. This is the S2-D3/S2-D12 recommended default, and it must be recorded before Step 2A. The UI must show the warning and the recorded state; it must never display "provider consent verified" from a local clear.
 
 ### 4.3 Revocation
 
@@ -293,7 +305,7 @@ A tenant-row flag alone is not sufficient. If `phone_e164` changes, the row is r
 
 - `SMS_SUPPRESSION_HASH_KEY` is a random secret generated once by the application and stored in Script Properties. It is never logged, returned, committed or displayed.
 - `suppressionKey_(normalizedE164)` is `HMAC-SHA-256(key, normalizedE164)`, base64url-encoded with padding removed and truncated to **128 bits (22 characters)**. Apps Script provides `Utilities.computeHmacSha256Signature`; the Node harness supplies a deterministic test double.
-- `SMS_SUPPRESSION_LEDGER_META` stores `{kfp, count, updated_at}`, where `kfp` is the first 12 characters of `HMAC(key, 'sms-suppression-key-v1')`. On every read, a missing or mismatched `kfp` means the key changed; the ledger is `UNAVAILABLE` rather than "empty".
+- `SMS_SUPPRESSION_LEDGER_META` stores `{kfp, count, generation, checksum, updated_at}`, where `kfp` is the first 12 characters of `HMAC(key, 'sms-suppression-key-v1')`. On every read, a missing or mismatched `kfp` means the key changed; the ledger is `UNAVAILABLE` rather than "empty". `count`, `generation` and `checksum` are verified as described below.
 - The raw number is never stored in the ledger. The audit row records the masked last-4 and never the hash.
 - The key is not a provider credential and creates no network access. Losing or rotating it makes existing entries unmatchable, which would fail **open** unless handled: if the key is absent, unreadable or its fingerprint does not match the ledger, the application reports `SMS_SUPPRESSION_LEDGER_UNAVAILABLE` and blocks every SMS send until the owner re-establishes suppression. Rotation is not supported in Step 2 (S2-D2).
 
@@ -308,6 +320,23 @@ A tenant-row flag alone is not sufficient. If `phone_e164` changes, the row is r
 | Owner clear | `sms_opt_out=false` | Remove the exact `h` | `SMS_OPT_OUT_CLEARED` + `SMS_NUMBER_OPT_OUT_CLEARED` |
 
 The ledger is **additive and idempotent**: adding an existing hash updates only its `at` and source; it never duplicates.
+
+**Integrity metadata and restore detection.** A readable-but-incomplete ledger is more dangerous than a missing one because it fails **open**. The ledger therefore carries integrity metadata and a cross-store checkpoint:
+
+- `SMS_SUPPRESSION_LEDGER_META` stores `{kfp, count, generation, checksum, updated_at}`. `generation` is a monotonically increasing integer advanced on every ledger write; `checksum` is a truncated SHA-256 digest over the canonical ordered `{h, at, source}` entries; `count` is the exact entry count.
+- Every `SMS_NUMBER_OPT_OUT_RECORDED` and `SMS_NUMBER_OPT_OUT_CLEARED` audit row records the resulting `ledger_generation` and `ledger_checksum`. `AuditLog` lives in the workbook, a different store from Script Properties, so the two are not normally restored together.
+- On every ledger read, all shards are parsed and verified: each shard is valid JSON, every entry has the expected shape, the parsed entry count equals `count`, the checksum matches, and `kfp` matches the key. Any failure is `SMS_SUPPRESSION_LEDGER_UNAVAILABLE` with a specific reason (`_CORRUPT`, `_MISMATCH` or `_STALE_RESTORE`), never "empty" and never "not suppressed".
+- The reader also compares `generation`/`checksum` with the latest number-ledger checkpoint in `AuditLog`. If the audit checkpoint is **newer** than the ledger meta, the ledger was restored from an older snapshot (or partially lost) and is `UNAVAILABLE` with `SMS_SUPPRESSION_LEDGER_STALE_RESTORE`. If the ledger is newer than the audit, that is the normal crash window; replay/repair reconciles the missing audit row before the ledger is trusted (S2-D2).
+
+**Recovery from loss, corruption or an incorrect restore.** Because Twilio exposes no opt-out-list read and no raw number is stored, a lost unmatched suppression entry cannot be reconstructed from audit alone. Recovery is therefore explicit, owner-only and audited:
+
+1. Any `UNAVAILABLE` integrity state blocks **every** SMS send in every mode, including TEST tenant paths. It is never auto-cleared by a restart, a re-read or a mode change.
+2. The owner first attempts a restore whose `generation`/`checksum` matches the latest audit checkpoint. A restore that does not match is rejected.
+3. If no matching backup exists, the owner runs `recoverSmsSuppressionLedger`, which rebuilds entries only from verifiable sources: every tenant currently `sms_opt_out=true` (hash of its current normalized phone) and every `SMS_NUMBER_OPT_OUT_RECORDED` audit row that can still be tied to a current tenant number. It writes a new `generation`, `checksum` and `SMS_SUPPRESSION_LEDGER_RECOVERED` audit row (counts and sources only, never a hash or raw number).
+4. Suppression history that cannot be tied to any current tenant number is reported as `SMS_SUPPRESSION_LEDGER_UNRECOVERABLE` and coverage becomes `INCOMPLETE`. In that state an import or phone change that introduces a number not already present in the rebuilt ledger is refused, because the application cannot prove that number was never suppressed. LIVE stays blocked until the owner either supplies matching backup evidence or records an explicit, audited per-number verification decision.
+5. Recovery never removes an entry for an in-use number, never clears a tenant flag, and never reports `OK` until the integrity check passes again. A rebuild that would lose a known suppression fails rather than simplifying the ledger.
+
+This recovery path is part of S2-D2; the recovery RPC is listed in §10.2. Key rotation remains unsupported in Step 2.
 
 **Gate and phone-change behaviour.**
 
@@ -437,11 +466,33 @@ Fixtures use a Twilio-shaped envelope with synthetic values:
 5. Accept one additional unfiltered recent page for records whose `date_sent` is null or late; dedupe by SID.
 6. Keep only `direction === 'inbound'`; drop records whose sender is our own Messaging Service number.
 7. Normalize the sender; classify the body; discard the body.
-8. Sort candidates ascending by `date_created`, then SID, so a STOP and a later START in one batch apply in chronological order.
+8. Sort candidates ascending by the §7.3.1 event time (`date_created`, else `date_sent`), then SID, so a STOP and a later START in one batch apply in chronological order; unresolved time is queued, not guessed.
 9. Match the sender to normalized tenant numbers. Apply the shared-handset rules in §5, and check the number ledger so an already-suppressed number produces an idempotent update rather than a new claim.
 10. Skip a SID already in the processed-SID set. Skip an event older than the tenant's latest owner consent/clear action (the "owner-clear floor") and record `SMS_INBOUND_SUPERSEDED`.
 11. Emit one operation per affected tenant (`SET_OPT_OUT`, `REVIEW_START`, `SUPERSEDED`) plus `SUPPRESS_NUMBER` for an unmatched STOP and `REVIEW_UNMATCHED` for other unmatched classes, each with an expected-state precondition, and cap the operation count at the journal bound (§8.8). If the bound would be exceeded, return `INCOMPLETE` and apply nothing.
 12. Return changes, review items, duplicates, unmatched items, counts and the next watermark. No writes.
+
+### 7.3.1 Inbound timestamp policy
+
+Timestamps decide whether an old STOP is still current and how same-batch events order. Missing or ambiguous time is therefore handled conservatively rather than guessed:
+
+| Condition | Handling |
+|---|---|
+| `date_created` parses as ISO-8601 UTC | Canonical event time; used for ordering, the owner-clear floor and the watermark. |
+| `date_created` absent or malformed, `date_sent` parses | `date_sent` is used as the event time for ordering and the owner-clear floor, and the event carries `timestamp_source=date_sent` in the review/audit metadata. |
+| Both absent or malformed | Event is **not applied**; queued as `SMS_INBOUND_UNDATED` with SID, keyword class and masked sender; no tenant, ledger or watermark change. |
+| Timestamp in the future by more than the fixed 15-minute clock-skew allowance | Treated as undated: review only, not applied. |
+| Timestamp older than the current window by more than the overlap | Ignored as out of window; counted, not applied. |
+| Two events for the same normalized number share one timestamp and conflict (for example STOP and START) | Never infer order from SID or arrival. The suppressing event (`STOP`) is applied; the non-suppressing event is queued for owner review. A non-STOP event is never treated as logically later in order to avoid suppression. |
+| Two events share one timestamp without conflict | Processed in deterministic SID order; no review required. |
+
+Rules:
+
+- A missing or ambiguous timestamp never advances the watermark past the last event whose state change was actually applied. Undated events are re-evaluated on the next run only through the same review path, not by assuming an order.
+- `date_sent` is never used to override a usable `date_created`; a disagreement between them is recorded in the review metadata and the earlier (`date_created`) value governs.
+- Timezone-less or locale-format timestamps are malformed, not local time. No implicit timezone is applied.
+- The ambiguity outcome is deterministic: a STOP is always the safe result. If the owner later determines the START came later, they must clear opt-out through the controlled clear path with provider evidence (§4.2); the sync never does it.
+- When timestamps are ambiguous, the resulting `SMS_INBOUND_UNDATED` or review row contains only the SID, class, bounded raw timestamp fields and masked sender — never the body or raw number.
 
 ### 7.4 Synthetic fixture scenarios
 
@@ -466,6 +517,13 @@ Fixtures use a Twilio-shaped envelope with synthetic values:
 | `number-reuse-suppression` | A suppressed number is assigned to a different tenant; the new tenant is suppressed without inheriting the old tenant's flag. |
 | `shared-handset-clear-refused` | A clear is attempted while two tenants hold the number; refused, no state change. |
 | `ledger-idempotent` | A repeated STOP for an already-suppressed number adds no duplicate ledger entry and one new SID evidence row. |
+| `undated-event` | Inbound STOP with no usable `date_created`/`date_sent`; queued as undated, no state or watermark change. |
+| `ambiguous-stop-start` | STOP and START share one timestamp; STOP applied, START queued, order not inferred. |
+| `future-timestamp` | Event beyond the clock-skew allowance; review only, not applied. |
+| `ledger-corrupt-shard` | One ledger shard is invalid JSON or fails its entry shape; ledger `UNAVAILABLE`, all SMS blocked. |
+| `ledger-stale-restore` | Ledger generation/checksum is older than the audit checkpoint; `UNAVAILABLE` (`STALE_RESTORE`), all SMS blocked. |
+| `ledger-recovery-rebuild` | Recovery rebuilds entries from `sms_opt_out=true` tenants plus tied audit evidence; audit records generation and counts; no hash or raw number. |
+| `ledger-recovery-incomplete` | An unmatched suppression entry cannot be rebuilt; coverage `INCOMPLETE`; new numbers and phone changes refused; LIVE blocked. |
 
 ### 7.5 Offline reconciliation meaning
 
@@ -513,7 +571,7 @@ These are runtime state, not owner settings. Values contain no tenant PII beyond
 | `SMS_INBOUND_JOURNAL_META` | `{run_id, phase, started_at, window, op_count, shards}` | ≤ 2 KB. One active batch at a time. |
 | `SMS_INBOUND_JOURNAL_0` … `_4` | Compact operation arrays | ≤ 100 operations and ≤ 8 KB per shard; ≤ 500 operations per batch. (§8.7) |
 | `SMS_SUPPRESSED_NUMBER_HASHES_0` … `_3` | JSON array of `{h, at, source}` | ≤ 64 entries and ≤ 8 KB per shard; ≤ 256 entries total. (§4.4, §8.8) |
-| `SMS_SUPPRESSION_LEDGER_META` | `{kfp, count, updated_at}` | ≤ 256 B. A mismatched `kfp` makes the ledger `UNAVAILABLE`. |
+| `SMS_SUPPRESSION_LEDGER_META` | `{kfp, count, generation, checksum, updated_at}` | ≤ 256 B. Any `kfp`, count, checksum or generation mismatch makes the ledger `UNAVAILABLE` (§4.4). |
 | `SMS_SUPPRESSION_HASH_KEY` | Base64url secret | 32 random bytes. Local only; never logged, returned or committed. |
 | `SMS_CONSENT_TEXT_VERSIONS` | Comma-separated tokens | Owner configuration (not runtime); required in LIVE. |
 
@@ -635,7 +693,7 @@ Apps Script documents **9 KB per property value** and **500 KB total** for Scrip
 Rules:
 
 - `putBoundedProperty_` serializes, checks the 8 KB per-value limit, and rejects an over-size write before calling `PropertiesService`. A rejection is a `FAILED`/`INCOMPLETE` run, not a partial write.
-- A sync performs a **capacity preflight**: it computes the projected journal, SID and ledger sizes and refuses to start if any would exceed its bound. This avoids writing a partial journal.
+- A sync performs a **capacity preflight before the first write**: it serializes each candidate journal shard, processed-SID array and ledger shard exactly as it will be stored (the same compact encoding used by `putBoundedProperty_`, not an estimate), compares the **actual UTF-8 byte length** against the 8 KB per-value guard, and sums the projected post-write totals against the 80 KB budget. If any value or the total would exceed its bound, the run fails closed before any write (`INCOMPLETE`/`FAILED`, LIVE blocked); it never writes a partial journal, truncates an array or drops a ledger entry to fit.
 - SID-history pruning is safe: losing a SID causes a re-read and duplicate evidence, never a re-enabled tenant. Ledger pruning is **not** equally safe: an entry is pruned only when no tenant row holds the number and the owner retention floor has passed, and only with audit evidence. Unknown or in-use suppression entries are never pruned.
 - If the ledger is full and nothing is prunable, the opt-out still sets the tenant flag and audit, health reports `DEGRADED_SUPPRESSION_LEDGER`, and LIVE is blocked with `BLOCKED_SUPPRESSION_CAPACITY`. Silent dropping is prohibited.
 - If a property write fails (quota, transient error, concurrent update), the watermark does not advance, the journal remains, the sync is not `OK`, and the failure is audited. The next run replays.
@@ -650,7 +708,7 @@ Health must not let a successful poll masquerade as verified provider consent. `
 | `polling` | `NOT_CONFIGURED`, `NEVER_RUN`, `BACKFILL_REQUIRED`, `RUNNING`, `OK`, `STALE`, `INCOMPLETE`, `FAILED`, `SKIPPED_NO_AUTHORIZATION`, `SKIPPED_NO_PROVIDER_ADAPTER` | The result of reading the provider Messages window. `OK` means the read completed; it says nothing about provider opt-out state. |
 | `backfill` | `REQUIRED`, `COMPLETE`, `NOT_APPLICABLE` | Whether a complete provider backfill exists. Synthetic runs never change this. |
 | `evidence` | `OK`, `DEGRADED`, `UNREADABLE` | Aggregate result of §2.4. `DEGRADED` means one or more tenants are individually suppressed for missing/unverifiable evidence; `UNREADABLE` means the audit cannot be read safely and the whole run is blocked. |
-| `ledger` | `OK`, `DEGRADED`, `UNAVAILABLE`, `FULL` | Number-level suppression ledger health (§4.4). |
+| `ledger` | `OK`, `DEGRADED`, `UNAVAILABLE`, `FULL` | Number-level suppression ledger health (§4.4). `UNAVAILABLE` covers key mismatch, missing/corrupt shard, count/checksum mismatch or a stale restore; the accompanying reason code names which (`_CORRUPT`, `_MISMATCH`, `_STALE_RESTORE`). `DEGRADED` includes recovery coverage `INCOMPLETE`. |
 | `providerAuthority` | `UNOBSERVED`, `BLOCK_OBSERVED`, `UNBLOCK_EVIDENCE_ONLY`, `UNKNOWN`, `NOT_APPLICABLE` | What the application actually knows about the provider's opt-out state. |
 | `liveEligible` | boolean | Derived: polling `OK` **and** backfill `COMPLETE` **and** evidence not `UNREADABLE` **and** ledger `OK` **and** no unresolved journal. Per-tenant evidence gaps suppress those tenants but do not, by themselves, block verified tenants. |
 | `reasonCodes` | array | Specific codes, never a collapsed "not allowed". |
@@ -686,11 +744,17 @@ Health must not let a successful poll masquerade as verified provider consent. `
 | `AuditLog` missing, malformed or unbounded for the evidence/dedupe scan | `SMS_CONSENT_EVIDENCE_UNREADABLE`; no tenant planned; LIVE blocked. | Failure audit |
 | Tenant field contradicts the audit timeline (for example revoked but `true`) | `SMS_CONSENT_FIELD_CONFLICT`; suppress; owner correction required. | Review audit |
 | Suppression ledger key missing or changed | `SMS_SUPPRESSION_LEDGER_UNAVAILABLE`; all SMS blocked until re-established. | Failure audit |
+| Suppression ledger shard missing, unreadable, corrupt or count/checksum mismatch | `SMS_SUPPRESSION_LEDGER_UNAVAILABLE` (`_CORRUPT`/`_MISMATCH`); all SMS blocked; never treated as empty. | Failure audit |
+| Ledger generation older than the latest audit checkpoint (incorrect restore) | `SMS_SUPPRESSION_LEDGER_UNAVAILABLE` (`_STALE_RESTORE`); all SMS blocked until a matching restore or audited recovery. | Failure audit |
+| Recovery cannot rebuild an unmatched suppression entry | `SMS_SUPPRESSION_LEDGER_UNRECOVERABLE`; coverage `INCOMPLETE`; new numbers, imports and phone changes refused; LIVE blocked. | Recovery audit |
+| Clear of a STOP/21610-origin entry is attempted with `LOCAL_ONLY` | `SMS_STOP_CLEAR_REQUIRES_PROVIDER_EVIDENCE`; no state change. | Refusal audit |
 | Suppression ledger full with nothing prunable | Tenant flag and audit still written; `DEGRADED_SUPPRESSION_LEDGER`; LIVE blocked. | Audit |
 | Replay journal unresolved or dedupe scan fails | Sync `FAILED`; LIVE blocked; replay retried on the next run. | Replay audit |
 | Number held by more than one tenant at clear time | `SMS_SHARED_HANDSET_CLEAR_REFUSED`; no clear. | Refusal audit |
 | Duplicate/conflicting tenant rows for one normalized number | Shared-handset flag; STOP fans out; no automatic merge. | Audit per tenant |
-| Inbound event has no usable timestamp | Queued for review as unmatched/undated; not applied. | Review audit |
+| Inbound event has no usable timestamp | Queued for review as `SMS_INBOUND_UNDATED`; not applied; watermark unchanged. | Review audit |
+| Inbound event is future-dated beyond clock skew | Treated as undated; review only, not applied. | Review audit |
+| STOP and START share one timestamp for a number | STOP applied; START queued; order never inferred to avoid suppression. | Review audit |
 | Owner clear is later than the inbound event | Event superseded; not re-applied. | Superseded audit |
 | Audit or property write fails | Watermark unchanged; journal replayable; sync not `OK`; retry safe. | Partial evidence only |
 | Any uncertainty not listed | Suppress and report; never guess. | Reason-code audit |
@@ -707,7 +771,7 @@ The consent gate returns a specific reason code for every suppression, so the pl
 |---|---|---|
 | `src/notifications/SmsConsent.gs` | **New, pure** | State model, boolean parsing, strict evidence verification, evidence builders, consent gate, contact normalization, number-hash derivation, keyword classification, inbound normalization/planning, journal operation builders, shared-handset grouping, owner-clear floor, suppression-ledger planning, capacity math, sync/health classification. No Sheet writes, no network, no locks. |
 | `src/notifications/SmsConsentService.gs` | **New, orchestration** | Locked apply functions, owner RPC implementation, state-store adapter, bounded property writes, consent/clear writes (tenant + ledger), inbound plan application, journal write/replay, watermark/processed-SID/state persistence, structured status aggregation. The only Step 2 module that writes consent fields or runtime properties. |
-| `src/Code.gs` | Extended | Public owner-gated wrappers: `getSmsConsentStatus`, `recordSmsConsent`, `clearSmsOptOut`, `syncSmsConsentEvents`, `backfillSmsConsentEvents`. **No page-accepting RPC.** In Step 2 the sync/backfill RPCs return `SMS_PROVIDER_READ_NOT_AUTHORIZED`. Health `smsConsentSync` exposes the structured `polling`/`backfill`/`evidence`/`ledger`/`providerAuthority`/`liveEligible` object (§8.9). |
+| `src/Code.gs` | Extended | Public owner-gated wrappers: `getSmsConsentStatus`, `recordSmsConsent`, `clearSmsOptOut`, `recoverSmsSuppressionLedger`, `syncSmsConsentEvents`, `backfillSmsConsentEvents`. **No page-accepting RPC.** Recovery is accepted only while the ledger is `UNAVAILABLE`/integrity-failed. In Step 2 the sync/backfill RPCs return `SMS_PROVIDER_READ_NOT_AUTHORIZED`. Health `smsConsentSync` exposes the structured `polling`/`backfill`/`evidence`/`ledger`/`providerAuthority`/`liveEligible` object (§8.9). |
 | `src/services/TenantLease.gs` | Extended guard | `saveTenant_` refuses a direct `sms_consent`/`sms_opt_out` change and forces new tenants to `false`/`false`. Existing phone validation unchanged. |
 | `src/services/Import.gs` | Extended guard | Imported tenants default both flags to `false`; an import that supplies `true` without the controlled path is rejected or coerced with a warning, per owner decision. |
 | `src/ui/Index.html` | Extended | Remove consent/opt-out toggles from the tenant form; show read-only consent state; add the consent panel with masked phones, evidence fields, review queue and confirmation-gated record/clear/sync/backfill controls. No send control. |
@@ -717,7 +781,8 @@ The consent gate returns a specific reason code for every suppression, so the pl
 | `tests/sms-inbound.test.mjs` | **New** | Classification, filtering, pagination, caps, watermark, dedupe, ordering, shared/unmatched, owner-clear floor, body-never-stored, ledger-aware matching. |
 | `tests/sms-consent-service.test.mjs` | **New** | Locked apply, expected-state/idempotency, audit rows, watermark-after-writes, RPC confirmations, tenant + ledger pair writes, no `SendLog`, no network. |
 | `tests/sms-replay.test.mjs` | **New** | Crash injected at every journal/operation/property step; replay converges; audit dedupe; missing-audit recovery; state conflict; tenant missing; bounded scan failure. |
-| `tests/sms-capacity.test.mjs` | **New** | 8 KB guard, shard boundaries, capacity preflight, SID pruning safety, ledger pruning refusal, ledger-full degradation, total budget. |
+| `tests/sms-capacity.test.mjs` | **New** | 8 KB guard, shard boundaries, actual-size capacity preflight, SID pruning safety, ledger pruning refusal, ledger-full degradation, total budget. |
+| `tests/sms-ledger.test.mjs` | **New** | Hash stability; integrity metadata; corrupt/missing shard; count/checksum mismatch; stale-restore detection against the audit checkpoint; recovery rebuild and incomplete-coverage refusal; no hash or raw number in audit. |
 | `tests/sms-health.test.mjs` | **New** | Polling vs provider authority; evidence/ledger components; `liveEligible` derivation; no "verified" claim from a successful poll; synthetic health isolation. |
 | `tests/sms-contacts.test.mjs` | **New** | E.164 normalization, country codes, shared grouping, TEST overlap, hash derivation stability. |
 | `tests/helpers/sms-inbound-fixtures.mjs` | **New** | Synthetic page fixtures and expected-state builders. No provider call. |
@@ -740,6 +805,8 @@ The consent gate returns a specific reason code for every suppression, so the pl
 | `deriveSmsSuppressionKey_(rawKey)` | Validates the ledger key and returns the HMAC key material; refuses a missing/short key. |
 | `hashSmsNumber_(normalizedE164, key)` | Base64url HMAC-SHA-256 of the normalized number; never returns the raw number. |
 | `checkSmsNumberLedger_(normalizedE164, ledger, key)` | `{suppressed, entryAt, reasonCode}`; unreadable/invalid ledger is `UNAVAILABLE`, never "not suppressed". |
+| `verifySmsSuppressionLedger_(ledgerShards, meta, key, auditCheckpoint)` | Checks shard shape, count, checksum, `kfp` and generation against the audit checkpoint; returns `OK` or `_CORRUPT`/`_MISMATCH`/`_STALE_RESTORE`; never returns "not suppressed" for an unreadable ledger. |
+| `parseSmsInboundTimestamp_(record, now)` | Returns the §7.3.1 event time and source from `date_created`/`date_sent`, or a specific undated/future/ambiguous reason. |
 | `evaluateSmsConsentGate_(tenant, config, syncHealth, evidence, ledger, options)` | Applies mode, kill switch, polling freshness, active/phone/consent/opt-out/evidence/ledger; returns `{allow, reasonCode, state}`. No writes. |
 | `planSmsConsentChange_(tenant, change, now)` | Returns before/after, `recipient_hash` and the audit action for record/revoke/correct. Validates source, version and current phone. |
 | `planSmsOptOutChange_(tenant, source, evidence, now)` | Returns before/after and the ledger add for an opt-out set. |
@@ -774,7 +841,8 @@ The consent gate returns a specific reason code for every suppression, so the pl
 | `replaySmsInboundJournalUnderLock_(deps)` | Replays `APPLYING` operations, verifies audit presence, then completes runtime state; never discards suppression. |
 | `readSmsInboundRuntimeState_()` | Reads and bounds runtime properties and the journal; never returns a raw contact or hash. |
 | `writeSmsInboundRuntimeStateUnderLock_(state)` | Persists watermark/SIDs/last-success/error through `putBoundedProperty_`; no-op on invalid input. |
-| `readSmsSuppressionLedger_()` / `writeSmsSuppressionLedgerUnderLock_(ledger)` | Sharded ledger read/write with capacity and key validation; unreadable is `UNAVAILABLE`. |
+| `readSmsSuppressionLedger_()` / `writeSmsSuppressionLedgerUnderLock_(ledger)` | Sharded ledger read/write with capacity, integrity (`count`/`checksum`/`generation`) and key validation; any inconsistency is `UNAVAILABLE`. |
+| `recoverSmsSuppressionLedgerUnderLock_(deps, evidence)` | Owner-only, audited rebuild from `sms_opt_out=true` tenants and tied audit evidence; advances generation, writes a fresh checksum, refuses while integrity is `OK`, and reports unrecoverable coverage `INCOMPLETE`. |
 | `buildSmsConsentStatus_()` | Read-only aggregation for the RPC: tenants, masked phones, states, evidence levels, shared flags, review queue, structured health. |
 | `syncSmsConsentEventsInternal_(options)` | Real provider sync entry. In Step 2 it has no adapter and returns `SMS_PROVIDER_READ_NOT_AUTHORIZED`; no fixture fallback. |
 | `backfillSmsConsentEventsInternal_(fromDate, options)` | Wider provider window; sets the backfill marker only after a complete provider pass. In Step 2 it refuses for the same reason. |
@@ -787,6 +855,7 @@ The consent gate returns a specific reason code for every suppression, so the pl
 | `getSmsConsentStatus()` | Any owner | Nothing |
 | `recordSmsConsent(tenantId, source, evidenceRef, consentTextVersion, confirmation)` | Any owner | `Tenants` + `AuditLog` (with `recipient_hash`) |
 | `clearSmsOptOut(tenantId, evidenceRef, reason, providerState, confirmation)` | Any owner | `Tenants` + number ledger + `AuditLog` |
+| `recoverSmsSuppressionLedger(evidenceRef, confirmation)` | Any owner, only while the ledger is `UNAVAILABLE` | number ledger + `AuditLog` (recovery evidence; no hash or raw number) |
 | `syncSmsConsentEvents(confirmation)` | TEST/LIVE owner | Step 2: refusal audit only (`SMS_PROVIDER_READ_NOT_AUTHORIZED`); no fixture path |
 | `backfillSmsConsentEvents(fromDate, confirmation)` | LIVE owner | Step 2: refusal audit only; no fixture path |
 
@@ -800,15 +869,15 @@ There is no RPC that sends an SMS, accepts provider pages, writes `SendLog`, cha
 | B. Transitions | `sms-consent.test.mjs` | Record/revoke/opt-out/clear/START/HELP/correct; each refusal; before/after payload; sticky rules; two-step re-consent; tenant + ledger pair. |
 | C. Evidence verification | `sms-evidence.test.mjs` | Every level; actor; version allowlist; phone binding; timeline ordering/tie-break; contradiction; unreadable audit; no implicit evidence; no auto-repair. |
 | D. Evidence and redaction | `sms-consent.test.mjs`, `sms-evidence.test.mjs` | Required fields; source allowlist; bounded text; no raw phone/body/hash/secret; one row per tenant. |
-| E. Contacts and ledger | `sms-contacts.test.mjs` | E.164 normalization; country allowlist; NANP shape; fictional `555-01xx`; shared grouping; TEST overlap; hash stability; phone change; number reuse. |
+| E. Contacts and ledger | `sms-contacts.test.mjs`, `sms-ledger.test.mjs` | E.164 normalization; country allowlist; NANP shape; fictional `555-01xx`; shared grouping; TEST overlap; hash stability; phone change; number reuse; integrity checksum/count; corrupt shard; stale restore; recovery rebuild and incomplete coverage. |
 | F. Classification | `sms-inbound.test.mjs` | Exact keywords; case/whitespace; punctuation/`STOP please`/`STOPPED`/`YES`; over-length; class only. |
-| G. Inbound planning | `sms-inbound.test.mjs` | Direction/own-number filters; null `date_sent`; pagination/host; caps/incomplete; chronological ordering; dedupe; unmatched; shared fan-out; owner-clear floor; ledger-aware matching; body never stored. |
+| G. Inbound planning | `sms-inbound.test.mjs` | Direction/own-number filters; null `date_sent`; missing/malformed/future timestamps; same-timestamp STOP/START conservatism; pagination/host; caps/incomplete; chronological ordering; dedupe; unmatched; shared fan-out; owner-clear floor; ledger-aware matching; body never stored. |
 | H. Locked apply | `sms-consent-service.test.mjs` | Idempotent re-apply; expected-state conflict; partial failure; watermark only after writes; duplicate skip; audit rows; tenant + ledger pair; no `SendLog`. |
 | I. Replay | `sms-replay.test.mjs` | Fault injection at J0/J1/O1/O2/O3/O4/P1/P2; audit dedupe; missing-audit recovery; missing tenant; superseded; state conflict; unbounded scan failure; stale journal replay. |
 | J. Capacity | `sms-capacity.test.mjs` | 8 KB guard; shard limits; preflight; SID prune safety; ledger prune refusal; ledger-full degradation; total budget; quota-write failure. |
 | K. Sync/health state | `sms-health.test.mjs` | Every polling state; backfill; evidence/ledger components; authority values; `liveEligible`; TEST continue; kill switch; no "verified" claim. |
 | L. Synthetic/real separation | `sms-replay.test.mjs`, `sms-health.test.mjs` | No page-accepting RPC; sync RPC refuses in Step 2; fixtures use the in-memory store; production keys byte-identical after every scenario; no synthetic health in production. |
-| M. RPCs | `sms-consent-service.test.mjs` | Owner gate; exact confirmation phrases; missing evidence; shared-handset clear refusal; mode restrictions; no batch send; masked responses. |
+| M. RPCs | `sms-consent-service.test.mjs` | Owner gate; exact confirmation phrases; missing evidence; shared-handset clear refusal; `LOCAL_ONLY` refused for STOP/21610-origin entries; recovery only while integrity failed; mode restrictions; no batch send; masked responses. |
 | N. UI/tenant form | `tenants.test.mjs`, `ui.test.mjs` | New tenant defaults false; direct save refused; phone-change suppression warning; panel controls; confirmation; masked data; no send control. |
 | O. Health/static | `foundation.test.mjs`, `tooling.test.mjs` | Structured `smsConsentSync`; `UrlFetchApp`/provider host/`doPost`/page RPC absent; no scope; no new tab. |
 | P. Regression | Existing suite | 300/300 decisions, 3/3 run rows, 194/194 balances, email tests, security scan, data validation. |
@@ -821,6 +890,8 @@ There is no RPC that sends an SMS, accepts provider pages, writes `SendLog`, cha
 - No raw phone number, inbound body, suppression key, number hash, secret, SID credential or EIN appears in `AuditLog`, the status response or logs.
 - A STOP applies to every matching shared-handset tenant and to no unmatched tenant, and writes exactly one number-ledger entry.
 - A phone change preserves the old number's suppression, and a tenant holding a suppressed number is never sendable.
+- A corrupt, count/checksum-mismatched or stale-restored ledger reports `UNAVAILABLE` and blocks every SMS; recovery never loses a known suppression and never silently unblocks an unknown number.
+- An undated, future-dated or same-timestamp-conflicting inbound event is never applied in an order that could re-enable a suppressed number.
 - START/UNSTOP changes no consent/opt-out value.
 - `sms_consent=true` with missing, unverifiable or unreadable evidence is never sendable and never auto-repaired.
 - A failed/incomplete/stale sync, unreadable evidence, degraded ledger or unresolved journal blocks LIVE planning and sends nothing.
@@ -844,11 +915,11 @@ These continue the plan's criteria under a Step 2 prefix. They become part of th
 | S2-AC-02 | New tenants and imported tenants default `sms_consent=false` and `sms_opt_out=false`; a phone number alone never creates consent. |
 | S2-AC-03 | The generic tenant save cannot change `sms_consent` or `sms_opt_out`; such changes require the owner consent RPCs with source, evidence, version and an exact confirmation. |
 | S2-AC-04 | `recordSmsConsent` sets consent only with an allowlisted source and non-empty evidence/version; it writes one audit row and never clears opt-out. |
-| S2-AC-05 | `clearSmsOptOut` requires evidence, reason, provider-state confirmation and an exact phrase; it refuses while consent is false and refuses START-only evidence; it never sets consent. |
+| S2-AC-05 | `clearSmsOptOut` requires evidence, reason, provider-state confirmation and an exact phrase; it refuses while consent is false, refuses START-only evidence, refuses `LOCAL_ONLY` for STOP/`21610`-origin suppression, and never sets consent. |
 | S2-AC-06 | An exact STOP or `21610` sets `sms_opt_out=true`; repeated signals are idempotent; START/UNSTOP only queues review; `YES` is not START; HELP changes nothing. |
 | S2-AC-07 | A STOP from a shared number sets opt-out on every matching tenant, writes one number-level entry and audits each tenant with the same SID; an unmatched STOP writes only the number-level entry and a review item, changing no tenant. |
 | S2-AC-08 | Classification is exact whole-body, trimmed and case-insensitive; `STOP please`, `STOP.` and `STOPPED` are `OTHER`; the body is never stored, returned or audited. |
-| S2-AC-09 | The inbound planner filters `direction=inbound`, excludes our own sender, validates `next_page_uri` host, enforces page/record caps, dedupes by SID and orders events chronologically. |
+| S2-AC-09 | The inbound planner filters `direction=inbound`, excludes our own sender, validates `next_page_uri` host, enforces page/record caps, dedupes by SID, orders events by usable time, and queues undated, future-dated or ambiguous events instead of guessing. |
 | S2-AC-10 | The watermark and processed-SID set advance only after every tenant write and audit row commits; a failure leaves the watermark unchanged and the sync not `OK`. |
 | S2-AC-11 | LIVE planning is blocked on a failed, incomplete, stale or never-run sync or a missing backfill marker; TEST records the failure and continues; the kill switch permits reconciliation and blocks outbound. |
 | S2-AC-12 | An owner clear later than an inbound event supersedes that event within the overlap; the event is audited as superseded and does not re-apply. |
@@ -859,13 +930,14 @@ These continue the plan's criteria under a Step 2 prefix. They become part of th
 | S2-AC-17 | The UI shows masked phones and evidence levels, warns on suppressed-number phone changes, requires confirmations, exposes no batch send and removes the consent/opt-out toggles from the generic tenant form. |
 | S2-AC-18 | The 300/300 decisions, 3/3 run rows, 194/194 balances, existing email behavior and all existing Node/Python tests remain green; `npm run check` exits 0 with the documented additive assertion updates. |
 | S2-AC-19 | Every opt-out signal writes a number-level ledger entry; when a tenant matches, it also writes the tenant flag. A phone change, tenant-row replacement or number reuse cannot re-enable the number; clear removes both only for a non-shared number with verified evidence. |
-| S2-AC-20 | A missing or changed suppression key reports `SMS_SUPPRESSION_LEDGER_UNAVAILABLE` and blocks every SMS send; it never fails open. |
+| S2-AC-20 | A missing or changed suppression key, a corrupt/missing shard, a count/checksum mismatch or a restore older than the audit checkpoint reports `SMS_SUPPRESSION_LEDGER_UNAVAILABLE` and blocks every SMS send; recovery is audited, never loses a known suppression and never silently unblocks an unknown number. |
 | S2-AC-21 | Crash injection after each journal, tenant, ledger, audit and property write converges on replay to one audit row per operation, no lost suppression and no advanced watermark before all operations commit. |
-| S2-AC-22 | Every Step 2 property value is ≤ 8 KB, the runtime total is < 80 KB, a capacity preflight runs before apply, and a full ledger degrades and blocks LIVE instead of dropping entries. |
+| S2-AC-22 | Every Step 2 property value is ≤ 8 KB, the runtime total is < 80 KB, the capacity preflight compares actual serialized byte lengths before the first write, and a full ledger degrades and blocks LIVE instead of dropping entries. |
 | S2-AC-23 | Synthetic reconciliation is reachable only from the test harness, uses an injected in-memory store, never sets backfill or last-success and leaves production state byte-identical. |
 | S2-AC-24 | Health separates `polling`, `backfill`, `evidence`, `ledger` and `providerAuthority`; a successful poll alone never sets `liveEligible` and is never described as verified provider consent. |
 | S2-AC-25 | An unreadable `AuditLog` or an unbounded audit-dedupe scan blocks LIVE and applies no tenant write. |
 | S2-AC-26 | The decision table S2-D1–S2-D12 is recorded by the owner before the corresponding sub-step begins; no unresolved decision is implemented as an assumption. |
+| S2-AC-27 | Architectural approval is recorded separately from legal consent-evidence approval and provider registration/opt-out-state decisions; architectural approval alone enables no LIVE path or provider call. |
 
 ---
 
@@ -920,6 +992,15 @@ These are documented in `CONFIGURATION.md` and the implementation report.
 
 ## 13. Risks and outstanding owner decisions
 
+**Approval layers — architectural, legal and provider.** These are separate decisions and none substitutes for another:
+
+1. **Architectural approval (this document).** The owner accepts the Step 2 design and records the applicable S2-D1–S2-D12 choices. It authorizes implementation of the approved sub-step only. It does not authorize a provider call, a send, a deployment or a manifest scope.
+2. **Legal approval (outstanding).** Whether the evidence model satisfies applicable consent law is outside this document: the acceptability of `RECORDED_VERBAL`/`OWNER_REPORT` as sole evidence, the canonical consent wording behind each `consent_text_version`, the retention floor and the current-phone-binding rule. Legal review may reject a design choice that is architecturally sound; the architecture cannot declare consent legally sufficient.
+3. **Provider approval and provider state (outstanding).** Twilio account, A2P brand/campaign registration, Messaging Service, number provisioning and Advanced Opt-Out configuration must be ready before any real send or read. Separately, Twilio exposes no opt-out-list read, so provider opt-out state stays `UNOBSERVED` unless a `21610` or inbound STOP is observed (§8.9). No architectural decision changes that limitation.
+4. **Owner operational decisions (outstanding).** Suppression-key custody and backup, the retention floor, and acknowledgement of any unrecoverable ledger coverage after recovery (§4.4).
+
+Architectural approval may proceed while legal and provider items remain open; implementation of each sub-step may begin only when its own decisions are recorded. LIVE remains blocked on every layer regardless of the others. The risks and residual ratings below describe the design under the recommended defaults, not a claim that the legal or provider questions are resolved.
+
 ### 13.1 Risks
 
 | ID | Risk | Likelihood | Impact | Mitigation | Residual |
@@ -943,6 +1024,8 @@ These are documented in `CONFIGURATION.md` and the implementation report.
 | R-S2-17 | Synthetic fixtures leak into production state or health. | Low | High | No page-accepting RPC, injected in-memory store, separate namespace, byte-identical production assertion. | Very low. |
 | R-S2-18 | Health overstates consent confidence after a successful poll. | Medium | Medium–High | Separate `polling`, `providerAuthority`, `evidence` and `ledger`; `liveEligible` requires all; explicit UI copy. | Low. |
 | R-S2-19 | Suppression hash key is lost or rotated incorrectly. | Low | High | Key is created once and backed up with the project; missing/changed key fails closed and blocks sends; rotation unsupported. | Low; recovery requires owner re-establishment. |
+| R-S2-20 | Suppression ledger is corrupted, partially lost or restored from an older snapshot. | Low | High | `count`/`checksum`/`generation` verification on every read and against the `AuditLog` checkpoint; `UNAVAILABLE` blocks all SMS; audited recovery refuses to lose a known suppression and reports unrecoverable coverage. | Low–Medium; unmatched history may be unrecoverable. |
+| R-S2-21 | Missing or ambiguous inbound timestamps misorder STOP/START. | Medium | Medium | Fixed §7.3.1 policy: missing/future events queue for review; same-timestamp conflict applies STOP; order is never inferred to avoid suppression. | Low. |
 
 ### 13.2 Decisions already in the approved register (must be explicitly confirmed)
 
@@ -965,19 +1048,19 @@ The table is complete: **S2-D1 through S2-D12 only**. Each row states the recomm
 | ID | Decision | Recommended default | Unresolved owner choice (material) | Needed by |
 |---|---|---|---|---|
 | S2-D1 | Consent-evidence record: sources, required fields, actor, version allowlist, phone binding. | §3.1 and §2.4 exactly: owner actor, allowlisted source, approved `consent_text_version`, `recipient_hash` equal to the current number, unambiguous timeline. | Legal acceptance of `RECORDED_VERBAL` or `OWNER_REPORT` as sole evidence; the actual version tokens and canonical wording. | Step 2A |
-| S2-D2 | Number-level opt-out persistence: keyed ledger, shared-handset clear, retention. | Keyed HMAC ledger in sharded Script Properties; every opt-out writes an entry and, when a tenant matches, the tenant flag; clear only when exactly one tenant holds the number; entries pruned only when unused and past retention; provider block remains authoritative. | Retention floor (recommend 24 months, subject to legal review); whether any bulk/shared-handset clear is ever allowed (recommend no); key custody and backup procedure. | Step 2A/2B |
+| S2-D2 | Number-level opt-out persistence: keyed ledger, integrity, recovery, shared-handset clear, retention. | Keyed HMAC ledger in sharded Script Properties; every opt-out writes an entry and, when a tenant matches, the tenant flag; `count`/`checksum`/`generation` verified against an `AuditLog` checkpoint on every read; corrupt, mismatched or stale-restored ledgers are `UNAVAILABLE` and block all SMS; recovery is owner-only, audited and never loses a known suppression or silently unblocks an unknown number; clear only when exactly one tenant holds the number; entries pruned only when unused and past retention; provider block remains authoritative. | Retention floor (recommend 24 months, subject to legal review); whether any bulk/shared-handset clear is ever allowed (recommend no); key custody and backup procedure; what owner evidence, if any, may accept incomplete coverage after total loss (recommend none for unproven numbers). | Step 2A/2B |
 | S2-D3 | Owner-clear floor and clear semantics. | Skip an inbound event older than the latest owner clear/consent action; clear tenant flag + ledger entry atomically; audit `SMS_INBOUND_SUPERSEDED`; a replayed STOP never undoes a later clear. | Whether a `LOCAL_ONLY` clear may remove a ledger entry that originated from an inbound STOP (recommend no: inbound STOP/`21610` requires provider evidence; only owner-reported opt-outs may be `LOCAL_ONLY`). | Step 2B |
-| S2-D4 | Runtime state, capacity and crash-safe replay. | 100 SIDs / 8 KB / 30 days; suppression ledger 4 × 64 entries; 500-operation journal in ≤ 5 shards; 8 KB per-value guard; preflight; SID pruning safe, ledger pruning conservative; capacity failure degrades and blocks LIVE. | Whether a 500-operation cap is acceptable for a worst-case shared-handset batch (recommend yes: exceed → `INCOMPLETE`, apply nothing); SID retention beyond 30 days. | Step 2B |
-| S2-D5 | Inbound content handling. | Classify only; never store, return or audit the body; keep class, SID, timestamp and masked sender. | None material; `OTHER` counting location only. | Step 2B |
+| S2-D4 | Runtime state, capacity and crash-safe replay. | 100 SIDs / 8 KB / 30 days; suppression ledger 4 × 64 entries; 500-operation journal in ≤ 5 shards; 8 KB per-value guard; preflight compares actual serialized byte lengths before the first write; SID pruning safe, ledger pruning conservative; capacity failure degrades and blocks LIVE. | Whether a 500-operation cap is acceptable for a worst-case shared-handset batch (recommend yes: exceed → `INCOMPLETE`, apply nothing); SID retention beyond 30 days. | Step 2B |
+| S2-D5 | Inbound content and timestamp handling. | Classify only; never store, return or audit the body; keep class, SID, timestamp and masked sender; use `date_created` then `date_sent`; queue missing, malformed, future-dated and ambiguous events for review; on a same-timestamp STOP/START, apply STOP and queue the START. | Clock-skew allowance (recommend a fixed 15 minutes); `OTHER` counting location only. | Step 2B |
 | S2-D6 | Offline Step 2 and synthetic/real separation. | Offline pure planner + injected pages and an injected state store; provider read adapter moves to Step 4; no page-accepting RPC; synthetic runs never touch production keys or health. | Whether a DEV-only fixture RPC is wanted for sandbox demonstrations (recommend no; if yes, separate authorization, namespace and tests). | Step 2B |
 | S2-D7 | Evidence enforcement and missing-audit behaviour. | Require `VERIFIED` for every tenant-directed SMS in every mode; `MISSING`/`UNVERIFIABLE` suppress and queue review; unreadable audit blocks LIVE; no auto-repair. | Whether TEST tenant simulation may proceed with a warning instead of suppression (recommend no: keep parity so tests cannot normalize a missing-evidence send). | Step 2A |
 | S2-D8 | Re-consent and clear workflow. | Two explicit steps: record new consent bound to the current phone, then clear opt-out (tenant + ledger) with separate evidence; refuse while shared. | Whether a re-consent recorded while opt-out is set requires an owner review note (recommend yes) and whether the note is free text or a coded reason. | Step 2A |
 | S2-D9 | Review-queue storage. | `AuditLog` only in Step 2; the replay journal is runtime state, not a queue; no new tab. | Whether the review queue may be derived by bounded `AuditLog` scan in the UI or should wait for a tab (recommend bounded scan; tab only if measured cost is unacceptable). | Step 2B |
 | S2-D10 | Malformed `sms_consent`/`sms_opt_out` values. | Fail closed as `SMS_CONSENT_UNKNOWN`; owner correction with audit; no coercion or guessing. | None material. | Step 2A |
 | S2-D11 | `SmsConsentService.gs` orchestration, state store and journal. | Yes: keep `SmsConsent.gs` pure; add a locked service with an injectable `stateStore`/`auditSink`, bounded property writes and replay. | Module naming only. | Step 2A |
-| S2-D12 | Provider-state confirmation when clearing opt-out. | Require `VERIFIED_UNBLOCKED` with evidence or `LOCAL_ONLY`; warn that a provider block still rejects the next send; never claim provider consent is readable. | Whether `LOCAL_ONLY` may clear an entry created by `21610` (recommend no) and what evidence the owner may use for `VERIFIED_UNBLOCKED` (reviewed START vs provider-console check). | Step 2A |
+| S2-D12 | Provider-state confirmation when clearing opt-out. | Require `VERIFIED_UNBLOCKED` with evidence for any entry that originated from a STOP or `21610`; allow `LOCAL_ONLY` only for an owner-reported opt-out with no known provider block; warn that a provider block still rejects the next send; never claim provider consent is readable. | Whether `LOCAL_ONLY` may clear an entry created by `21610` (recommend no) and what evidence the owner may use for `VERIFIED_UNBLOCKED` (reviewed START vs provider-console check). | Step 2A |
 
-If a decision is unresolved when its sub-step begins, stop and record it rather than implementing an assumption. No additional decision ID is proposed in revision 2; the six refinement areas are covered by these twelve rows.
+If a decision is unresolved when its sub-step begins, stop and record it rather than implementing an assumption. No additional decision ID is proposed in revision 3; the refinement areas, including ledger recovery and timestamp ambiguity, are folded into these twelve rows.
 
 ---
 
@@ -987,8 +1070,8 @@ If a decision is unresolved when its sub-step begins, stop and record it rather 
 
 | Work | Size |
 |---|---|
-| `SmsConsent.gs` (pure, including evidence, ledger and capacity helpers) | ~850–1,100 lines |
-| `SmsConsentService.gs` (locked orchestration, state store and replay) | ~450–650 lines |
+| `SmsConsent.gs` (pure, including evidence, ledger integrity and capacity helpers) | ~900–1,150 lines |
+| `SmsConsentService.gs` (locked orchestration, state store, replay and ledger recovery) | ~500–700 lines |
 | `Code.gs` RPC wrappers and structured health | ~100–150 lines |
 | Tenant/import guards | ~40–80 lines |
 | `SmsSettings.gs` version-list parsing | ~20–40 lines |
@@ -1007,6 +1090,8 @@ No external dependency, credential, provider account or manifest change is requi
 - `src/services/Schema.gs` and `src/appsscript.json` are unchanged.
 - No `UrlFetchApp`, provider host, `doPost`, page-accepting RPC, trigger, deployment, credential, SMS or `SendLog` write exists.
 - Every Step 2 property is ≤ 8 KB and the runtime total is < 80 KB; the capacity and ledger-full tests pass.
+- Ledger integrity tests pass for a corrupt shard, count/checksum mismatch, stale restore and recovery; no recovery path loses a known suppression or silently unblocks an unknown number.
+- Timestamp tests pass for missing, malformed, future-dated and same-timestamp STOP/START events.
 - Crash-injection replay passes at every journal and operation step.
 - No synthetic run changes a production property, audit row or health value.
 - Health reports polling, evidence, ledger and provider authority separately; no test asserts "verified" from a poll.
