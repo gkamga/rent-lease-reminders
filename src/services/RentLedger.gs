@@ -288,14 +288,45 @@ function generateRentCharges_(period, options) {
     var now = ledgerNowIso_();
 
     var existingRent = {};
+    var billedTenantPeriods = {};
     for (var c = 0; c < charges.length; c++) {
       var charge = charges[c];
       if (charge.category !== 'RENT') {continue;}
       existingRent[charge.lease_id + '|' + charge.rent_period] = true;
       if (charge.unique_key) {existingRent[charge.unique_key] = true;}
+      // Rent is billed once per tenant-period. A supersession link can make a
+      // different lease eligible for a month already billed under its
+      // predecessor; the existing POSTED charge remains authoritative.
+      if (charge.status === CHARGE_STATUS_POSTED_) {
+        billedTenantPeriods[charge.tenant_id + '|' + charge.rent_period] = charge.charge_id;
+      }
     }
 
     var candidates = eligibleLeasesForPeriod_(leases, tenants, period);
+
+    // Two overlapping active leases for one tenant are an unresolved data
+    // conflict. Billing either one would create a duplicate rent charge, so
+    // refuse the whole tenant until the owner records a valid supersession.
+    var candidatesByTenant = {};
+    for (var c = 0; c < candidates.length; c++) {
+      var candidateTenant = candidates[c].tenant_id;
+      if (!candidatesByTenant[candidateTenant]) {candidatesByTenant[candidateTenant] = [];}
+      candidatesByTenant[candidateTenant].push(candidates[c].lease_id);
+    }
+    var conflictedTenants = {};
+    var conflicts = [];
+    for (var candidateTenant in candidatesByTenant) {
+      if (!Object.prototype.hasOwnProperty.call(candidatesByTenant, candidateTenant)) {continue;}
+      if (candidatesByTenant[candidateTenant].length > 1) {
+        conflictedTenants[candidateTenant] = true;
+        conflicts.push({
+          tenant_id: candidateTenant,
+          lease_ids: candidatesByTenant[candidateTenant].slice(),
+          reason: 'CONFLICTING_ACTIVE_LEASE',
+        });
+      }
+    }
+
     var existingChargeIds = [];
     for (var i = 0; i < charges.length; i++) {existingChargeIds.push(charges[i].charge_id);}
 
@@ -304,9 +335,25 @@ function generateRentCharges_(period, options) {
 
     for (var l = 0; l < candidates.length; l++) {
       var lease = candidates[l];
+      if (conflictedTenants[lease.tenant_id]) {
+        skipped.push({
+          lease_id: lease.lease_id, tenant_id: lease.tenant_id,
+          reason: 'CONFLICTING_ACTIVE_LEASE',
+        });
+        continue;
+      }
       var uniqueKey = buildRentChargeUniqueKey_(lease.lease_id, period);
       if (existingRent[lease.lease_id + '|' + period] || existingRent[uniqueKey]) {
         skipped.push({ lease_id: lease.lease_id, reason: 'ALREADY_EXISTS' });
+        continue;
+      }
+      var tenantPeriodKey = lease.tenant_id + '|' + period;
+      if (billedTenantPeriods[tenantPeriodKey]) {
+        skipped.push({
+          lease_id: lease.lease_id, tenant_id: lease.tenant_id,
+          reason: 'TENANT_PERIOD_ALREADY_BILLED',
+          existing_charge_id: billedTenantPeriods[tenantPeriodKey],
+        });
         continue;
       }
       var rent = parsePositiveCents_(lease.rent_cents);
@@ -319,13 +366,14 @@ function generateRentCharges_(period, options) {
       newRows.push(buildRentChargeRow_(chargeId, lease, period, actor, now));
       existingRent[lease.lease_id + '|' + period] = true;
       existingRent[uniqueKey] = true;
+      billedTenantPeriods[tenantPeriodKey] = chargeId;
     }
 
     if (options.dryRun === true) {
       return {
         success: true, dryRun: true, period: period,
         created: newRows.length, skipped: skipped.length,
-        charges: newRows, errors: [],
+        charges: newRows, conflicts: conflicts, errors: [],
       };
     }
 
@@ -333,7 +381,7 @@ function generateRentCharges_(period, options) {
       return {
         success: true, dryRun: false, period: period,
         created: 0, skipped: skipped.length, skippedDetails: skipped,
-        charges: [], invalidated: [], errors: [],
+        charges: [], conflicts: conflicts, invalidated: [], errors: [],
       };
     }
 
@@ -356,7 +404,7 @@ function generateRentCharges_(period, options) {
     return {
       success: true, dryRun: false, period: period,
       created: newRows.length, skipped: skipped.length, skippedDetails: skipped,
-      charges: newRows, invalidated: invalidation.invalidated,
+      charges: newRows, conflicts: conflicts, invalidated: invalidation.invalidated,
       revisions: invalidation.revisions, errors: [],
     };
   });

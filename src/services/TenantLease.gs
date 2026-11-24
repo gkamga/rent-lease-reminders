@@ -431,74 +431,143 @@ function saveLease_(data) {
     throw new Error('Lease data is required.');
   }
 
-  var allData = exportAllTabRows_();
-  var leases = allData.Leases || [];
-  var tenants = allData.Tenants || [];
+  // Read, validate, mutate and audit under one lock so a concurrent lease edit
+  // cannot be silently overwritten and so affected supersession links are
+  // validated against the state that is actually written.
+  return withLock_(function () {
+    var allData = exportAllTabRows_();
+    var leases = allData.Leases || [];
+    var tenants = allData.Tenants || [];
 
-  // Validate
-  var validation = validateLeaseData_(data, leases, tenants);
-  if (!validation.valid) {
-    return { success: false, errors: validation.errors, warnings: validation.warnings, lease_id: null };
-  }
-
-  var existingIndex = -1;
-  var isNew = false;
-  var leaseId = data.lease_id;
-
-  if (leaseId && isValidId_('lease_id', leaseId)) {
-    for (var i = 0; i < leases.length; i++) {
-      if (leases[i].lease_id === leaseId) {
-        existingIndex = i;
-        break;
+    var existingIndex = -1;
+    var leaseId = data.lease_id;
+    if (leaseId && isValidId_('lease_id', leaseId)) {
+      for (var i = 0; i < leases.length; i++) {
+        if (leases[i].lease_id === leaseId) {
+          existingIndex = i;
+          break;
+        }
       }
     }
-  }
 
-  if (existingIndex === -1) {
-    // Create new
-    isNew = true;
-    var existingIds = [];
-    for (var i = 0; i < leases.length; i++) {
-      existingIds.push(leases[i].lease_id);
+    var existing = existingIndex === -1 ? null : leases[existingIndex];
+    var effective = {};
+    for (var key in data) {
+      if (Object.prototype.hasOwnProperty.call(data, key)) {
+        effective[key] = data[key];
+      }
     }
-    leaseId = generateNextId_('lease_id', existingIds);
-  }
 
-  // Build row from schema columns
-  var cols = TAB_SCHEMAS_.Leases.columns;
-  var row = buildLeaseRowFromColumns_(cols, data, leaseId);
+    // Editing a lease must never erase its supersession link merely because
+    // the form did not submit the field. Clearing is an explicit action.
+    if (existing) {
+      var submittedSuccessor = data.superseded_by_lease_id;
+      if (data.clear_superseded === true) {
+        effective.superseded_by_lease_id = '';
+      } else if (submittedSuccessor === undefined || submittedSuccessor === null ||
+                 String(submittedSuccessor).trim() === '') {
+        effective.superseded_by_lease_id = existing.superseded_by_lease_id || '';
+      }
+    }
 
-  // Audit before/after
-  var before = isNew ? null : leases[existingIndex];
-  var after = {};
-  for (var i = 0; i < cols.length; i++) {
-    after[cols[i]] = row[cols[i]];
-  }
+    // Validate the lease and its supersession link against current state.
+    var validation = validateLeaseData_(effective, leases, tenants);
+    var linkValidation = validateLeaseSupersession_(
+      effective.lease_id || null,
+      effective.tenant_id,
+      effective.superseded_by_lease_id,
+      effective.start_date,
+      effective.end_date,
+      leases
+    );
+    if (!linkValidation.valid) {
+      validation.errors = validation.errors.concat(linkValidation.errors);
+      validation.valid = false;
+    }
+    if (!validation.valid) {
+      return {
+        success: false, errors: validation.errors, warnings: validation.warnings,
+        lease_id: null,
+      };
+    }
 
-  if (isNew) {
-    leases.push(after);
-  } else {
-    leases[existingIndex] = after;
-  }
+    var isNew = existingIndex === -1;
+    if (isNew) {
+      var existingIds = [];
+      for (var j = 0; j < leases.length; j++) {
+        existingIds.push(leases[j].lease_id);
+      }
+      leaseId = generateNextId_('lease_id', existingIds);
+    }
 
-  // Write under lock
-  withLock_(function () {
+    // Build row from schema columns.
+    var cols = TAB_SCHEMAS_.Leases.columns;
+    var row = buildLeaseRowFromColumns_(cols, effective, leaseId);
+
+    var before = existing;
+    var after = {};
+    for (var c = 0; c < cols.length; c++) {
+      after[cols[c]] = row[cols[c]];
+    }
+
+    if (isNew) {
+      leases.push(after);
+    } else {
+      leases[existingIndex] = after;
+    }
+
+    // An edit can invalidate a link held by another lease (for example by
+    // changing this lease's tenant or end date). Refuse before writing.
+    var affected = validateAffectedSupersessionLinks_(after, leases);
+    if (!affected.valid) {
+      return {
+        success: false, errors: affected.errors, warnings: validation.warnings,
+        lease_id: null,
+      };
+    }
+
     setRows_('Leases', leases);
     recordAuditUnderLock_(
       isNew ? 'LEASE_CREATED' : 'LEASE_UPDATED',
       'LEASE', leaseId,
       before ? JSON.stringify(before) : null,
       JSON.stringify(after),
-      'Lease ' + (isNew ? 'created' : 'updated') + ' for tenant ' + data.tenant_id
+      'Lease ' + (isNew ? 'created' : 'updated') + ' for tenant ' + effective.tenant_id
     );
-  });
 
+    return {
+      success: true,
+      lease_id: leaseId,
+      isNew: isNew,
+      errors: [],
+      warnings: validation.warnings,
+    };
+  });
+}
+
+/**
+ * Read-only report of existing supersession problems. It never writes.
+ * @returns {Object}
+ */
+function getLeaseSupersessionReport_() {
+  requireOwner_();
+  var leases = exportAllTabRows_().Leases || [];
+  var linkCount = 0;
+  for (var i = 0; i < leases.length; i++) {
+    if (String(leases[i].superseded_by_lease_id || '').trim() !== '') {
+      linkCount++;
+    }
+  }
+  var invalidLinks = evaluateLeaseSupersessionLinks_(leases);
+  var unresolvedOverlaps = findUnresolvedOverlappingActiveLeases_(leases);
   return {
-    success: true,
-    lease_id: leaseId,
-    isNew: isNew,
-    errors: [],
-    warnings: validation.warnings,
+    generated_at: new Date().toISOString(),
+    lease_count: leases.length,
+    supersession_link_count: linkCount,
+    invalid_links: invalidLinks,
+    unresolved_overlaps: unresolvedOverlaps,
+    invalid_link_count: invalidLinks.length,
+    unresolved_overlap_count: unresolvedOverlaps.length,
   };
 }
 

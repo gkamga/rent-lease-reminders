@@ -528,6 +528,10 @@
           <div id="lease-loading" class="loading">Loading leases…</div>
           <div id="lease-empty" class="empty-state" style="display:none">No leases found.</div>
           <div id="lease-error" class="error-state" style="display:none"></div>
+          <div class="search-bar">
+            <button class="btn" onclick="loadLeaseIntegrityReport()">Check supersession integrity</button>
+          </div>
+          <div id="lease-integrity"></div>
           <div class="table-wrap" id="lease-table-wrap" style="display:none">
             <table>
               <thead>
@@ -996,7 +1000,7 @@
         <div class="form-grid">
           <div class="form-group full">
             <label for="lf-tenant">Tenant *</label>
-            <select id="lf-tenant">
+            <select id="lf-tenant" onchange="onLeaseTenantChange()">
               <option value="">Select tenant…</option>
             </select>
           </div>
@@ -1039,6 +1043,12 @@
           <div class="form-group">
             <label for="lf-fee-policy">Late Fee Policy</label>
             <input id="lf-fee-policy" placeholder="e.g. FP-FIX50">
+          </div>
+          <div class="form-group">
+            <label for="lf-superseded">Superseded By Lease</label>
+            <select id="lf-superseded">
+              <option value="">None / not superseded</option>
+            </select>
           </div>
         </div>
         <div id="lease-form-errors" class="error-text" style="margin-top:.75rem"></div>
@@ -1149,6 +1159,7 @@
         currentLeaseId: null,
         editingTenantId: null,
         editingLeaseId: null,
+        leaseSuccessorLoaded: false,
         // INC-03 rent ledger state.
         rentPeriod: '',
         outstanding: null,
@@ -2126,6 +2137,61 @@
       // ============================================================
       // Lease CRUD
       // ============================================================
+      /**
+       * Read-only supersession integrity report. It never changes a lease.
+       */
+      function loadLeaseIntegrityReport() {
+        var target = document.getElementById('lease-integrity');
+        target.innerHTML = '<div class="loading">Checking supersession links…</div>';
+        serverCall('getLeaseSupersessionReport', [], {
+          success: function (report) {
+            report = report || {};
+            var html = '<div class="scope-note">' +
+              escapeHtml(String(report.lease_count || 0)) + ' leases · ' +
+              escapeHtml(String(report.supersession_link_count || 0)) + ' supersession links · ' +
+              escapeHtml(String(report.invalid_link_count || 0)) + ' invalid · ' +
+              escapeHtml(String(report.unresolved_overlap_count || 0)) + ' unresolved overlaps' +
+              '</div>';
+            if ((report.invalid_links || []).length > 0) {
+              html += '<h4 style="margin:.75rem 0 .35rem">Invalid links</h4><div class="table-wrap"><table>' +
+                '<thead><tr><th>Lease</th><th>Tenant</th><th>Successor</th><th>Problems</th></tr></thead><tbody>';
+              for (var i = 0; i < report.invalid_links.length; i++) {
+                var link = report.invalid_links[i];
+                html += '<tr><td>' + escapeHtml(link.lease_id) + '</td>' +
+                  '<td>' + escapeHtml(link.tenant_id) + '</td>' +
+                  '<td>' + escapeHtml(link.superseded_by_lease_id) + '</td>' +
+                  '<td><small>' + escapeHtml((link.errors || []).join(' ')) + '</small></td></tr>';
+              }
+              html += '</tbody></table></div>';
+            }
+            if ((report.unresolved_overlaps || []).length > 0) {
+              html += '<h4 style="margin:.75rem 0 .35rem">Unresolved overlapping active leases</h4>' +
+                '<div class="table-wrap"><table><thead><tr><th>Tenant</th><th>Leases</th><th>Dates</th></tr></thead><tbody>';
+              for (var j = 0; j < report.unresolved_overlaps.length; j++) {
+                var overlap = report.unresolved_overlaps[j];
+                var dates = [];
+                for (var d = 0; d < (overlap.lease_ids || []).length; d++) {
+                  dates.push(overlap.lease_ids[d] + ': ' + overlap.start_dates[d] +
+                    ' — ' + overlap.end_dates[d]);
+                }
+                html += '<tr><td>' + escapeHtml(overlap.tenant_id) + '</td>' +
+                  '<td>' + escapeHtml((overlap.lease_ids || []).join(', ')) + '</td>' +
+                  '<td><small>' + escapeHtml(dates.join(' | ')) + '</small></td></tr>';
+              }
+              html += '</tbody></table></div>';
+            }
+            if ((report.invalid_links || []).length === 0 &&
+                (report.unresolved_overlaps || []).length === 0) {
+              html += '<div class="success-msg" style="margin-top:.5rem">No supersession problems found.</div>';
+            }
+            target.innerHTML = html;
+          },
+          failure: function (err) {
+            target.innerHTML = '<div class="error-state">' + escapeHtml(err) + '</div>';
+          }
+        });
+      }
+
       function loadLeases() {
         var statusFilter = document.getElementById('lease-status-filter').value;
         var tenantFilter = document.getElementById('lease-tenant-filter').value;
@@ -2149,8 +2215,7 @@
         });
       }
 
-      function renderLeaseTable(leases) {
-        var tbody = document.getElementById('lease-table-body');
+      function renderLeaseTable(leases) {        var tbody = document.getElementById('lease-table-body');
         tbody.innerHTML = '';
 
         if (leases.length === 0) {
@@ -2191,6 +2256,57 @@
       // ============================================================
       // Lease Form (Create/Edit)
       // ============================================================
+      function resetLeaseSuccessorOptions() {
+        state.leaseSuccessorLoaded = false;
+        var sel = document.getElementById('lf-superseded');
+        sel.innerHTML = '<option value="">None / not superseded</option>';
+      }
+
+      /**
+       * Populate the successor choices from the tenant's own leases. The
+       * server validates the link again; this list only keeps the UI honest
+       * about which lease IDs exist.
+       */
+      function loadLeaseSuccessorOptions(tenantId, selectedId, callback) {
+        var sel = document.getElementById('lf-superseded');
+        sel.innerHTML = '<option value="">None / not superseded</option>';
+        state.leaseSuccessorLoaded = false;
+        if (!tenantId) {
+          if (callback) { callback(); }
+          return;
+        }
+        serverCall('getTenant', [tenantId], {
+          success: function (tenant) {
+            var leases = (tenant && tenant.leases) ? tenant.leases : [];
+            for (var i = 0; i < leases.length; i++) {
+              var lease = leases[i];
+              if (lease.lease_id === state.editingLeaseId) { continue; }
+              var opt = document.createElement('option');
+              opt.value = lease.lease_id;
+              opt.textContent = lease.lease_id + ' (' + lease.start_date + ' — ' +
+                lease.end_date + ', ' + lease.status + ')';
+              sel.appendChild(opt);
+            }
+            if (selectedId && optionExists(sel, selectedId)) {
+              sel.value = selectedId;
+            }
+            state.leaseSuccessorLoaded = true;
+            if (callback) { callback(); }
+          },
+          failure: function () {
+            // Leave the safe "None" placeholder; the server preserves the
+            // existing link when the field is omitted or blank.
+            state.leaseSuccessorLoaded = false;
+            if (callback) { callback(); }
+          }
+        });
+      }
+
+      function onLeaseTenantChange() {
+        // A successor must belong to the same tenant as the lease.
+        loadLeaseSuccessorOptions(document.getElementById('lf-tenant').value, '', null);
+      }
+
       function openLeaseForm(leaseId) {
         state.editingLeaseId = leaseId || null;
         document.getElementById('lease-form-errors').textContent = '';
@@ -2214,7 +2330,9 @@
                 document.getElementById('lf-status').value = l.status;
                 document.getElementById('lf-renewal').value = l.renewal_status || '';
                 document.getElementById('lf-fee-policy').value = l.late_fee_policy_id || '';
-                showModal('lease-modal');
+                loadLeaseSuccessorOptions(l.tenant_id, l.superseded_by_lease_id || '', function () {
+                  showModal('lease-modal');
+                });
               });
             },
             failure: function (err) {
@@ -2232,6 +2350,7 @@
             document.getElementById('lf-status').value = 'ACTIVE';
             document.getElementById('lf-renewal').value = '';
             document.getElementById('lf-fee-policy').value = '';
+            resetLeaseSuccessorOptions();
             showModal('lease-modal');
           });
         }
@@ -2269,7 +2388,9 @@
           status: document.getElementById('lf-status').value,
           renewal_status: document.getElementById('lf-renewal').value || '',
           late_fee_policy_id: document.getElementById('lf-fee-policy').value.trim() || '',
-          superseded_by_lease_id: '',
+          superseded_by_lease_id: document.getElementById('lf-superseded').value || '',
+          clear_superseded: !!state.editingLeaseId && state.leaseSuccessorLoaded &&
+            !document.getElementById('lf-superseded').value,
         };
 
         document.getElementById('lease-save-btn').disabled = true;
