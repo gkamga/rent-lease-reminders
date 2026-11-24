@@ -166,17 +166,30 @@ function loadCsvRows(tabName) {
 
 // ---- Runtime factory ----
 function createRuntime(ss, options = {}) {
-  const lockState = { held: false };
+  const lockState = {
+    held: false, acquires: 0, reentrantAttempts: 0,
+    writesOutsideLock: 0, trackWrites: false,
+  };
   const properties = {
     APP_ENV: 'DEV', ADMIN_EMAIL: 'owner@foundation.test',
     ...(options.properties || {}),
   };
   const scriptTimeZone = options.timeZone || 'America/New_York';
+  const activeEmail = options.activeEmail || 'owner@foundation.test';
+  const effectiveEmail = options.effectiveEmail || 'owner@foundation.test';
 
   const sandbox = {
     LockService: {
       getScriptLock: () => ({
-        tryLock: () => { lockState.held = true; return true; },
+        tryLock: () => {
+          if (lockState.held) {
+            lockState.reentrantAttempts++;
+            return false;
+          }
+          lockState.held = true;
+          lockState.acquires++;
+          return true;
+        },
         releaseLock: () => { lockState.held = false; },
       }),
     },
@@ -209,8 +222,8 @@ function createRuntime(ss, options = {}) {
       }),
     },
     Session: {
-      getActiveUser: () => ({ getEmail: () => 'owner@foundation.test' }),
-      getEffectiveUser: () => ({ getEmail: () => 'owner@foundation.test' }),
+      getActiveUser: () => ({ getEmail: () => activeEmail }),
+      getEffectiveUser: () => ({ getEmail: () => effectiveEmail }),
       getScriptTimeZone: () => scriptTimeZone,
     },
   };
@@ -231,6 +244,25 @@ function createRuntime(ss, options = {}) {
     vm.runInContext(readFileSync(join(root, file), 'utf8'), context, { filename: file });
   }
   return { context, lockState, mockSpreadsheet: ss };
+}
+
+/**
+ * Wrap the context's write helpers so a test can prove that row writes and
+ * audit appends happen while the script lock is held.
+ */
+function trackLockWrites(context, lockState) {
+  lockState.writesOutsideLock = 0;
+  lockState.trackWrites = true;
+  const originalSetRows = context.setRows_;
+  const originalAppendRows = context.appendRows_;
+  context.setRows_ = function (tabName, rows) {
+    if (lockState.trackWrites && !lockState.held) { lockState.writesOutsideLock++; }
+    return originalSetRows(tabName, rows);
+  };
+  context.appendRows_ = function (tabName, rows) {
+    if (lockState.trackWrites && !lockState.held) { lockState.writesOutsideLock++; }
+    return originalAppendRows(tabName, rows);
+  };
 }
 
 function populateSheet(context, ss, tabName, rows) {
@@ -701,11 +733,15 @@ function smsLease(overrides) {
 
 function setupSmsContext(tenants, leases) {
   const ss = new MockSpreadsheet('Test');
-  const { context } = createRuntime(ss);
+  const runtime = createRuntime(ss);
+  const context = runtime.context;
   populateSheet(context, ss, 'Tenants', tenants || [smsTenant()]);
   populateSheet(context, ss, 'Leases', leases || [smsLease()]);
   populateSheet(context, ss, 'AuditLog', []);
-  return { ss, context };
+  for (const tab of ['Charges', 'Payments', 'Allocations', 'SendLog', 'RunLog']) {
+    populateSheet(context, ss, tab, []);
+  }
+  return { ss, context, lockState: runtime.lockState };
 }
 
 function smsRequest(overrides) {
@@ -807,6 +843,87 @@ test('authorizeTenantSms_ is a no-op when already authorized', () => {
   assert.equal(context.getRows_('AuditLog').length, before);
 });
 
+test('SMS authorization and disable RPCs refuse a non-owner caller', () => {
+  const ss = new MockSpreadsheet('Test');
+  const { context } = createRuntime(ss, {
+    activeEmail: 'intruder@example.test',
+    effectiveEmail: 'intruder@example.test',
+  });
+  assert.throws(() => context.authorizeTenantSms_(smsRequest()), /Access denied/);
+  assert.throws(() => context.authorizeTenantsSms_({
+    confirmed: true, tenants: [{ tenant_id: 'T-001', lease_id: 'L-001', initials: 'AB' }],
+  }), /Access denied/);
+  assert.throws(() => context.disableTenantSms_('T-001', 'test'), /Access denied/);
+});
+
+test('authorizeTenantSms_ refuses a lease that belongs to another tenant', () => {
+  const { context } = setupSmsContext([
+    smsTenant(),
+    smsTenant({ tenant_id: 'T-002', name: 'Tenant Two', phone_e164: '+14785550102' }),
+  ], [
+    smsLease({ lease_id: 'L-002', tenant_id: 'T-002' }),
+  ]);
+
+  const result = context.authorizeTenantSms_(smsRequest({ lease_id: 'L-002' }));
+  assert.equal(result.success, false);
+  assert.ok(result.errors.some(e => e.indexOf('does not belong to tenant') !== -1));
+  assert.equal(context.getTenant_('T-001').sms_consent, false);
+});
+
+test('saveTenant_, authorizeTenantSms_ and disableTenantSms_ write only under the lock', () => {
+  const { context, lockState } = setupSmsContext([smsTenant()]);
+  trackLockWrites(context, lockState);
+
+  const saved = context.saveTenant_({
+    tenant_id: 'T-001', name: 'Tenant One Renamed', property_id: 'P1',
+    active: 'True', email_allowed: 'True', phone_e164: '+14785550101',
+  });
+  assert.equal(saved.success, true);
+  assert.ok(lockState.acquires >= 1);
+  assert.equal(lockState.writesOutsideLock, 0);
+  assert.equal(lockState.reentrantAttempts, 0);
+
+  lockState.writesOutsideLock = 0;
+  const authorized = context.authorizeTenantSms_(smsRequest());
+  assert.equal(authorized.success, true);
+  assert.equal(lockState.writesOutsideLock, 0);
+  assert.equal(lockState.reentrantAttempts, 0);
+
+  lockState.writesOutsideLock = 0;
+  const disabled = context.disableTenantSms_('T-001', 'test');
+  assert.equal(disabled.success, true);
+  assert.equal(lockState.writesOutsideLock, 0);
+  assert.equal(lockState.reentrantAttempts, 0);
+});
+
+test('saveTenant_ writes a TENANT_UPDATED audit row', () => {
+  const { context } = setupSmsContext([smsTenant()]);
+  const result = context.saveTenant_({
+    tenant_id: 'T-001', name: 'Tenant One Renamed', property_id: 'P1',
+    active: 'True', email_allowed: 'True',
+  });
+  assert.equal(result.success, true);
+  const audit = context.getRows_('AuditLog').find(a => a.action === 'TENANT_UPDATED');
+  assert.ok(audit);
+  assert.equal(audit.entity_type, 'TENANT');
+  assert.equal(audit.entity_id, 'T-001');
+});
+
+test('SMS authorization and disable never touch SendLog, RunLog or financial tabs', () => {
+  const { context } = setupSmsContext([smsTenant()]);
+  const tabs = ['Charges', 'Payments', 'Allocations', 'SendLog', 'RunLog'];
+  const before = {};
+  for (const tab of tabs) { before[tab] = context.getRows_(tab).length; }
+
+  assert.equal(context.authorizeTenantSms_(smsRequest()).success, true);
+  assert.equal(context.disableTenantSms_('T-001', 'test').success, true);
+
+  for (const tab of tabs) {
+    assert.equal(context.getRows_(tab).length, before[tab], tab + ' must be unchanged');
+  }
+  assert.equal(context.getRows_('SendLog').length, 0);
+});
+
 test('disableTenantSms_ clears authorization but keeps opt-out and audits', () => {
   const { context } = setupSmsContext([
     smsTenant({ sms_consent: 'True', sms_opt_out: 'True' }),
@@ -869,6 +986,43 @@ test('bulk authorization authorizes selected tenants and writes per-tenant audit
   const perTenant = audits.filter(a => a.action === 'TENANT_SMS_AUTHORIZED');
   assert.equal(perTenant.length, 2);
   assert.ok(audits.some(a => a.action === 'TENANT_SMS_AUTHORIZED_BULK'));
+});
+
+test('bulk authorization preserves opt-out and does not re-audit unchanged tenants', () => {
+  const { context } = setupSmsContext([
+    smsTenant({ tenant_id: 'T-001', sms_opt_out: 'True' }),
+    smsTenant({ tenant_id: 'T-002', name: 'Tenant Two', phone_e164: '+14785550102', sms_consent: 'True' }),
+  ], [
+    smsLease({ lease_id: 'L-001', tenant_id: 'T-001' }),
+    smsLease({ lease_id: 'L-002', tenant_id: 'T-002' }),
+  ]);
+
+  const request = {
+    confirmed: true,
+    tenants: [
+      { tenant_id: 'T-001', lease_id: 'L-001', initials: 'AB' },
+      { tenant_id: 'T-002', lease_id: 'L-002', initials: 'CD' },
+    ],
+  };
+
+  const first = context.authorizeTenantsSms_(request);
+  assert.equal(first.success, true);
+  assert.equal(first.changed_count, 1);
+  assert.equal(first.unchanged_count, 1);
+  assert.equal(context.getTenant_('T-001').sms_consent, true);
+  assert.equal(context.getTenant_('T-001').sms_opt_out, true, 'bulk authorization preserves opt-out');
+  assert.equal(context.getTenant_('T-002').sms_consent, true);
+
+  const audits = context.getRows_('AuditLog');
+  assert.equal(audits.filter(a => a.action === 'TENANT_SMS_AUTHORIZED').length, 1);
+  const auditCount = audits.length;
+
+  const second = context.authorizeTenantsSms_(request);
+  assert.equal(second.success, true);
+  assert.equal(second.changed_count, 0);
+  assert.equal(second.unchanged_count, 2);
+  assert.equal(context.getRows_('AuditLog').length, auditCount,
+    'a no-op bulk retry must not append duplicate audit rows');
 });
 
 test('executeImport_ cannot grant SMS consent, but preserves existing consent and opt-out', () => {
