@@ -785,6 +785,27 @@ test('an unrelated tenant edit preserves SMS authorization and opt-out', () => {
   assert.ok(result.warnings.some(w => w.indexOf('opt-out is preserved') !== -1));
 });
 
+test('a generic tenant save cannot promote a malformed consent value into consent', () => {
+  // "TRUE" and " true " are not recognized by the notification engine. Saving
+  // an unrelated field must preserve them verbatim rather than canonicalizing
+  // them to "True", which would silently grant SMS eligibility.
+  const { context } = setupSmsContext([
+    smsTenant({ sms_consent: 'TRUE', sms_opt_out: ' true ' }),
+  ]);
+
+  const result = context.saveTenant_({
+    tenant_id: 'T-001', name: 'Renamed Tenant', property_id: 'P1',
+    active: 'True', email_allowed: 'True',
+  });
+  assert.equal(result.success, true);
+
+  const stored = context.getRows_('Tenants').find(r => r.tenant_id === 'T-001');
+  assert.equal(stored.sms_consent, 'TRUE', 'the stored consent value must not be rewritten');
+  assert.equal(stored.sms_opt_out, ' true ', 'the stored opt-out value must not be rewritten');
+  assert.equal(context.getTenant_('T-001').sms_consent, false,
+    'eligibility must remain unchanged after an unrelated save');
+});
+
 test('authorizeTenantSms_ refuses missing confirmation, initials, lease and phone', () => {
   const { context } = setupSmsContext([
     smsTenant({ phone_e164: '' }),
@@ -868,6 +889,29 @@ test('authorizeTenantSms_ refuses a lease that belongs to another tenant', () =>
   assert.equal(result.success, false);
   assert.ok(result.errors.some(e => e.indexOf('does not belong to tenant') !== -1));
   assert.equal(context.getTenant_('T-001').sms_consent, false);
+});
+
+test('authorizeTenantSms_ requires a current, non-superseded signed lease', () => {
+  const expired = setupSmsContext([smsTenant()], [
+    smsLease({ status: 'EXPIRED', end_date: '2026-06-30' }),
+  ]).context;
+  const expiredResult = expired.authorizeTenantSms_(smsRequest());
+  assert.equal(expiredResult.success, false);
+  assert.ok(expiredResult.errors.some(e => e.indexOf('not an active or future') !== -1));
+  assert.equal(expired.getTenant_('T-001').sms_consent, false);
+
+  const superseded = setupSmsContext([smsTenant()], [
+    smsLease({ status: 'ACTIVE', superseded_by_lease_id: 'L-002' }),
+  ]).context;
+  const supersededResult = superseded.authorizeTenantSms_(smsRequest());
+  assert.equal(supersededResult.success, false);
+  assert.ok(supersededResult.errors.some(e => e.indexOf('has been superseded') !== -1));
+  assert.equal(superseded.getTenant_('T-001').sms_consent, false);
+
+  const future = setupSmsContext([smsTenant()], [
+    smsLease({ status: 'FUTURE' }),
+  ]).context;
+  assert.equal(future.authorizeTenantSms_(smsRequest()).success, true);
 });
 
 test('saveTenant_, authorizeTenantSms_ and disableTenantSms_ write only under the lock', () => {

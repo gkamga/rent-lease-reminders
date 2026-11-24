@@ -615,8 +615,12 @@ function validateSmsAuthorizationRequest_(tenant, leases, request) {
     } else if (String(lease.tenant_id || '') !== String(tenant.tenant_id || '')) {
       errors.push('SMS authorization: lease ' + leaseId +
         ' does not belong to tenant ' + tenant.tenant_id + '.');
-    } else if (lease.status === 'EXPIRED') {
-      warnings.push('SMS authorization: lease ' + leaseId + ' is expired; verify the current signed term.');
+    } else if (lease.status !== 'ACTIVE' && lease.status !== 'FUTURE') {
+      errors.push('SMS authorization: lease ' + leaseId +
+        ' is not an active or future signed lease.');
+    } else if (String(lease.superseded_by_lease_id || '').trim() !== '') {
+      errors.push('SMS authorization: lease ' + leaseId +
+        ' has been superseded; cite the current signed lease.');
     }
   }
 

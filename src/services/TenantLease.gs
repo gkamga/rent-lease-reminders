@@ -253,11 +253,16 @@ function saveTenant_(data) {
       }
     }
 
-    // Build row from schema columns
+    // Build row from schema columns. Preserve the stored consent and opt-out
+    // flag verbatim on an edit. Canonicalizing a malformed value here could
+    // change what the notification engine treats as consent without the
+    // dedicated authorization action.
     var cols = TAB_SCHEMAS_.Tenants.columns;
     var row = buildRowFromColumns_(cols, data, tenantId);
-    row.sms_consent = existing ? normalizeConsentFlag_(existing.sms_consent) : 'False';
-    row.sms_opt_out = existing ? normalizeConsentFlag_(existing.sms_opt_out) : 'False';
+    row.sms_consent = existing && existing.sms_consent !== undefined && existing.sms_consent !== null
+      ? existing.sms_consent : 'False';
+    row.sms_opt_out = existing && existing.sms_opt_out !== undefined && existing.sms_opt_out !== null
+      ? existing.sms_opt_out : 'False';
 
     // Audit before/after snapshot
     var before = isNew ? null : existing;
