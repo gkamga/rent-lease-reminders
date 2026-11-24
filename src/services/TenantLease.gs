@@ -200,59 +200,83 @@ function saveTenant_(data) {
     throw new Error('Tenant data is required.');
   }
 
-  var allData = exportAllTabRows_();
-  var tenants = allData.Tenants || [];
+  return withLock_(function () {
+    var allData = exportAllTabRows_();
+    var tenants = allData.Tenants || [];
 
-  // Validate
-  var validation = validateTenantData_(data, tenants);
-  if (!validation.valid) {
-    return { success: false, errors: validation.errors, warnings: validation.warnings, tenant_id: null };
-  }
+    // Validate
+    var validation = validateTenantData_(data, tenants);
+    if (!validation.valid) {
+      return { success: false, errors: validation.errors, warnings: validation.warnings, tenant_id: null };
+    }
 
-  var existingIndex = -1;
-  var isNew = false;
-  var tenantId = data.tenant_id;
-
-  if (tenantId && isValidId_('tenant_id', tenantId)) {
-    // Update existing
-    for (var i = 0; i < tenants.length; i++) {
-      if (tenants[i].tenant_id === tenantId) {
-        existingIndex = i;
-        break;
+    var existingIndex = -1;
+    var isNew = false;
+    var tenantId = data.tenant_id;
+    if (tenantId && isValidId_('tenant_id', tenantId)) {
+      for (var i = 0; i < tenants.length; i++) {
+        if (tenants[i].tenant_id === tenantId) {
+          existingIndex = i;
+          break;
+        }
       }
     }
-  }
 
-  if (existingIndex === -1) {
-    // Create new
-    isNew = true;
-    var existingIds = [];
-    for (var i = 0; i < tenants.length; i++) {
-      existingIds.push(tenants[i].tenant_id);
+    if (existingIndex === -1) {
+      // Create new
+      isNew = true;
+      var existingIds = [];
+      for (var j = 0; j < tenants.length; j++) {
+        existingIds.push(tenants[j].tenant_id);
+      }
+      tenantId = generateNextId_('tenant_id', existingIds);
     }
-    tenantId = generateNextId_('tenant_id', existingIds);
-  }
 
-  // Build row from schema columns
-  var cols = TAB_SCHEMAS_.Tenants.columns;
-  var row = buildRowFromColumns_(cols, data, tenantId);
+    var existing = isNew ? null : tenants[existingIndex];
+    var warnings = validation.warnings.slice();
 
-  // Audit before/after snapshot
-  var before = isNew ? null : tenants[existingIndex];
-  var after = {};
+    // SMS authorization and opt-out are controlled only by the dedicated
+    // authorization actions. A generic tenant save must never grant consent,
+    // clear an opt-out, or silently change either flag.
+    if (isNew) {
+      if (data.sms_consent !== undefined && consentFlagIsTrue_(data.sms_consent)) {
+        warnings.push('Tenant: new tenants start with SMS reminders unauthorized; use the SMS authorization control.');
+      }
+    } else {
+      if (data.sms_consent !== undefined &&
+          normalizeConsentFlag_(data.sms_consent) !== normalizeConsentFlag_(existing.sms_consent)) {
+        warnings.push('Tenant: SMS authorization is managed separately; the submitted consent change was ignored.');
+      }
+      if (data.sms_opt_out !== undefined &&
+          normalizeConsentFlag_(data.sms_opt_out) !== normalizeConsentFlag_(existing.sms_opt_out)) {
+        warnings.push('Tenant: SMS opt-out is preserved; the submitted opt-out change was ignored.');
+      }
+    }
 
-  for (var i = 0; i < cols.length; i++) {
-    after[cols[i]] = row[cols[i]];
-  }
+    // Build row from schema columns. Preserve the stored consent and opt-out
+    // flag verbatim on an edit. Canonicalizing a malformed value here could
+    // change what the notification engine treats as consent without the
+    // dedicated authorization action.
+    var cols = TAB_SCHEMAS_.Tenants.columns;
+    var row = buildRowFromColumns_(cols, data, tenantId);
+    row.sms_consent = existing && existing.sms_consent !== undefined && existing.sms_consent !== null
+      ? existing.sms_consent : 'False';
+    row.sms_opt_out = existing && existing.sms_opt_out !== undefined && existing.sms_opt_out !== null
+      ? existing.sms_opt_out : 'False';
 
-  if (isNew) {
-    tenants.push(after);
-  } else {
-    tenants[existingIndex] = after;
-  }
+    // Audit before/after snapshot
+    var before = isNew ? null : existing;
+    var after = {};
+    for (var c = 0; c < cols.length; c++) {
+      after[cols[c]] = row[cols[c]];
+    }
 
-  // Write under lock
-  withLock_(function () {
+    if (isNew) {
+      tenants.push(after);
+    } else {
+      tenants[existingIndex] = after;
+    }
+
     setRows_('Tenants', tenants);
     // Record audit. The outer lock is already held; do not acquire a second one.
     recordAuditUnderLock_(
@@ -262,15 +286,291 @@ function saveTenant_(data) {
       JSON.stringify(after),
       'Tenant ' + (isNew ? 'created' : 'updated') + ': ' + (data.name || '')
     );
-  });
 
+    return {
+      success: true,
+      tenant_id: tenantId,
+      isNew: isNew,
+      errors: [],
+      warnings: warnings,
+    };
+  });
+}
+
+// =====================================================================
+// SMS reminder authorization
+// =====================================================================
+
+/** Redacted snapshot used as AuditLog evidence for consent changes. */
+function smsAuthorizationAuditSnapshot_(tenant) {
   return {
-    success: true,
-    tenant_id: tenantId,
-    isNew: isNew,
-    errors: [],
-    warnings: validation.warnings,
+    sms_consent: normalizeConsentFlag_(tenant && tenant.sms_consent),
+    sms_opt_out: normalizeConsentFlag_(tenant && tenant.sms_opt_out),
   };
+}
+
+/**
+ * Authorize SMS reminders for one tenant after the owner verifies the
+ * tenant's affirmative initials on the signed lease.
+ * @param {Object} request - { tenant_id, lease_id, initials, confirmed }
+ * @returns {Object}
+ */
+function authorizeTenantSms_(request) {
+  requireOwner_();
+  if (!request || typeof request !== 'object') {
+    throw new Error('SMS authorization request is required.');
+  }
+  var tenantId = String(request.tenant_id || '').trim();
+  if (!isValidId_('tenant_id', tenantId)) {
+    return {
+      success: false, changed: false, tenant_id: tenantId,
+      errors: ['SMS authorization: invalid tenant_id format.'], warnings: [],
+    };
+  }
+
+  return withLock_(function () {
+    var allData = exportAllTabRows_();
+    var tenants = allData.Tenants || [];
+    var leases = allData.Leases || [];
+    var index = -1;
+    for (var i = 0; i < tenants.length; i++) {
+      if (tenants[i].tenant_id === tenantId) {
+        index = i;
+        break;
+      }
+    }
+    if (index === -1) {
+      return {
+        success: false, changed: false, tenant_id: tenantId,
+        errors: ['SMS authorization: tenant ' + tenantId + ' not found.'], warnings: [],
+      };
+    }
+
+    var tenant = tenants[index];
+    var check = validateSmsAuthorizationRequest_(tenant, leases, request);
+    if (!check.valid) {
+      return {
+        success: false, changed: false, tenant_id: tenantId,
+        errors: check.errors, warnings: check.warnings,
+      };
+    }
+
+    if (consentFlagIsTrue_(tenant.sms_consent)) {
+      return {
+        success: true, changed: false, already_authorized: true,
+        tenant_id: tenantId, lease_id: check.lease_id,
+        errors: [], warnings: check.warnings,
+      };
+    }
+
+    var before = smsAuthorizationAuditSnapshot_(tenant);
+    tenant.sms_consent = 'True';
+    tenant.updated_at = new Date().toISOString();
+    tenants[index] = tenant;
+    setRows_('Tenants', tenants);
+
+    var reason = 'SMS reminders authorized after signed-lease initials attestation (' +
+      check.initials + ') on lease ' + check.lease_id;
+    if (consentFlagIsTrue_(tenant.sms_opt_out)) {
+      reason += '; tenant opt-out remains active';
+    }
+    recordAuditUnderLock_(
+      'TENANT_SMS_AUTHORIZED', 'TENANT', tenantId,
+      JSON.stringify(before), JSON.stringify(smsAuthorizationAuditSnapshot_(tenant)),
+      reason
+    );
+
+    return {
+      success: true, changed: true, tenant_id: tenantId,
+      lease_id: check.lease_id, errors: [], warnings: check.warnings,
+    };
+  });
+}
+
+/**
+ * Authorize SMS reminders for several tenants in one atomic operation.
+ * Every item is validated before any tenant is changed.
+ * @param {Object} request - { tenants: [{tenant_id, lease_id, initials}], confirmed }
+ * @returns {Object}
+ */
+function authorizeTenantsSms_(request) {
+  requireOwner_();
+  request = request || {};
+  var items = request.tenants;
+  if (!Array.isArray(items) || items.length === 0) {
+    return {
+      success: false, changed_count: 0, unchanged_count: 0,
+      errors: ['SMS authorization: select at least one tenant.'], warnings: [],
+    };
+  }
+  if (items.length > 100) {
+    return {
+      success: false, changed_count: 0, unchanged_count: 0,
+      errors: ['SMS authorization: a bulk request may not exceed 100 tenants.'], warnings: [],
+    };
+  }
+
+  return withLock_(function () {
+    var allData = exportAllTabRows_();
+    var tenants = allData.Tenants || [];
+    var leases = allData.Leases || [];
+
+    var tenantIndex = {};
+    for (var i = 0; i < tenants.length; i++) {
+      tenantIndex[tenants[i].tenant_id] = i;
+    }
+
+    var seen = {};
+    var targets = [];
+    var errors = [];
+    var warnings = [];
+
+    for (var itemIndex = 0; itemIndex < items.length; itemIndex++) {
+      var item = items[itemIndex] || {};
+      var tenantId = String(item.tenant_id || '').trim();
+      if (!isValidId_('tenant_id', tenantId)) {
+        errors.push('SMS authorization: invalid tenant_id format.');
+        continue;
+      }
+      if (seen[tenantId]) {
+        errors.push('SMS authorization: tenant ' + tenantId + ' was selected more than once.');
+        continue;
+      }
+      seen[tenantId] = true;
+
+      var index = tenantIndex[tenantId];
+      if (index === undefined) {
+        errors.push('SMS authorization: tenant ' + tenantId + ' not found.');
+        continue;
+      }
+
+      var check = validateSmsAuthorizationRequest_(tenants[index], leases, {
+        lease_id: item.lease_id,
+        initials: item.initials,
+        confirmed: request.confirmed,
+      });
+      if (!check.valid) {
+        for (var e = 0; e < check.errors.length; e++) {
+          errors.push('Tenant ' + tenantId + ': ' + check.errors[e].replace(/^SMS authorization: /, ''));
+        }
+      }
+      for (var w = 0; w < check.warnings.length; w++) {
+        warnings.push('Tenant ' + tenantId + ': ' + check.warnings[w].replace(/^SMS authorization: /, ''));
+      }
+      targets.push({ tenant_id: tenantId, index: index, check: check });
+    }
+
+    if (errors.length > 0) {
+      return {
+        success: false, changed_count: 0, unchanged_count: 0,
+        changed_tenant_ids: [], unchanged_tenant_ids: [],
+        errors: errors, warnings: warnings,
+      };
+    }
+
+    var changed = [];
+    var unchanged = [];
+    var auditEntries = [];
+    var now = new Date().toISOString();
+    for (var t = 0; t < targets.length; t++) {
+      var target = targets[t];
+      var tenant = tenants[target.index];
+      if (consentFlagIsTrue_(tenant.sms_consent)) {
+        unchanged.push(target.tenant_id);
+        continue;
+      }
+      var before = smsAuthorizationAuditSnapshot_(tenant);
+      tenant.sms_consent = 'True';
+      tenant.updated_at = now;
+      tenants[target.index] = tenant;
+      changed.push(target.tenant_id);
+      auditEntries.push(buildAuditEntry_(
+        'TENANT_SMS_AUTHORIZED', 'TENANT', target.tenant_id,
+        JSON.stringify(before), JSON.stringify(smsAuthorizationAuditSnapshot_(tenant)),
+        'SMS reminders authorized after signed-lease initials attestation (' +
+          target.check.initials + ') on lease ' + target.check.lease_id +
+          (consentFlagIsTrue_(tenant.sms_opt_out) ? '; tenant opt-out remains active' : ''),
+        currentActor_()
+      ));
+    }
+
+    if (changed.length > 0) {
+      setRows_('Tenants', tenants);
+      auditEntries.push(buildAuditEntry_(
+        'TENANT_SMS_AUTHORIZED_BULK', 'TENANT_BATCH', 'SMS_BULK',
+        null, JSON.stringify({ tenant_ids: changed }),
+        'Bulk SMS authorization recorded for ' + changed.length + ' tenant(s): ' +
+          changed.join(', ') + '; initials attested per tenant.'
+      ));
+      appendAuditEntriesUnderLock_(auditEntries);
+    }
+
+    return {
+      success: true,
+      changed_count: changed.length,
+      unchanged_count: unchanged.length,
+      changed_tenant_ids: changed,
+      unchanged_tenant_ids: unchanged,
+      errors: [], warnings: warnings,
+    };
+  });
+}
+
+/**
+ * Disable SMS reminders for one tenant. This never clears sms_opt_out and
+ * never changes the phone number.
+ * @param {string} tenantId
+ * @param {string=} reason
+ * @returns {Object}
+ */
+function disableTenantSms_(tenantId, reason) {
+  requireOwner_();
+  tenantId = String(tenantId || '').trim();
+  if (!isValidId_('tenant_id', tenantId)) {
+    return {
+      success: false, changed: false,
+      errors: ['SMS authorization: invalid tenant_id format.'],
+    };
+  }
+
+  return withLock_(function () {
+    var allData = exportAllTabRows_();
+    var tenants = allData.Tenants || [];
+    var index = -1;
+    for (var i = 0; i < tenants.length; i++) {
+      if (tenants[i].tenant_id === tenantId) {
+        index = i;
+        break;
+      }
+    }
+    if (index === -1) {
+      return {
+        success: false, changed: false,
+        errors: ['SMS authorization: tenant ' + tenantId + ' not found.'],
+      };
+    }
+
+    var tenant = tenants[index];
+    if (!consentFlagIsTrue_(tenant.sms_consent)) {
+      return {
+        success: true, changed: false, already_disabled: true,
+        tenant_id: tenantId, errors: [],
+      };
+    }
+
+    var before = smsAuthorizationAuditSnapshot_(tenant);
+    tenant.sms_consent = 'False';
+    tenant.updated_at = new Date().toISOString();
+    tenants[index] = tenant;
+    setRows_('Tenants', tenants);
+    recordAuditUnderLock_(
+      'TENANT_SMS_AUTHORIZATION_DISABLED', 'TENANT', tenantId,
+      JSON.stringify(before), JSON.stringify(smsAuthorizationAuditSnapshot_(tenant)),
+      String(reason || '').trim() || 'Owner disabled SMS authorization.'
+    );
+
+    return { success: true, changed: true, tenant_id: tenantId, errors: [] };
+  });
 }
 
 /**
