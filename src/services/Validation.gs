@@ -535,6 +535,106 @@ function findUnresolvedOverlappingActiveLeases_(leases) {
 }
 
 /**
+ * Normalize a stored boolean-like consent/opt-out value to "True"/"False".
+ * Anything other than a recognized true value is treated as false so a
+ * malformed cell can never grant authorization.
+ */
+function normalizeConsentFlag_(value) {
+  if (value === true) {return 'True';}
+  if (typeof value === 'string' && value.trim().toLowerCase() === 'true') {return 'True';}
+  return 'False';
+}
+
+function consentFlagIsTrue_(value) {
+  return normalizeConsentFlag_(value) === 'True';
+}
+
+/** Uppercase, trimmed initials exactly as the owner read them on the lease. */
+function normalizeSmsAuthorizationInitials_(value) {
+  if (value === undefined || value === null) {return '';}
+  return String(value).trim().toUpperCase();
+}
+
+/** Affirmative signed-lease initials: 2-4 letters. */
+function isValidSmsAuthorizationInitials_(value) {
+  return /^[A-Z]{2,4}$/.test(normalizeSmsAuthorizationInitials_(value));
+}
+
+/**
+ * Validate a request to authorize SMS reminders for one tenant.
+ *
+ * Authorization is explicit: the owner must confirm, supply the initials seen
+ * next to the SMS clause on the tenant's signed lease, name that lease, and
+ * the tenant must have a valid E.164 phone. `sms_opt_out` is a warning, not a
+ * refusal: an opted-out tenant stays authorized but remains unsendable.
+ *
+ * @param {Object} tenant - Tenants row.
+ * @param {Object[]} leases - All lease rows.
+ * @param {Object} request - { lease_id, initials, confirmed }
+ * @returns {Object} { valid, errors, warnings, initials, lease_id, lease }
+ */
+function validateSmsAuthorizationRequest_(tenant, leases, request) {
+  var errors = [];
+  var warnings = [];
+  request = request || {};
+
+  if (!tenant) {
+    errors.push('SMS authorization: tenant not found.');
+    return { valid: false, errors: errors, warnings: warnings, initials: '', lease_id: '', lease: null };
+  }
+
+  if (request.confirmed !== true) {
+    errors.push('SMS authorization: explicit verification confirmation is required.');
+  }
+
+  var initials = normalizeSmsAuthorizationInitials_(request.initials);
+  if (!isValidSmsAuthorizationInitials_(initials)) {
+    errors.push('SMS authorization: initials from the signed lease (2-4 letters) are required.');
+  }
+
+  var phone = String(tenant.phone_e164 || '').trim();
+  if (!phone || !isValidE164_(phone)) {
+    errors.push('SMS authorization: tenant must have a valid E.164 phone number.');
+  }
+
+  var leaseId = String(request.lease_id || '').trim();
+  var lease = null;
+  if (!leaseId) {
+    errors.push('SMS authorization: the signed lease is required.');
+  } else if (!isValidId_('lease_id', leaseId)) {
+    errors.push('SMS authorization: lease_id must be a valid L-### lease ID.');
+  } else {
+    for (var i = 0; i < (leases || []).length; i++) {
+      if (leases[i].lease_id === leaseId) {
+        lease = leases[i];
+        break;
+      }
+    }
+    if (!lease) {
+      errors.push('SMS authorization: lease ' + leaseId + ' does not exist.');
+    } else if (String(lease.tenant_id || '') !== String(tenant.tenant_id || '')) {
+      errors.push('SMS authorization: lease ' + leaseId +
+        ' does not belong to tenant ' + tenant.tenant_id + '.');
+    } else if (lease.status === 'EXPIRED') {
+      warnings.push('SMS authorization: lease ' + leaseId + ' is expired; verify the current signed term.');
+    }
+  }
+
+  if (consentFlagIsTrue_(tenant.sms_opt_out)) {
+    warnings.push('SMS authorization: tenant has opted out, so delivery remains suppressed.');
+  }
+
+  return {
+    valid: errors.length === 0,
+    errors: errors,
+    warnings: warnings,
+    initials: initials,
+    lease_id: lease ? lease.lease_id : leaseId,
+    lease: lease,
+  };
+}
+
+/**
  * Sanitize a string for safe HTML display.
  */
 function sanitizeHtml_(text) {

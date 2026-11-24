@@ -355,6 +355,21 @@ test('UP-03/UP-04: channels are independent', () => {
     'SMS_NO_CONSENT_OPTOUT_OR_NUMBER');
 });
 
+test('UP-03: blank or malformed SMS consent never authorizes the SMS channel', () => {
+  const blank = preview(syntheticData({
+    Tenants: [tenantRow({ sms_consent: '' })],
+  }), '2026-11-25');
+  assert.equal(decisionFor(blank.workflows.UPCOMING_RENT, 'EMAIL').reason_code, 'ELIGIBLE');
+  assert.equal(decisionFor(blank.workflows.UPCOMING_RENT, 'SMS').reason_code,
+    'SMS_NO_CONSENT_OPTOUT_OR_NUMBER');
+
+  const malformed = preview(syntheticData({
+    Tenants: [tenantRow({ sms_consent: 'YES' })],
+  }), '2026-11-25');
+  assert.equal(decisionFor(malformed.workflows.UPCOMING_RENT, 'SMS').reason_code,
+    'SMS_NO_CONSENT_OPTOUT_OR_NUMBER');
+});
+
 test('UP-06/UP-07: missing and duplicate next-period charges fail closed', () => {
   const missing = preview(syntheticData({ Charges: [] }), '2026-11-25');
   assert.equal(decisionFor(missing.workflows.UPCOMING_RENT, 'EMAIL').reason_code,

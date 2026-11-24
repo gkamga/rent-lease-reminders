@@ -243,6 +243,42 @@ function computeReconciliationReport_(allData) {
 // ---- Import execution ----
 
 /**
+ * Imported tenant rows may carry sms_consent=true from an old export or a
+ * hand-edited CSV. That is not an authorization. Preserve an existing
+ * tenant's recorded authorization and sticky opt-out, but never let the
+ * import itself grant SMS consent.
+ */
+function sanitizeImportedTenantRows_(rows) {
+  var existingById = {};
+  try {
+    var existingRows = getRows_('Tenants') || [];
+    for (var i = 0; i < existingRows.length; i++) {
+      existingById[existingRows[i].tenant_id] = existingRows[i];
+    }
+  } catch (_e) {
+    existingById = {};
+  }
+
+  var sanitized = [];
+  for (var r = 0; r < (rows || []).length; r++) {
+    var source = rows[r] || {};
+    var row = {};
+    for (var key in source) {
+      if (Object.prototype.hasOwnProperty.call(source, key)) {
+        row[key] = source[key];
+      }
+    }
+    var existing = existingById[row.tenant_id];
+    row.sms_consent = existing && consentFlagIsTrue_(existing.sms_consent) ? 'True' : 'False';
+    // Opt-out is sticky: keep an existing or imported suppression, never clear it.
+    row.sms_opt_out = (existing && consentFlagIsTrue_(existing.sms_opt_out)) ||
+      consentFlagIsTrue_(source.sms_opt_out) ? 'True' : 'False';
+    sanitized.push(row);
+  }
+  return sanitized;
+}
+
+/**
  * Import rows into workbook tabs under lock.
  * Returns { imported: number, errors: string[] }.
  */
@@ -260,7 +296,11 @@ function executeImport_(importRows) {
       }
 
       try {
-        setRows_(tabName, importRows[tabName]);
+        var rows = importRows[tabName];
+        if (tabName === 'Tenants') {
+          rows = sanitizeImportedTenantRows_(rows);
+        }
+        setRows_(tabName, rows);
         imported.push(tabName);
       } catch (e) {
         errors.push('Failed to import ' + tabName + ': ' + e.message);
