@@ -320,6 +320,20 @@ test('a timeout is UNKNOWN_REVIEW and is never retried automatically', () => {
   assert.equal(transport.calls.length, 1);
 });
 
+test('a missing external-request authorization is a definite pre-send failure', () => {
+  const context = adapterContext();
+  const transport = fakeTransport(new Error(
+    'You do not have permission to call UrlFetchApp.fetch. Required permissions: ' +
+    'https://www.googleapis.com/auth/script.external_request'));
+  const result = context.submitSms_(config(context), messageBody(), { transport: transport.transport });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.classification, 'FAILED');
+  assert.equal(result.reason_code, 'TWILIO_TRANSPORT_UNAVAILABLE');
+  assert.equal(result.accepted, false);
+  assert.equal(transport.calls.length, 1, 'no retry');
+});
+
 test('an ambiguous transport error is UNKNOWN_REVIEW and is never retried', () => {
   const context = adapterContext();
   const transport = fakeTransport(new Error('socket hang up'));

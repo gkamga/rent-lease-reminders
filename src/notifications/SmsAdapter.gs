@@ -501,6 +501,9 @@ function classifySmsTransportError_(error) {
     };
   }
   var message = String(error && error.message ? error.message : error || '');
+  if (/do not have permission to call UrlFetchApp|Authorization is required|script\.external_request/i.test(message)) {
+    return { classification: 'FAILED', reasonCode: 'TWILIO_TRANSPORT_UNAVAILABLE' };
+  }
   if (/timed?\s*out|timeout|deadline|ESOCKETTIMEDOUT|ETIMEDOUT/i.test(message)) {
     return { classification: 'UNKNOWN_REVIEW', reasonCode: 'TWILIO_TIMEOUT_UNKNOWN' };
   }
