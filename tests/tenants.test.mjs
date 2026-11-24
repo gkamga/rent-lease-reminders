@@ -1211,6 +1211,24 @@ test('editing a lease refuses to invalidate a link held by another lease', () =>
   assert.equal(context.getLease_('L-002').tenant_id, 'T-001');
 });
 
+test('saveLease_ writes a LEASE_UPDATED audit row', () => {
+  const { context } = setupSupersessionContext([
+    supersessionLease('L-001', 'T-001', '2026-01-01', '2027-01-31', ''),
+  ]);
+  const result = context.saveLease_({
+    lease_id: 'L-001', tenant_id: 'T-001',
+    start_date: '2026-01-01', end_date: '2027-01-31',
+    rent_cents: '160000', due_day: '1', status: 'ACTIVE',
+  });
+  assert.equal(result.success, true);
+  const audit = context.getRows_('AuditLog').find(a => a.action === 'LEASE_UPDATED');
+  assert.ok(audit, 'lease edit must leave an audit row');
+  assert.equal(audit.entity_type, 'LEASE');
+  assert.equal(audit.entity_id, 'L-001');
+  assert.ok(audit.before_redacted.indexOf('150000') !== -1);
+  assert.ok(audit.after_redacted.indexOf('160000') !== -1);
+});
+
 test('getLeaseSupersessionReport_ reports invalid links and unresolved overlaps without writing', () => {
   const { ss, context } = setupSupersessionContext([
     supersessionLease('L-001', 'T-001', '2025-01-01', '2025-12-31', 'L-999'),

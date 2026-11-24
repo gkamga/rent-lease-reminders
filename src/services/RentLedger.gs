@@ -288,11 +288,18 @@ function generateRentCharges_(period, options) {
     var now = ledgerNowIso_();
 
     var existingRent = {};
+    var billedTenantPeriods = {};
     for (var c = 0; c < charges.length; c++) {
       var charge = charges[c];
       if (charge.category !== 'RENT') {continue;}
       existingRent[charge.lease_id + '|' + charge.rent_period] = true;
       if (charge.unique_key) {existingRent[charge.unique_key] = true;}
+      // Rent is billed once per tenant-period. A supersession link can make a
+      // different lease eligible for a month already billed under its
+      // predecessor; the existing POSTED charge remains authoritative.
+      if (charge.status === CHARGE_STATUS_POSTED_) {
+        billedTenantPeriods[charge.tenant_id + '|' + charge.rent_period] = charge.charge_id;
+      }
     }
 
     var candidates = eligibleLeasesForPeriod_(leases, tenants, period);
@@ -340,6 +347,15 @@ function generateRentCharges_(period, options) {
         skipped.push({ lease_id: lease.lease_id, reason: 'ALREADY_EXISTS' });
         continue;
       }
+      var tenantPeriodKey = lease.tenant_id + '|' + period;
+      if (billedTenantPeriods[tenantPeriodKey]) {
+        skipped.push({
+          lease_id: lease.lease_id, tenant_id: lease.tenant_id,
+          reason: 'TENANT_PERIOD_ALREADY_BILLED',
+          existing_charge_id: billedTenantPeriods[tenantPeriodKey],
+        });
+        continue;
+      }
       var rent = parsePositiveCents_(lease.rent_cents);
       if (rent === null) {
         skipped.push({ lease_id: lease.lease_id, reason: 'INVALID_RENT' });
@@ -350,6 +366,7 @@ function generateRentCharges_(period, options) {
       newRows.push(buildRentChargeRow_(chargeId, lease, period, actor, now));
       existingRent[lease.lease_id + '|' + period] = true;
       existingRent[uniqueKey] = true;
+      billedTenantPeriods[tenantPeriodKey] = chargeId;
     }
 
     if (options.dryRun === true) {

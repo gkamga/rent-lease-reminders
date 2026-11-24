@@ -425,6 +425,10 @@ test('generateRentCharges refuses duplicate charges for unresolved overlapping a
   assert.equal(blocked.conflicts[0].lease_ids.join(','), 'L-001,L-002');
   assert.equal(readTab(context, 'Charges').length, 0);
   assert.equal(ss.shared.writesOutsideLock, 0);
+  assert.equal(readTab(context, 'AuditLog').length, 0,
+    'a refused generation must not write false RENT_CHARGES_GENERATED evidence');
+  assert.equal(readTab(context, 'Reconciliation').find(r => r.rent_period === '2026-12').status, 'READY',
+    'a refused generation must not invalidate readiness');
 
   // Recording a valid supersession resolves the conflict: only the successor
   // is billed, so the tenant never receives two rent charges for one period.
@@ -442,6 +446,67 @@ test('generateRentCharges refuses duplicate charges for unresolved overlapping a
   const charges = readTab(context, 'Charges');
   assert.equal(charges.length, 1);
   assert.equal(charges[0].lease_id, 'L-002');
+});
+
+test('a successor covering an already-billed month does not duplicate the tenant-period charge', () => {
+  const tenants = [tenantRow()];
+  const leases = [
+    leaseRow({lease_id: 'L-001', start_date: '2026-06-01', end_date: '2026-06-15'}),
+  ];
+  const {context} = setupMinimal({tenants, leases, charges: []});
+
+  const first = context.generateRentCharges_('2026-06');
+  assert.equal(first.created, 1);
+  const original = readTab(context, 'Charges')[0];
+  assert.equal(original.lease_id, 'L-001');
+  assert.equal(original.amount_cents, '150000');
+  assert.equal(
+    context.computePeriodBalances_(readTab(context, 'Charges'), [], [])['T-001|2026-06']
+      .unpaid_rent_cents,
+    150000
+  );
+
+  // A signed successor starts the day after the predecessor ends and covers
+  // the rest of June. The month is already billed under L-001.
+  const created = context.saveLease_({
+    tenant_id: 'T-001', start_date: '2026-06-16', end_date: '2027-05-31',
+    rent_cents: '150000', due_day: '1', status: 'ACTIVE',
+  });
+  assert.equal(created.success, true);
+  const linked = context.saveLease_({
+    lease_id: 'L-001', tenant_id: 'T-001',
+    start_date: '2026-06-01', end_date: '2026-06-15',
+    rent_cents: '150000', due_day: '1', status: 'ACTIVE',
+    superseded_by_lease_id: created.lease_id,
+  });
+  assert.equal(linked.success, true);
+
+  const auditBefore = readTab(context, 'AuditLog').length;
+  const reconBefore = readTab(context, 'Reconciliation')
+    .find(r => r.rent_period === '2026-06').status;
+  const second = context.generateRentCharges_('2026-06');
+
+  assert.equal(second.success, true);
+  assert.equal(second.created, 0, 'the tenant-period already has a POSTED rent charge');
+  assert.equal(second.charges.length, 0);
+  assert.ok(second.skippedDetails.some(
+    s => s.reason === 'TENANT_PERIOD_ALREADY_BILLED' && s.existing_charge_id === original.charge_id
+  ));
+
+  const charges = readTab(context, 'Charges');
+  assert.equal(charges.length, 1, 'no second POSTED rent charge may be appended');
+  assert.equal(charges[0].charge_id, original.charge_id);
+  assert.equal(charges[0].lease_id, 'L-001');
+  assert.equal(
+    context.computePeriodBalances_(charges, [], [])['T-001|2026-06'].unpaid_rent_cents,
+    150000,
+    'the tenant-period balance must not be inflated'
+  );
+  assert.equal(readTab(context, 'AuditLog').length, auditBefore,
+    'a skipped generation must not append false RENT_CHARGES_GENERATED evidence');
+  assert.equal(readTab(context, 'Reconciliation')
+    .find(r => r.rent_period === '2026-06').status, reconBefore,
+    'a skipped generation must not invalidate readiness');
 });
 
 test('generated charges preserve historical rent when the lease amount changes', () => {
