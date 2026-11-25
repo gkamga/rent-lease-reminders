@@ -1360,3 +1360,86 @@ test('INC-07: owner email actions send the exact RPC arguments and confirmations
   assert.equal(planBody.children.length, 1);
   assert.ok(planBody.children[0].innerHTML.includes('digest-from-preview'));
 });
+
+function smsDeliveryFixture(overrides = {}) {
+  return {
+    success: true,
+    mode: 'LIVE',
+    health: {
+      mode: 'LIVE', enabled: true, killSwitch: false, killSwitchInvalid: false,
+      brandClass: 'SOLE_PROPRIETOR', brandClassVerified: true,
+      consentSync: 'NOT_CONFIGURED', caps: {},
+    },
+    status_sync: { ok: true, max: 100, days: 7 },
+    counts: { ACCEPTED: 1, FAILED: 1 },
+    rows: [{
+      event_key: 'UPCOMING_RENT|T-001|2026-12|SMS',
+      notice_type: 'UPCOMING_RENT',
+      recipient_masked: '***0101',
+      status: 'ACCEPTED',
+      provider_id: 'SM***eeee',
+      error_code: '',
+      updated_at: '2026-11-25T09:00:00-05:00',
+    }],
+    runs: [],
+    exceptions: [{
+      event_key: 'UPCOMING_RENT|T-002|2026-12|SMS',
+      notice_type: 'UPCOMING_RENT',
+      recipient_masked: '***0102',
+      status: 'FAILED',
+      error_code: 'TWILIO_INVALID_RECIPIENT',
+      updated_at: '2026-11-25T09:01:00-05:00',
+    }],
+    scheduler_installed: false,
+    ...overrides,
+  };
+}
+
+test('INC-08 PR-C: the SMS panel renders health, masked events and exceptions', () => {
+  const { context, document, calls } = loadUi({
+    responses: {
+      getNotificationScheduleStatus: notificationStatusFixture(),
+      getEmailDeliveryStatus: emailDeliveryFixture(),
+      getSmsDeliveryStatus: smsDeliveryFixture(),
+      pollSmsDeliveryStatus: { success: true, checked: 1, updated: 1, suppressed: 0 },
+    },
+  });
+
+  context.showPage('notifications');
+  assert.equal(document.getElementById('nt-sms-badge').textContent, 'LIVE');
+  assert.equal(document.getElementById('nt-sms-kill-banner').style.display, 'none');
+  const summary = document.getElementById('nt-sms-summary').innerHTML;
+  assert.ok(summary.includes('Kill switch'));
+  assert.ok(summary.includes('7 days'));
+  assert.ok(summary.includes('Not installed'));
+
+  const rows = document.getElementById('nt-sms-row-body');
+  assert.equal(rows.children.length, 1);
+  assert.ok(rows.children[0].innerHTML.includes('SM***eeee'));
+  assert.ok(rows.children[0].innerHTML.includes('***0101'));
+  assert.equal(rows.children[0].innerHTML.includes('+1478'), false);
+
+  const exceptions = document.getElementById('nt-sms-exception-body');
+  assert.equal(exceptions.children.length, 1);
+  assert.ok(exceptions.children[0].innerHTML.includes('TWILIO_INVALID_RECIPIENT'));
+
+  context.pollSmsStatuses();
+  const pollCalls = calls.filter(call => call.method === 'pollSmsDeliveryStatus');
+  assert.equal(pollCalls.length, 1);
+  assert.deepEqual(JSON.parse(JSON.stringify(pollCalls[0].args)), [100]);
+});
+
+test('INC-08 PR-C: the SMS kill-switch banner is shown from health', () => {
+  const { context, document } = loadUi({
+    responses: {
+      getNotificationScheduleStatus: notificationStatusFixture(),
+      getEmailDeliveryStatus: emailDeliveryFixture(),
+      getSmsDeliveryStatus: smsDeliveryFixture({
+        health: { ...smsDeliveryFixture().health, killSwitch: true },
+      }),
+    },
+  });
+
+  context.showPage('notifications');
+  assert.equal(document.getElementById('nt-sms-kill-banner').style.display, 'block');
+});

@@ -1,0 +1,265 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { createEmailRuntime, fixtureData, OWNER, TZ } from './helpers/email-runtime.mjs';
+
+/**
+ * INC-08 PR-C SMS status tracking tests.
+ *
+ * The provider is a fake transport. No UrlFetchApp exists in the runtime and
+ * every poll asserts the request is made outside the script lock.
+ */
+
+const ACCOUNT_SID = 'AC' + 'a'.repeat(32);
+const KEY_SID = 'SK' + 'b'.repeat(32);
+const KEY_MATERIAL = 'status-secret-0123456789abcdef';
+const MESSAGING_SID = 'MG' + 'd'.repeat(32);
+const MESSAGE_SID = 'SM' + 'e'.repeat(32);
+const NOW_MS = new Date('2026-11-25T10:00:00-05:00').getTime();
+const ATTEMPTED = '2026-11-25T09:00:00-05:00';
+
+function properties(extra = {}) {
+  return {
+    APP_ENV: 'PROD',
+    ADMIN_EMAIL: OWNER,
+    APP_TIME_ZONE: TZ,
+    SMS_SEND_MODE: 'LIVE',
+    SMS_ENABLED: 'true',
+    SMS_LIVE_SEND_ENABLED: 'true',
+    SMS_DRY_RUN_DEFAULT: 'false',
+    SMS_KILL_SWITCH: 'false',
+    TWILIO_ACCOUNT_SID: ACCOUNT_SID,
+    TWILIO_API_KEY_SID: KEY_SID,
+    TWILIO_API_KEY_SECRET: KEY_MATERIAL,
+    TWILIO_MESSAGING_SERVICE_SID: MESSAGING_SID,
+    SMS_STATUS_SYNC_MAX: '100',
+    SMS_STATUS_SYNC_DAYS: '7',
+    ...extra,
+  };
+}
+
+function sendLogRow(overrides = {}) {
+  return {
+    event_key: 'UPCOMING_RENT|T-001|2026-12|SMS',
+    run_id: 'RUN-20261125-UPCOMING-SMS',
+    notice_type: 'UPCOMING_RENT',
+    tenant_id: 'T-001',
+    lease_id: 'L-001',
+    rent_period: '2026-12',
+    channel: 'SMS',
+    recipient_masked: '***0101',
+    amount_snapshot_cents: '150000',
+    template_version: '2.0',
+    status: 'ACCEPTED',
+    provider_id: MESSAGE_SID,
+    error_code: '',
+    attempted_at: ATTEMPTED,
+    updated_at: ATTEMPTED,
+    ...overrides,
+  };
+}
+
+function workbook(sendRows = [sendLogRow()]) {
+  return { ...fixtureData(), SendLog: sendRows };
+}
+
+function runtime(extraProperties = {}, sendRows) {
+  const data = workbook(sendRows);
+  const rt = createEmailRuntime({
+    properties: properties(extraProperties), tabs: data, now: NOW_MS,
+  });
+  return { rt, data };
+}
+
+function response(payload, status = 200) {
+  return { status, bodyText: JSON.stringify(payload) };
+}
+
+function pollTransport(builder) {
+  const calls = [];
+  return {
+    calls,
+    transport(request) {
+      calls.push(request);
+      return builder(request);
+    },
+  };
+}
+
+// ---- Response classification ---------------------------------------------
+
+test('provider status resources map to application delivery states', () => {
+  const { rt } = runtime();
+  const delivered = rt.context.classifySmsStatusResponse_(200,
+    JSON.stringify({ status: 'delivered', num_segments: '1' }));
+  assert.equal(delivered.ok, true);
+  assert.equal(delivered.application_status, 'DELIVERED');
+
+  const pending = rt.context.classifySmsStatusResponse_(200, JSON.stringify({ status: 'queued' }));
+  assert.equal(pending.application_status, 'ACCEPTED');
+
+  const failed = rt.context.classifySmsStatusResponse_(200,
+    JSON.stringify({ status: 'failed', error_code: '30003' }));
+  assert.equal(failed.application_status, 'UNDELIVERED');
+  assert.equal(failed.reason_code, 'TWILIO_DELIVERY_FAILURE');
+});
+
+test('a 21610 status resource is a confirmed opt-out', () => {
+  const { rt } = runtime();
+  const classified = rt.context.classifySmsStatusResponse_(200,
+    JSON.stringify({ status: 'undelivered', error_code: '21610' }));
+
+  assert.equal(classified.ok, true);
+  assert.equal(classified.suppression, true);
+  assert.equal(classified.application_status, 'UNDELIVERED');
+  assert.equal(classified.reason_code, 'TWILIO_21610');
+});
+
+test('non-200 status responses are bounded failures without a transition', () => {
+  const { rt } = runtime();
+  assert.equal(rt.context.classifySmsStatusResponse_(404, '{}').reason_code,
+    'TWILIO_STATUS_NOT_FOUND');
+  assert.equal(rt.context.classifySmsStatusResponse_(401, '{}').reason_code,
+    'TWILIO_AUTH_FAILED');
+  assert.equal(rt.context.classifySmsStatusResponse_(503, '{}').reason_code,
+    'TWILIO_PROVIDER_ERROR');
+  const malformed = rt.context.classifySmsStatusResponse_(200, 'not-json');
+  assert.equal(malformed.ok, false);
+  assert.equal(malformed.reason_code, 'TWILIO_STATUS_INCOMPLETE');
+});
+
+// ---- Locked transitions ---------------------------------------------------
+
+test('ACCEPTED becomes DELIVERED with an audit row and is never reopened', () => {
+  const { rt } = runtime();
+  const classified = rt.context.classifySmsStatusResponse_(200,
+    JSON.stringify({ status: 'delivered' }));
+
+  const first = rt.context.applySmsProviderStatusUnderLock_(sendLogRow().event_key, classified);
+  assert.equal(first.updated, true);
+  assert.equal(rt.rowsOf('SendLog')[0].status, 'DELIVERED');
+  assert.ok(rt.rowsOf('AuditLog').some(row => row.action === 'SMS_DELIVERY_STATUS_UPDATED'));
+
+  const second = rt.context.applySmsProviderStatusUnderLock_(sendLogRow().event_key, classified);
+  assert.equal(second.updated, false);
+  assert.equal(second.reasonCode, 'NOT_ACCEPTED');
+});
+
+// ---- Polling --------------------------------------------------------------
+
+test('a poll transitions one event outside the lock and does not retry', () => {
+  const { rt } = runtime();
+  const fake = pollTransport(() => response({ status: 'delivered' }));
+  const result = rt.context.pollSmsDeliveryStatusInternal_(10, {
+    nowMs: NOW_MS,
+    transport(request) {
+      assert.equal(rt.shared.lockHeld, false, 'status request must not hold the lock');
+      return fake.transport(request);
+    },
+  });
+
+  assert.equal(result.success, true);
+  assert.equal(result.checked, 1);
+  assert.equal(result.updated, 1);
+  assert.equal(fake.calls.length, 1);
+  assert.ok(fake.calls[0].url.endsWith('/Messages/' + MESSAGE_SID + '.json'));
+  assert.equal(rt.rowsOf('SendLog')[0].status, 'DELIVERED');
+});
+
+test('a confirmed status opt-out is sticky, locked and audited', () => {
+  const { rt } = runtime();
+  const result = rt.context.pollSmsDeliveryStatusInternal_(10, {
+    nowMs: NOW_MS,
+    transport: () => response({ status: 'undelivered', error_code: '21610' }),
+  });
+
+  assert.equal(result.suppressed, 1);
+  const row = rt.rowsOf('SendLog')[0];
+  assert.equal(row.status, 'UNDELIVERED');
+  assert.equal(row.error_code, 'TWILIO_21610');
+  const tenant = rt.rowsOf('Tenants').find(entry => entry.tenant_id === row.tenant_id);
+  assert.equal(tenant.sms_opt_out, 'True');
+  assert.equal(tenant.sms_consent, 'True');
+  assert.ok(rt.rowsOf('AuditLog').some(entry =>
+    entry.action === 'TENANT_SMS_OPT_OUT_PROVIDER_SUPPRESSION'));
+});
+
+test('only ACCEPTED SMS rows with a SID inside the day window are polled', () => {
+  const rows = [
+    sendLogRow(),
+    sendLogRow({ event_key: 'UPCOMING_RENT|T-002|2026-12|SMS', status: 'DELIVERED' }),
+    sendLogRow({ event_key: 'UPCOMING_RENT|T-003|2026-12|EMAIL', channel: 'EMAIL' }),
+    sendLogRow({ event_key: 'UPCOMING_RENT|T-004|2026-12|SMS', attempted_at: '2026-10-01T09:00:00-04:00' }),
+    sendLogRow({ event_key: 'UPCOMING_RENT|T-005|2026-12|SMS', provider_id: '' }),
+  ];
+  const { rt } = runtime({ SMS_STATUS_SYNC_DAYS: '7' }, rows);
+  const calls = [];
+  const result = rt.context.pollSmsDeliveryStatusInternal_(10, {
+    nowMs: NOW_MS,
+    transport(request) { calls.push(request); return response({ status: 'delivered' }); },
+  });
+
+  assert.equal(result.checked, 1);
+  assert.equal(calls.length, 1);
+});
+
+test('the requested poll size is clamped to the configured maximum', () => {
+  const rows = [
+    sendLogRow(),
+    sendLogRow({ event_key: 'UPCOMING_RENT|T-002|2026-12|SMS',
+      provider_id: 'SM' + 'f'.repeat(32) }),
+  ];
+  const { rt } = runtime({ SMS_STATUS_SYNC_MAX: '1' }, rows);
+  const calls = [];
+  const result = rt.context.pollSmsDeliveryStatusInternal_(100, {
+    nowMs: NOW_MS,
+    transport(request) { calls.push(request); return response({ status: 'delivered' }); },
+  });
+
+  assert.equal(result.checked, 1);
+  assert.equal(result.bounds.max, 1);
+  assert.equal(calls.length, 1);
+});
+
+test('a thrown or 5xx status request changes nothing and is not retried', () => {
+  const { rt } = runtime();
+  const calls = [];
+  const thrown = rt.context.pollSmsDeliveryStatusInternal_(10, {
+    nowMs: NOW_MS,
+    transport() { calls.push('thrown'); throw new Error('timeout'); },
+  });
+  assert.equal(calls.length, 1);
+  assert.equal(thrown.updated, 0);
+  assert.equal(rt.rowsOf('SendLog')[0].status, 'ACCEPTED');
+
+  const calls2 = [];
+  const failed = rt.context.pollSmsDeliveryStatusInternal_(10, {
+    nowMs: NOW_MS,
+    transport() { calls2.push('5xx'); return response({ message: 'unavailable' }, 503); },
+  });
+  assert.equal(calls2.length, 1);
+  assert.equal(failed.updated, 0);
+  assert.equal(rt.rowsOf('SendLog')[0].status, 'ACCEPTED');
+});
+
+// ---- Dashboard data -------------------------------------------------------
+
+test('delivery status is redacted and reports counts, runs and exceptions', () => {
+  const rows = [
+    sendLogRow(),
+    sendLogRow({ event_key: 'UPCOMING_RENT|T-002|2026-12|SMS', status: 'FAILED',
+      error_code: 'TWILIO_INVALID_RECIPIENT' }),
+  ];
+  const { rt } = runtime({}, rows);
+  const status = rt.context.getSmsDeliveryStatus_('2026-11-25');
+
+  assert.equal(status.success, true);
+  assert.equal(status.scheduler_installed, false);
+  assert.equal(status.rows.length, 2);
+  assert.equal(status.rows[0].provider_id, 'SM***eeee');
+  assert.ok(!JSON.stringify(status).includes('+1478'));
+  assert.equal(status.counts.ACCEPTED, 1);
+  assert.equal(status.counts.FAILED, 1);
+  assert.equal(status.exceptions.length, 1);
+  assert.equal(status.exceptions[0].status, 'FAILED');
+  assert.equal(status.status_sync.ok, true);
+});
