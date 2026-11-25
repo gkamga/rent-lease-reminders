@@ -263,3 +263,19 @@ test('delivery status is redacted and reports counts, runs and exceptions', () =
   assert.equal(status.exceptions[0].status, 'FAILED');
   assert.equal(status.status_sync.ok, true);
 });
+
+test('the status request is a pinned GET with no request body', () => {
+  const { rt } = runtime();
+  const resolved = rt.context.readSmsProviderConfig_(rt.properties);
+  assert.equal(resolved.ok, true);
+
+  const built = rt.context.buildSmsStatusRequest_(resolved.config, MESSAGE_SID);
+  assert.equal(built.ok, true, built.errors.join('; '));
+  assert.equal(built.request.method, 'get');
+  assert.equal(built.request.payload, undefined);
+  assert.ok(built.request.url.endsWith('/Messages/' + MESSAGE_SID + '.json'));
+  assert.equal(built.request.headers.Authorization.indexOf('Basic ') === 0, true);
+
+  const invalid = rt.context.buildSmsStatusRequest_(resolved.config, 'not-a-sid');
+  assert.equal(invalid.ok, false);
+});

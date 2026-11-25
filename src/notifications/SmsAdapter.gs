@@ -311,7 +311,6 @@ function buildSmsStatusRequest_(config, sid) {
     headers: {
       Authorization: 'Basic ' + smsAdapterBase64Ascii_(config.apiKeySid + ':' + config.apiKeySecret),
     },
-    payload: '',
   };
   if (!isTwilioMessageStatusUrl_(request.url)) {
     return { ok: false, errors: ['status URL is not the pinned endpoint'], request: null };
@@ -449,14 +448,17 @@ function smsHttpTransport_(request) {
       'The UrlFetchApp transport is unavailable; authorize script.external_request first.');
   }
 
-  var response = fetchFunction(request.url, {
+  var options = {
     method: request.method,
     headers: request.headers,
-    payload: request.payload,
     muteHttpExceptions: true,
     followRedirects: false,
     validateHttpsCertificates: true,
-  });
+  };
+  if (request.payload !== undefined && request.payload !== null) {
+    options.payload = request.payload;
+  }
+  var response = fetchFunction(request.url, options);
   return {
     status: response.getResponseCode(),
     bodyText: response.getContentText(),
