@@ -14,7 +14,7 @@ import { root, sourceFiles } from './helpers/apps-script.mjs';
  */
 
 const OWNER = 'owner@foundation.test';
-const HANDLER = 'dailyDispatcher_';
+const HANDLER = 'dispatchScheduledChannels_';
 const TIME_ZONE = 'America/New_York';
 
 function makeTrigger({ handler, eventType = 'CLOCK', uniqueId = 'trigger-1' } = {}) {
@@ -469,4 +469,65 @@ test('the manifest adds only the trigger-management scope', () => {
   assert.equal(manifest.webapp.executeAs, 'USER_DEPLOYING');
   assert.equal(manifest.executionApi, undefined,
     'the API-executable surface is not enabled in the committed manifest');
+});
+
+// ---------------------------------------------------------------------------
+// Read-only installation state used by scheduler health reporting
+// ---------------------------------------------------------------------------
+
+test('installation state installs nothing and reports absent, installed and conflicting', () => {
+  const empty = createRuntime();
+  const absent = empty.context.schedulerInstallationState_();
+  assert.equal(absent.installed, false);
+  assert.equal(absent.handler, HANDLER);
+  assert.equal(absent.trigger_count, 0);
+  assert.equal(empty.state.newTriggerCalls.length, 0, 'state inspection installs nothing');
+  assert.equal(empty.state.triggers.length, 0);
+
+  const installed = createRuntime({ existing: [makeTrigger({ handler: HANDLER })] });
+  const one = installed.context.schedulerInstallationState_();
+  assert.equal(one.installed, true);
+  assert.equal(one.compatible, true);
+  assert.equal(one.conflict, false);
+  assert.equal(one.trigger_count, 1);
+
+  const duplicate = createRuntime({ existing: [
+    makeTrigger({ handler: HANDLER, uniqueId: 'a' }),
+    makeTrigger({ handler: HANDLER, uniqueId: 'b' }),
+  ] });
+  const two = duplicate.context.schedulerInstallationState_();
+  assert.equal(two.installed, true);
+  assert.equal(two.trigger_count, 2);
+  assert.equal(two.conflict, true);
+
+  const nonClock = createRuntime({ existing: [
+    makeTrigger({ handler: HANDLER, eventType: 'ON_EDIT' }),
+  ] });
+  const conflict = nonClock.context.schedulerInstallationState_();
+  assert.equal(conflict.installed, true);
+  assert.equal(conflict.compatible, false);
+  assert.equal(conflict.conflict, true);
+});
+
+test('installation state fails closed when trigger inspection is unavailable', () => {
+  const { context, state } = createRuntime({ failInspect: true });
+  const reported = context.schedulerInstallationState_();
+  assert.equal(reported.installed, false);
+  assert.equal(reported.trigger_count, 0);
+  assert.equal(state.newTriggerCalls.length, 0);
+});
+
+test('the installed handler is the dual-channel orchestrator, not email-only', () => {
+  const { context, state } = createRuntime();
+  assert.equal(typeof context.dispatchScheduledChannels_, 'function');
+  assert.equal(typeof context.dailyDispatcher_, 'function');
+
+  const installer = readFileSync(join(root, 'src/notifications/TriggerInstaller.gs'), 'utf8');
+  assert.ok(installer.includes("SCHEDULER_HANDLER_ = 'dispatchScheduledChannels_'"),
+    'the trigger must invoke the dual-channel orchestrator');
+  assert.equal(installer.includes("SCHEDULER_HANDLER_ = 'dailyDispatcher_'"), false,
+    'the trigger must not invoke the email-only entrypoint');
+
+  context.installDailyScheduler_();
+  assert.deepEqual(Array.from(state.newTriggerCalls), [HANDLER]);
 });

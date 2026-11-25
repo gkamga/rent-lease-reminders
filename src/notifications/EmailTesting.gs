@@ -79,6 +79,7 @@ function getEmailDeliveryStatus(runDate) {
   var config = buildEmailDeliverySettings_(data.Settings || [], properties, new Date(), {
     tenantRows: data.Tenants || [],
   });
+  var scheduler = schedulerInstallationState_();
 
   return {
     success: true,
@@ -98,8 +99,11 @@ function getEmailDeliveryStatus(runDate) {
     quota: quota,
     runs: runs.slice(0, 10),
     exceptions: exceptions.slice(0, 100),
-    scheduler_installed: false,
-    scheduler_note: 'No production trigger is installed by INC-07.',
+    scheduler_installed: scheduler.installed,
+    scheduler_handler: scheduler.handler,
+    scheduler_note: scheduler.installed
+      ? 'Daily dual-channel scheduler is installed.'
+      : 'No production trigger is installed.',
     run_date: runDate || '',
   };
 }

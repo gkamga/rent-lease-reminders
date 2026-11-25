@@ -321,3 +321,26 @@ test('a kill switch active at run start records BLOCKED_KILL_SWITCH and sends no
   assert.equal(run.status, 'BLOCKED_KILL_SWITCH');
   assert.ok(env.rowsOf('AuditLog').some(row => row.action === 'EMAIL_CONFIG_REFUSED'));
 });
+
+test('scheduled LIVE email dispatch covers upcoming, overdue and renewal dates', () => {
+  const cases = [
+    ['2026-11-20', 'LEASE_RENEWAL'],
+    ['2026-11-25', 'UPCOMING_RENT'],
+    ['2026-12-06', 'OVERDUE_RENT'],
+  ];
+  for (const [date, noticeType] of cases) {
+    const env = runtime();
+    const runNow = new Date(`${date}T09:00:00-05:00`);
+    const result = env.context.runEmailDispatchForDate_(date, 'SCHEDULED', {
+      now: runNow,
+      clock: () => runNow.getTime(),
+    });
+
+    assert.equal(result.status, 'COMPLETE', `${date}: ${JSON.stringify(result)}`);
+    assert.ok(result.counts.accepted >= 1, `${date}: no email accepted`);
+    const rows = env.rowsOf('SendLog')
+      .filter(row => String(row.channel).toUpperCase() === 'EMAIL');
+    assert.ok(rows.some(row => row.notice_type === noticeType),
+      `${date}: expected ${noticeType}`);
+  }
+});

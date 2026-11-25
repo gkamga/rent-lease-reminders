@@ -416,6 +416,7 @@ export default [
         schedulerConfiguration_: 'readonly',
         ownedSchedulerTriggers_: 'readonly',
         isClockTrigger_: 'readonly',
+        schedulerInstallationState_: 'readonly',
         installDailyScheduler_: 'readonly',
         removeDailyScheduler_: 'readonly',
         // INC-07 email mode and strict contacts

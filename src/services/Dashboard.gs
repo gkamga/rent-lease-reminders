@@ -261,6 +261,10 @@ function buildDashboardExpiringLeases_(leases, tenants, today) {
 
 /** Latest RunLog row, normalized so a Date-typed cell cannot break the RPC. */
 function latestRunOutcome_(runRows) {
+  // Scheduler inspection lives in TriggerInstaller.gs. The dashboard may run in
+  // a context that does not load it, so treat an absent helper as not installed.
+  var scheduler = typeof schedulerInstallationState_ === 'function'
+    ? schedulerInstallationState_() : { installed: false };
   var best = null;
   for (var i = 0; i < (runRows || []).length; i++) {
     var run = runRows[i];
@@ -285,7 +289,7 @@ function latestRunOutcome_(runRows) {
       held_count: parseInt(run.held_count, 10) || 0,
       failed_count: parseInt(run.failed_count, 10) || 0,
       error_summary: jsonSafeValue_(run.error_summary || ''),
-      scheduler_configured: false,
+      scheduler_configured: scheduler.installed,
     };
     if (!best) {best = candidate; continue;}
     var byDate = compareDateOnly_(candidate.scheduled_for, best.scheduled_for);
