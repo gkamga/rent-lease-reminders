@@ -215,6 +215,33 @@ test('a confirmed status opt-out is sticky, locked and audited', () => {
     entry.action === 'TENANT_SMS_OPT_OUT_PROVIDER_SUPPRESSION'));
 });
 
+test('a confirmed opt-out fails closed on duplicate tenant rows', () => {
+  const props = properties();
+  const data = workbook();
+  const baseTenant = data.Tenants.find(entry => entry.tenant_id === 'T-001');
+  data.Tenants = data.Tenants
+    .filter(entry => entry.tenant_id !== 'T-001')
+    .concat([
+      { ...baseTenant, sms_opt_out: 'False' },
+      { ...baseTenant, sms_opt_out: 'False' },
+    ]);
+  const rt = createEmailRuntime({ properties: props, tabs: data, now: NOW_MS });
+
+  const result = rt.context.pollSmsDeliveryStatusInternal_(10, {
+    nowMs: NOW_MS,
+    transport: () => response({ status: 'undelivered', error_code: '21610' }),
+  });
+  assert.equal(result.updated, 1);
+
+  const duplicates = rt.rowsOf('Tenants').filter(entry => entry.tenant_id === 'T-001');
+  assert.equal(duplicates.length, 2);
+  assert.ok(duplicates.every(entry => String(entry.sms_opt_out) !== 'True'),
+    'an ambiguous tenant must not have one row silently opted out');
+  assert.ok(rt.rowsOf('AuditLog').some(entry =>
+    entry.action === 'TENANT_SMS_OPT_OUT_CONFLICT'),
+  'the conflict is recorded for owner review');
+});
+
 test('only ACCEPTED SMS rows with a SID inside the day window are polled', () => {
   const rows = [
     sendLogRow(),

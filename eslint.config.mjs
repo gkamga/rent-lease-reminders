@@ -162,6 +162,8 @@ export default [
         // INC-02 tenant/lease service
         tenantRowIndexes_: 'readonly',
         duplicateTenantError_: 'readonly',
+        maskTenantAuditContact_: 'readonly',
+        redactTenantAuditSnapshot_: 'readonly',
         listTenants_: 'readonly',
         getTenant_: 'readonly',
         listProperties_: 'readonly',

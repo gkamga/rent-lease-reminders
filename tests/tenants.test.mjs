@@ -953,6 +953,36 @@ test('saveTenant_ writes a TENANT_UPDATED audit row', () => {
   assert.equal(audit.entity_id, 'T-001');
 });
 
+test('saveTenant_ audit evidence never contains raw tenant PII', () => {
+  const { context } = setupSmsContext([smsTenant()]);
+  const result = context.saveTenant_({
+    tenant_id: 'T-001', name: 'Tenant One Renamed', property_id: 'P1',
+    active: 'True', email_allowed: 'True',
+  });
+  assert.equal(result.success, true);
+
+  const audit = context.getRows_('AuditLog').find(row => row.action === 'TENANT_UPDATED');
+  assert.ok(audit);
+  const evidence = `${audit.before_redacted}\n${audit.after_redacted}`;
+  assert.equal(evidence.includes('tenant@rent-fixture.test'), false, 'raw email must not be logged');
+  assert.equal(evidence.includes('+14785550101'), false, 'raw phone must not be logged');
+  assert.equal(evidence.includes('Tenant One Renamed'), false, 'raw name must not be logged');
+  assert.ok(evidence.includes('te***@rent-fixture.test'), 'masked email is recorded');
+  assert.ok(evidence.includes('***0101'), 'masked phone is recorded');
+});
+
+test('deactivateTenant_ audit evidence never contains raw tenant PII', () => {
+  const { context } = setupSmsContext([smsTenant({ tenant_id: 'T-001' })], []);
+  assert.equal(context.deactivateTenant_('T-001', 'test').success, true);
+
+  const audit = context.getRows_('AuditLog').find(row => row.action === 'TENANT_DEACTIVATED');
+  assert.ok(audit);
+  const evidence = `${audit.before_redacted}\n${audit.after_redacted}`;
+  assert.equal(evidence.includes('tenant@rent-fixture.test'), false);
+  assert.equal(evidence.includes('+14785550101'), false);
+  assert.ok(evidence.includes('***0101'));
+});
+
 test('SMS authorization and disable never touch SendLog, RunLog or financial tabs', () => {
   const { context } = setupSmsContext([smsTenant()]);
   const tabs = ['Charges', 'Payments', 'Allocations', 'SendLog', 'RunLog'];
