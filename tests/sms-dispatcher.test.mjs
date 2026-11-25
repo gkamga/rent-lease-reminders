@@ -81,6 +81,10 @@ function liveProperties(extra = {}) {
     SMS_EIN_VERIFIED: 'false',
     SMS_BUSINESS_NAME: 'Synthetic Rentals',
     SMS_BRAND_APPROVED_AT: '2026-11-20',
+    SMS_REGISTRATION_APPROVED_AT: '2026-11-20',
+    SMS_REGISTRATION_REFERENCE: 'SYNTHETIC-REGISTRATION-001',
+    SMS_ACCOUNT_BALANCE_USD: '25',
+    SMS_ACCOUNT_BALANCE_CHECKED_AT: '2026-11-25T09:00:00-05:00',
     SMS_SEND_WINDOW_START: '00:00',
     SMS_SEND_WINDOW_END: '23:59',
     ...extra,
@@ -179,6 +183,46 @@ test('a definite provider rejection is FAILED and is never retried', () => {
   assert.equal(row.error_code, 'TWILIO_INVALID_RECIPIENT');
 });
 
+test('a failed SMS run records one deduplicated owner alert', () => {
+  const data = workbook('LIVE');
+  const rt = createEmailRuntime({ properties: liveProperties(), tabs: data, now: NOW });
+  const response = transportReturning({ code: 21614, message: 'not a valid mobile number' }, 400);
+
+  rt.context.runSmsDispatchForDate_('2026-11-25', 'SCHEDULED', {
+    snapshot: data, guardData: data, now: NOW, clock: () => NOW.getTime(),
+    transport: response.transport,
+  });
+
+  const alerts = rt.rowsOf('AuditLog').filter(row => row.action === 'SMS_OWNER_ALERT');
+  assert.equal(alerts.length, 1, 'one aggregated alert per run');
+  assert.ok(alerts[0].after_redacted.includes('FAILED'));
+
+  const rerun = rt.context.withLock_(() => rt.context.recordSmsOwnerAlertUnderLock_(
+    alerts[0].entity_id, { classes: ['FAILED'] }, 'duplicate alert'));
+  assert.equal(rerun.already_recorded, true);
+  assert.equal(rt.rowsOf('AuditLog').filter(row => row.action === 'SMS_OWNER_ALERT').length, 1,
+    're-emitting the same alert is suppressed');
+});
+
+test('an SMS dispatch leaves financial tabs unchanged', () => {
+  const data = workbook('LIVE');
+  const rt = createEmailRuntime({ properties: liveProperties(), tabs: data, now: NOW });
+  const tabs = ['Charges', 'Payments', 'Allocations', 'Reconciliation'];
+  const before = {};
+  for (const tab of tabs) { before[tab] = JSON.stringify(rt.rowsOf(tab)); }
+
+  const response = transportReturning({ sid: MESSAGE_SID, status: 'queued', num_segments: '1' });
+  const result = rt.context.runSmsDispatchForDate_('2026-11-25', 'SCHEDULED', {
+    snapshot: data, guardData: data, now: NOW, clock: () => NOW.getTime(),
+    transport: response.transport,
+  });
+  assert.ok(result.counts.accepted >= 1);
+
+  for (const tab of tabs) {
+    assert.equal(JSON.stringify(rt.rowsOf(tab)), before[tab], `${tab} must remain unchanged`);
+  }
+});
+
 test('a timeout is UNKNOWN_REVIEW with one attempt and no blind retry', () => {
   const data = workbook('LIVE');
   const rt = createEmailRuntime({ properties: liveProperties(), tabs: data, now: NOW });
@@ -221,6 +265,51 @@ test('21610 records a sticky opt-out under lock and keeps consent unchanged', ()
     entry.entity_id === row.tenant_id));
 });
 
+test('a provider opt-out fails closed on duplicate tenant rows', () => {
+  const data = workbook('LIVE');
+  const baseTenant = data.Tenants.find(entry => entry.tenant_id === 'T-001');
+  data.Tenants = data.Tenants
+    .filter(entry => entry.tenant_id !== 'T-001')
+    .concat([
+      { ...baseTenant, sms_opt_out: 'False' },
+      { ...baseTenant, sms_opt_out: 'False' },
+    ]);
+  const rt = createEmailRuntime({ properties: liveProperties(), tabs: data, now: NOW });
+
+  const result = rt.context.applySmsOptOutUnderLock_('T-001', 'SM***aaaa', 'STOP');
+  assert.equal(result.success, false);
+  assert.equal(result.conflict, true);
+
+  const duplicates = rt.rowsOf('Tenants').filter(entry => entry.tenant_id === 'T-001');
+  assert.equal(duplicates.length, 2);
+  assert.ok(duplicates.every(entry => String(entry.sms_opt_out) !== 'True'),
+    'neither duplicated row may be opted out silently');
+  assert.ok(rt.rowsOf('AuditLog').some(entry =>
+    entry.action === 'TENANT_SMS_OPT_OUT_CONFLICT'));
+});
+
+test('a stale verified balance blocks the SMS dispatch before any provider call', () => {
+  const data = workbook('LIVE');
+  const rt = createEmailRuntime({
+    properties: liveProperties({
+      SMS_ACCOUNT_BALANCE_CHECKED_AT: '2026-11-20T09:00:00-05:00',
+    }),
+    tabs: data,
+    now: NOW,
+  });
+  let calls = 0;
+
+  const result = rt.context.runSmsDispatchForDate_('2026-11-25', 'SCHEDULED', {
+    snapshot: data, guardData: data, now: NOW, clock: () => NOW.getTime(),
+    transport() { calls++; return { status: 201, bodyText: '{}' }; },
+  });
+
+  assert.equal(result.status, 'BLOCKED_CONFIG');
+  assert.equal(result.reasonCode, 'SMS_BALANCE_STALE');
+  assert.equal(calls, 0);
+  assert.ok(rt.rowsOf('AuditLog').some(entry => entry.action === 'SMS_OWNER_ALERT'));
+});
+
 test('the SMS kill switch blocks the run before any provider call', () => {
   const data = workbook('LIVE');
   const rt = createEmailRuntime({
@@ -236,6 +325,8 @@ test('the SMS kill switch blocks the run before any provider call', () => {
   assert.equal(result.status, 'BLOCKED_KILL_SWITCH');
   assert.equal(calls, 0);
   assert.ok(rt.rowsOf('RunLog').some(row => row.status === 'BLOCKED_KILL_SWITCH'));
+  assert.ok(rt.rowsOf('AuditLog').some(row => row.action === 'SMS_OWNER_ALERT'),
+    'a blocked run still records owner-attention evidence');
 });
 
 test('a direct TWILIO_FROM sender is refused outside the isolated POC', () => {
@@ -363,7 +454,14 @@ test('scheduled LIVE SMS dispatch covers upcoming, overdue and renewal dates', (
   for (const [date, noticeType] of cases) {
     const data = workbook('LIVE');
     const runNow = new Date(`${date}T10:00:00-05:00`);
-    const rt = createEmailRuntime({ properties: liveProperties(), tabs: data, now: runNow });
+    // The owner re-verifies the provider balance on the day of the run.
+    const rt = createEmailRuntime({
+      properties: liveProperties({
+        SMS_ACCOUNT_BALANCE_CHECKED_AT: `${date}T09:00:00-05:00`,
+      }),
+      tabs: data,
+      now: runNow,
+    });
     const response = transportReturning({ sid: MESSAGE_SID, status: 'queued', num_segments: '1' });
 
     const result = rt.context.runSmsDispatchForDate_(date, 'SCHEDULED', {
@@ -374,7 +472,9 @@ test('scheduled LIVE SMS dispatch covers upcoming, overdue and renewal dates', (
       transport: response.transport,
     });
 
-    assert.equal(result.status, 'COMPLETE', `${date}: ${JSON.stringify(result.exceptions)}`);
+    assert.equal(result.status, 'COMPLETE',
+      `${date}: ${result.reasonCode} ${JSON.stringify(result.errors || [])} ` +
+      `${JSON.stringify(result.exceptions)}`);
     assert.ok(result.counts.accepted >= 1, `${date}: no SMS accepted`);
     assert.equal(response.calls.length, result.counts.accepted,
       `${date}: one provider request per accepted send`);

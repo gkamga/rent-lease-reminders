@@ -29,6 +29,7 @@ var SMS_DEFAULT_MAX_SEGMENTS_PER_MONTH_ = 450;
 var SMS_DEFAULT_MONTHLY_BUDGET_USD_ = 15;
 var SMS_DEFAULT_ESTIMATED_COST_PER_SEGMENT_USD_ = 0.015;
 var SMS_DEFAULT_MIN_BALANCE_USD_ = 5;
+var SMS_DEFAULT_BALANCE_MAX_AGE_HOURS_ = 24;
 var SMS_DEFAULT_TIME_BUDGET_MS_ = 240000;
 var SMS_DEFAULT_INTER_MESSAGE_DELAY_MS_ = 1000;
 var SMS_DEFAULT_VALIDITY_PERIOD_SECONDS_ = 3600;
@@ -286,6 +287,62 @@ function parseSmsEnrollment_(properties) {
     ok: false, reasonCode: 'SMS_CONFIG_INVALID',
     detail: 'SMS_ENROLLMENT_REQUIRED must be true or false.',
   };
+}
+
+/**
+ * Verify owner-supplied provider balance evidence for LIVE.
+ *
+ * No provider request is made and no secret is included. The owner records the
+ * last verified account balance and when it was checked; LIVE fails closed if
+ * either is missing or malformed, if the balance is below SMS_MIN_BALANCE_USD,
+ * or if the check is older than SMS_BALANCE_MAX_AGE_HOURS.
+ */
+function smsBalanceEvidence_(properties, minBalanceUsd, now) {
+  var checkedRaw = smsProperty_(properties, 'SMS_ACCOUNT_BALANCE_CHECKED_AT');
+  var balanceRaw = smsProperty_(properties, 'SMS_ACCOUNT_BALANCE_USD');
+  var balance = smsDecimalSetting_(properties, 'SMS_ACCOUNT_BALANCE_USD', -1, 0, 1000000,
+    'SMS_ACCOUNT_BALANCE_USD');
+  if (checkedRaw === '' || balanceRaw === '' || !balance.ok) {
+    return {
+      ok: false, reasonCode: 'SMS_BALANCE_NOT_VERIFIED',
+      detail: 'LIVE SMS requires an owner-verified provider balance and check time.',
+    };
+  }
+  if (balance.value < minBalanceUsd) {
+    return {
+      ok: false, reasonCode: 'SMS_BALANCE_BELOW_MINIMUM',
+      detail: 'The verified SMS balance is below SMS_MIN_BALANCE_USD.',
+    };
+  }
+  var checkedMs = Date.parse(checkedRaw);
+  if (!isFinite(checkedMs)) {
+    return {
+      ok: false, reasonCode: 'SMS_BALANCE_NOT_VERIFIED',
+      detail: 'SMS_ACCOUNT_BALANCE_CHECKED_AT must be a valid timestamp.',
+    };
+  }
+  var nowMs = isSmsDateLike_(now) ? now.getTime() : Date.parse(now);
+  if (!isFinite(nowMs)) { nowMs = Date.now(); }
+  // A future check time cannot prove a fresh balance; allow only a small clock
+  // skew before treating the evidence as invalid.
+  if (checkedMs > nowMs + 5 * 60 * 1000) {
+    return {
+      ok: false, reasonCode: 'SMS_BALANCE_NOT_VERIFIED',
+      detail: 'SMS_ACCOUNT_BALANCE_CHECKED_AT must not be in the future.',
+    };
+  }
+  var maxAge = smsIntSetting_(properties, 'SMS_BALANCE_MAX_AGE_HOURS',
+    SMS_DEFAULT_BALANCE_MAX_AGE_HOURS_, 1, 720, 'SMS_BALANCE_MAX_AGE_HOURS');
+  if (!maxAge.ok) {
+    return { ok: false, reasonCode: maxAge.reasonCode, detail: maxAge.detail };
+  }
+  if (nowMs - checkedMs > maxAge.value * 60 * 60 * 1000) {
+    return {
+      ok: false, reasonCode: 'SMS_BALANCE_STALE',
+      detail: 'The verified SMS balance is older than SMS_BALANCE_MAX_AGE_HOURS.',
+    };
+  }
+  return { ok: true, reasonCode: '', balanceUsd: balance.value, checkedAt: checkedRaw };
 }
 
 /** Parse HH:MM into minutes after local midnight. */
@@ -561,6 +618,8 @@ function buildSmsDeliverySettings_(settingsRows, scriptProperties, now, options)
     allowedCountryCodes: Object.freeze(countryCodes.values.slice()),
     pilotTenantIds: Object.freeze(pilot.values.slice()),
     enrollmentRequired: enrollment.required,
+    registrationVerified: false,
+    balanceVerified: false,
     brandClass: '',
     legalStatus: '',
     einVerified: false,
@@ -633,6 +692,8 @@ function buildSmsDeliverySettings_(settingsRows, scriptProperties, now, options)
       allowedCountryCodes: Object.freeze(countryCodes.values.slice()),
       pilotTenantIds: Object.freeze(pilot.values.slice()),
       enrollmentRequired: enrollment.required,
+      registrationVerified: false,
+      balanceVerified: false,
       brandClass: '',
       legalStatus: '',
       einVerified: false,
@@ -663,6 +724,30 @@ function buildSmsDeliverySettings_(settingsRows, scriptProperties, now, options)
     return smsRefusal_('SMS_CONFIG_INVALID', 'SMS_BRAND_APPROVED_AT is required for LIVE.', { mode: mode });
   }
 
+  // Enrollment and registration evidence are separate from brand approval.
+  // LIVE refuses without a completed enrollment decision and a recorded
+  // registration approval and reference. The composed notification preview
+  // skips these send-path gates so an SMS evidence gap cannot suppress the
+  // independent email channel; the SMS dispatch path always re-validates.
+  var skipLiveSendGates = !!(options && options.skipLiveSendGates);
+  if (!skipLiveSendGates) {
+    if (!enrollment.required) {
+      return smsRefusal_('SMS_ENROLLMENT_NOT_CONFIRMED',
+        'LIVE SMS requires SMS_ENROLLMENT_REQUIRED=true; an exemption is not valid for LIVE.',
+        { mode: mode });
+    }
+    var registrationApprovedAt = smsProperty_(properties, 'SMS_REGISTRATION_APPROVED_AT');
+    if (registrationApprovedAt === '' || !isFinite(Date.parse(registrationApprovedAt))) {
+      return smsRefusal_('SMS_REGISTRATION_NOT_VERIFIED',
+        'SMS_REGISTRATION_APPROVED_AT must record the provider registration approval.',
+        { mode: mode });
+    }
+    if (smsProperty_(properties, 'SMS_REGISTRATION_REFERENCE') === '') {
+      return smsRefusal_('SMS_REGISTRATION_NOT_VERIFIED',
+        'SMS_REGISTRATION_REFERENCE is required for LIVE.', { mode: mode });
+    }
+  }
+
   var window = parseSmsSendWindow_(
     smsProperty_(properties, 'SMS_SEND_WINDOW_START'),
     smsProperty_(properties, 'SMS_SEND_WINDOW_END')
@@ -677,6 +762,13 @@ function buildSmsDeliverySettings_(settingsRows, scriptProperties, now, options)
   }
   if (localMinutes < window.startMinutes || localMinutes >= window.endMinutes) {
     return smsRefusal_('SMS_OUTSIDE_SEND_WINDOW', 'The current local time is outside the approved send window.', { mode: mode });
+  }
+
+  if (!skipLiveSendGates) {
+    var balanceEvidence = smsBalanceEvidence_(properties, caps.minBalanceUsd, clockNow);
+    if (!balanceEvidence.ok) {
+      return smsRefusal_(balanceEvidence.reasonCode, balanceEvidence.detail, { mode: mode });
+    }
   }
 
   return Object.freeze({
@@ -701,6 +793,8 @@ function buildSmsDeliverySettings_(settingsRows, scriptProperties, now, options)
     allowedCountryCodes: Object.freeze(countryCodes.values.slice()),
     pilotTenantIds: Object.freeze(pilot.values.slice()),
     enrollmentRequired: enrollment.required,
+    registrationVerified: !skipLiveSendGates,
+    balanceVerified: !skipLiveSendGates,
     brandClass: brand.brandClass,
     legalStatus: brand.legalStatus,
     einVerified: brand.einVerified,
@@ -735,6 +829,10 @@ function buildSmsHealth_(properties) {
     killSwitchInvalid: killRaw !== '' && killRaw !== 'false' && killRaw !== 'true',
     brandClass: brandClass === '' ? 'NOT_CONFIGURED' : brandClass,
     brandClassVerified: brandClass !== '' && tree.ok,
+    registrationConfigured: smsProperty_(properties, 'SMS_REGISTRATION_APPROVED_AT') !== '' &&
+      smsProperty_(properties, 'SMS_REGISTRATION_REFERENCE') !== '',
+    balanceConfigured: smsProperty_(properties, 'SMS_ACCOUNT_BALANCE_USD') !== '' &&
+      smsProperty_(properties, 'SMS_ACCOUNT_BALANCE_CHECKED_AT') !== '',
     consentSync: 'NOT_CONFIGURED',
     caps: caps,
   };
@@ -749,6 +847,7 @@ function smsCapSummary_(properties) {
     maxSegmentsPerDay: smsIntOrDefault_(properties, 'SMS_MAX_SEGMENTS_PER_DAY', SMS_DEFAULT_MAX_SEGMENTS_PER_DAY_),
     maxSegmentsPerMonth: smsIntOrDefault_(properties, 'SMS_MAX_SEGMENTS_PER_MONTH', SMS_DEFAULT_MAX_SEGMENTS_PER_MONTH_),
     monthlyBudgetUsd: smsDecimalOrDefault_(properties, 'SMS_MONTHLY_BUDGET_USD', SMS_DEFAULT_MONTHLY_BUDGET_USD_),
+    minBalanceUsd: smsDecimalOrDefault_(properties, 'SMS_MIN_BALANCE_USD', SMS_DEFAULT_MIN_BALANCE_USD_),
   };
 }
 

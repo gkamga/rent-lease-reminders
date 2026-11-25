@@ -129,10 +129,20 @@ Flag consistency: `DISABLED` requires `SMS_ENABLED=false`, `SMS_LIVE_SEND_ENABLE
 | `SMS_SEND_WINDOW_START`/`_END` | `HH:MM` local; start < end | LIVE | Send window (recommended 09:00–17:00 `America/New_York`). |
 | `SMS_ALLOWED_COUNTRY_CODES` | Comma-separated; default `1` | No | US-only recipient policy. |
 | `SMS_PILOT_TENANT_IDS` | 0–5 `T-###` | No | First-live-cycle pilot. |
-| `SMS_ENROLLMENT_REQUIRED` | `true`/`false`; default `true` | No | `false` requires `SMS_ENROLLMENT_EXEMPTION_REF`. |
+| `SMS_ENROLLMENT_REQUIRED` | `true`/`false`; default `true` | LIVE | `false` requires `SMS_ENROLLMENT_EXEMPTION_REF` for TEST only; LIVE refuses an exemption. |
+| `SMS_REGISTRATION_APPROVED_AT` | Parseable timestamp | LIVE | Provider registration approval evidence. |
+| `SMS_REGISTRATION_REFERENCE` | Non-empty | LIVE | Registration evidence pointer; never a credential. |
+| `SMS_ACCOUNT_BALANCE_USD` | Decimal ≥ `SMS_MIN_BALANCE_USD` | LIVE | Last owner-verified provider balance. No balance API call is made. |
+| `SMS_ACCOUNT_BALANCE_CHECKED_AT` | Parseable timestamp | LIVE | When the balance was verified. |
+| `SMS_BALANCE_MAX_AGE_HOURS` | 1–720; default 24 | No | Maximum age of the verified balance before LIVE refuses. |
+| `SMS_MIN_BALANCE_USD` | 0–1,000,000; default 5 | No | Minimum verified balance required for LIVE. |
 | Per-run/day/month caps, budget, inbound-sync and status-sync keys | Bounded integers/decimals | No | `SMS_MAX_RECIPIENTS_PER_RUN` (≤50), `SMS_MAX_SEGMENTS_PER_RUN` (≤100), `SMS_MAX_RECIPIENTS_PER_DAY` (≤75), `SMS_MAX_SEGMENTS_PER_DAY` (≤150), `SMS_MAX_SEGMENTS_PER_MONTH` (≤450), `SMS_MONTHLY_BUDGET_USD` (≤15.00, default 15.00), `SMS_RUN_TIME_BUDGET_MS`, inbound overlap/page/record/staleness/backfill and status-sync settings. These are the approved operational ceilings; configuration may be set lower but never higher. |
 
-No Twilio account, number, credential, registration, provider call or scope is added by Step 1; the `TWILIO_*` keys are validated for presence only. `getHealth()` adds `smsDeliveryMode`, `smsEnabled`, `smsKillSwitch`, `smsBrandClass`, `smsBrandClassVerified`, `smsConsentSync` (`NOT_CONFIGURED`) and `smsCaps` — none of which contain a secret, an EIN, a SID or a phone number.
+The Twilio adapter, planner, dispatcher and status sync are implemented; `TWILIO_*` values are still validated for presence only and are never returned by configuration or health. **LIVE requires a completed enrollment (`SMS_ENROLLMENT_REQUIRED=true`), registration approval and reference, and a non-stale verified balance at or above `SMS_MIN_BALANCE_USD`; any missing, malformed, future-dated, stale or below-minimum evidence fails closed.** The balance gate is owner-attested: no provider balance call is made. It is a send-path gate: the composed notification preview and the read-only provider status poll skip it so an SMS evidence gap cannot suppress the independent email channel or stop delivery/opt-out reconciliation. Every LIVE SMS send path re-validates the full gate before submission. `getHealth()` adds `smsDeliveryMode`, `smsEnabled`, `smsKillSwitch`, `smsBrandClass`, `smsBrandClassVerified`, `smsRegistrationConfigured`, `smsBalanceConfigured`, `smsConsentSync` (`NOT_CONFIGURED`) and `smsCaps` — none of which contain a secret, an EIN, a SID or a phone number.
+
+**Owner alerts:** a non-`COMPLETE` SMS run (including a configuration-refused run), a failed event, an `UNKNOWN_REVIEW` event, a confirmed provider opt-out, or an opt-out that cannot be applied because the tenant row is duplicated writes one `SMS_OWNER_ALERT` audit row per run (or per affected tenant). Re-emitting the same run or tenant alert is suppressed. Alerts are recorded evidence for the owner dashboard; this application does not send a separate SMS alert message.
+
+**Inbound STOP reconciliation:** a STOP received outside the provider status path is recorded by the owner through the `reconcileSmsStop` RPC with `{ tenant_id, reason, confirmed: true, provider_reference? }`. It is owner-gated, locked, audited as `TENANT_SMS_OPT_OUT_OWNER_RECONCILED`, idempotent and sticky. It records only a masked provider reference and never clears `sms_consent` or changes the phone number. A duplicated `tenant_id` fails closed.
 
 ## Future inventory (not read by this skeleton)
 

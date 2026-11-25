@@ -940,6 +940,68 @@ test('saveTenant_, authorizeTenantSms_ and disableTenantSms_ write only under th
   assert.equal(lockState.reentrantAttempts, 0);
 });
 
+test('reconcileSmsStop_ requires owner confirmation and a reason', () => {
+  const { context } = setupSmsContext([smsTenant({ tenant_id: 'T-001', sms_consent: 'True' })], []);
+
+  const unconfirmed = context.reconcileSmsStop_({
+    tenant_id: 'T-001', reason: 'SMS STOP', confirmed: false,
+  });
+  assert.equal(unconfirmed.success, false);
+  assert.equal(context.getTenant_('T-001').sms_opt_out, false);
+
+  const noReason = context.reconcileSmsStop_({ tenant_id: 'T-001', confirmed: true, reason: ' ' });
+  assert.equal(noReason.success, false);
+  assert.equal(context.getTenant_('T-001').sms_opt_out, false);
+});
+
+test('reconcileSmsStop_ records a sticky, audited, redacted opt-out and never clears consent', () => {
+  const { context } = setupSmsContext([
+    smsTenant({ tenant_id: 'T-001', sms_consent: 'True', sms_opt_out: 'False' }),
+  ], []);
+
+  const first = context.reconcileSmsStop_({
+    tenant_id: 'T-001', reason: 'Tenant texted STOP',
+    confirmed: true, provider_reference: '+14785550101',
+  });
+  assert.equal(first.success, true);
+  assert.equal(first.changed, true);
+
+  const tenant = context.getTenant_('T-001');
+  assert.equal(tenant.sms_opt_out, true, 'the opt-out is recorded');
+  assert.equal(tenant.sms_consent, true, 'consent is never cleared');
+
+  const audit = context.getRows_('AuditLog')
+    .find(row => row.action === 'TENANT_SMS_OPT_OUT_OWNER_RECONCILED');
+  assert.ok(audit);
+  const evidence = `${audit.before_redacted}\n${audit.after_redacted}\n${audit.reason}`;
+  assert.equal(evidence.includes('+14785550101'), false, 'the provider reference is masked');
+  assert.ok(evidence.includes('***0101'));
+  assert.ok(evidence.includes('Tenant texted STOP'));
+
+  const auditCount = context.getRows_('AuditLog').length;
+  const again = context.reconcileSmsStop_({
+    tenant_id: 'T-001', reason: 'duplicate', confirmed: true,
+  });
+  assert.equal(again.success, true);
+  assert.equal(again.changed, false);
+  assert.equal(again.already_opted_out, true);
+  assert.equal(context.getRows_('AuditLog').length, auditCount,
+    'a no-op reconciliation appends no duplicate evidence');
+});
+
+test('reconcileSmsStop_ fails closed on duplicate tenant rows', () => {
+  const duplicate = smsTenant({ tenant_id: 'T-001', sms_consent: 'True' });
+  const { context } = setupSmsContext([duplicate, Object.assign({}, duplicate)], []);
+
+  const result = context.reconcileSmsStop_({
+    tenant_id: 'T-001', reason: 'STOP', confirmed: true,
+  });
+  assert.equal(result.success, false);
+  assert.ok(result.errors.some(error => /appears more than once/.test(error)));
+  const rows = context.getRows_('Tenants').filter(row => row.tenant_id === 'T-001');
+  assert.ok(rows.every(row => String(row.sms_opt_out) !== 'True'));
+});
+
 test('saveTenant_ writes a TENANT_UPDATED audit row', () => {
   const { context } = setupSmsContext([smsTenant()]);
   const result = context.saveTenant_({
@@ -969,6 +1031,23 @@ test('saveTenant_ audit evidence never contains raw tenant PII', () => {
   assert.equal(evidence.includes('Tenant One Renamed'), false, 'raw name must not be logged');
   assert.ok(evidence.includes('te***@rent-fixture.test'), 'masked email is recorded');
   assert.ok(evidence.includes('***0101'), 'masked phone is recorded');
+});
+
+test('a new tenant audit row never contains raw tenant PII', () => {
+  const { context } = setupSmsContext([], []);
+  const result = context.saveTenant_({
+    name: 'Brand New Tenant', property_id: 'P1', active: 'True', email_allowed: 'True',
+    email: 'new.tenant@rent-fixture.test', phone_e164: '+14785550199',
+  });
+  assert.equal(result.success, true);
+
+  const audit = context.getRows_('AuditLog').find(row => row.action === 'TENANT_CREATED');
+  assert.ok(audit);
+  const evidence = `${audit.before_redacted}\n${audit.after_redacted}`;
+  assert.equal(evidence.includes('Brand New Tenant'), false, 'raw name must not be logged');
+  assert.equal(evidence.includes('new.tenant@rent-fixture.test'), false);
+  assert.equal(evidence.includes('+14785550199'), false);
+  assert.ok(evidence.includes('***0199'));
 });
 
 test('deactivateTenant_ audit evidence never contains raw tenant PII', () => {

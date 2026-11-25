@@ -28,6 +28,8 @@ function getHealth() {
     smsKillSwitch: sms.killSwitch,
     smsBrandClass: sms.brandClass,
     smsBrandClassVerified: sms.brandClassVerified,
+    smsRegistrationConfigured: sms.registrationConfigured,
+    smsBalanceConfigured: sms.balanceConfigured,
     smsConsentSync: sms.consentSync,
     smsCaps: sms.caps,
   };
@@ -397,6 +399,15 @@ function authorizeTenantsSms(request) {
 /** Disable SMS reminders for one tenant; opt-out and phone are preserved. */
 function disableTenantSms(tenantId, reason) {
   return disableTenantSms_(tenantId, reason);
+}
+
+/**
+ * Record an owner-verified inbound STOP / SMS opt-out for one tenant. This
+ * records the suppression only; it never sends a message or clears consent.
+ * @param {Object} request - { tenant_id, reason, confirmed, provider_reference }
+ */
+function reconcileSmsStop(request) {
+  return reconcileSmsStop_(request);
 }
 
 /**

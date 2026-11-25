@@ -53,6 +53,10 @@ function properties(extra = {}) {
     SMS_CAMPAIGN_APPROVED_BY: 'synthetic-owner',
     SMS_BUSINESS_NAME: 'Synthetic Rent Manager',
     SMS_BRAND_APPROVED_AT: '2026-01-01',
+    SMS_REGISTRATION_APPROVED_AT: '2026-01-01',
+    SMS_REGISTRATION_REFERENCE: 'SYNTHETIC-REGISTRATION-001',
+    SMS_ACCOUNT_BALANCE_USD: '25',
+    SMS_ACCOUNT_BALANCE_CHECKED_AT: '2026-11-25T09:00:00-05:00',
     SMS_BRAND_CLASS: 'SOLE_PROPRIETOR',
     SMS_LEGAL_STATUS: 'INDIVIDUAL_SOLE_PROPRIETOR',
     SMS_EIN_VERIFIED: 'false',
@@ -240,6 +244,21 @@ test('a confirmed opt-out fails closed on duplicate tenant rows', () => {
   assert.ok(rt.rowsOf('AuditLog').some(entry =>
     entry.action === 'TENANT_SMS_OPT_OUT_CONFLICT'),
   'the conflict is recorded for owner review');
+});
+
+test('status sync still runs when the verified balance is stale', () => {
+  const props = properties({
+    SMS_ACCOUNT_BALANCE_CHECKED_AT: '2026-11-20T09:00:00-05:00',
+  });
+  const rt = createEmailRuntime({ properties: props, tabs: workbook(), now: NOW_MS });
+
+  const result = rt.context.pollSmsDeliveryStatusInternal_(10, {
+    nowMs: NOW_MS,
+    transport: () => response({ status: 'delivered' }),
+  });
+  assert.equal(result.success, true);
+  assert.equal(result.updated, 1,
+    'a read-only status poll must not be blocked by a send-path balance gate');
 });
 
 test('only ACCEPTED SMS rows with a SID inside the day window are polled', () => {
