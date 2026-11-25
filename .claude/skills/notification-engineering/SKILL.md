@@ -14,11 +14,11 @@ Do not use it for pure ledger arithmetic (use `apps-script-engineering` plus `fi
 
 ## Accepted versus proposed — read this first
 
-**Accepted and implemented:** INC-06's dry-run decision engine for `UPCOMING_RENT`, `OVERDUE_RENT` and `LEASE_RENEWAL` on `EMAIL` and `SMS`; the INC-07 email path (mode gate, planner, adapter, dispatcher, TEST isolation, retry/resolve). Email remains `DISABLED`; the one authorized TEST message was sent in a disposable sandbox and it was restored to `DISABLED`. INC-08 Step 1 is only the pure SMS **configuration gate** in `src/notifications/SmsSettings.gs` plus health fields — no adapter, dispatcher, RPC, trigger, provider call or send.
+**Accepted and implemented:** INC-06's dry-run decision engine for `UPCOMING_RENT`, `OVERDUE_RENT` and `LEASE_RENEWAL` on `EMAIL` and `SMS`; the INC-07 email path (mode gate, planner, adapter, dispatcher, TEST isolation, retry/resolve); and the full INC-08 SMS path — the configuration gate (`SmsSettings.gs`), the owner/bulk authorization control, the isolated transport-injected Twilio adapter (`SmsAdapter.gs`), planner, dispatcher, provider status sync, opt-out suppression, the dual-channel scheduled dispatch path, and the Phase 2 hardening (SMS balance/registration LIVE gates, deduplicated owner alerts, owner-recorded inbound STOP via `reconcileSmsStop`). Email and SMS remain `DISABLED`; the one authorized TEST message was sent in a disposable sandbox and restored to `DISABLED`; the adapter's real transport is unreachable because `appsscript.json` has no `script.external_request` scope.
 
-**Proposed, not authorized:** `docs/INC-08-STEP2-PROPOSAL.md` (owner-attestation authorization, bulk authorization, audit evidence) and the unimplemented parts of `docs/INC-08-PLAN.md` (Twilio adapter, dispatcher, consent sync, STOP/status polling, caps). Plans and proposals are not proof of code or authorization.
+**Not authorized / not activated:** any live email or SMS send, the `script.external_request` (URL Fetch) scope that would enable the adapter's real transport, an inbound provider webhook/callback for STOP, Twilio Messaging Service / A2P registration, tenant consent attestation, a production trigger or a deployment. The Step 2 owner-attestation authorization and the SMS adapter/planner/dispatcher/status path that `docs/INC-08-STEP2-PROPOSAL.md` and `docs/INC-08-PLAN.md` described as future work are now implemented and merged; the remaining proposal items (inbound polling, a consent ledger) are still not authorized. Plans and proposals are not proof of code or authorization.
 
-See `docs/INC-06-REPORT.md`, `docs/INC-07-REPORT.md` and `docs/INC-08-STEP1-REPORT.md` for accepted evidence. Do not implement proposal behavior or describe the Twilio path as existing; stop and confirm authorization.
+See `docs/INC-06-REPORT.md`, `docs/INC-07-REPORT.md`, `docs/INC-08-STEP1-REPORT.md` and `docs/INC-08-PHASE2-REPORT.md` for accepted evidence. The Twilio path exists as code but is not live; do not describe it as delivering messages or add the URL Fetch scope without authorization.
 
 ## Authoritative references
 
@@ -28,9 +28,9 @@ See `docs/INC-06-REPORT.md`, `docs/INC-07-REPORT.md` and `docs/INC-08-STEP1-REPO
 | Notification engine, date rules, idempotency, security | `docs/02-ARCHITECTURE.md` sections 6–7 |
 | Accepted INC-06 decisions | `docs/INC-06-REPORT.md`; `src/notifications/Eligibility.gs` header |
 | Accepted email implementation | `docs/INC-07-REPORT.md`; `src/notifications/Email*.gs` |
-| SMS Step 1 scope | `docs/INC-08-STEP1-REPORT.md`; `src/notifications/SmsSettings.gs` |
+| SMS scope | `docs/INC-08-PHASE2-REPORT.md`; `docs/INC-08-STEP1-REPORT.md`; `src/notifications/Sms*.gs` |
 | SMS modes and properties | `docs/CONFIGURATION.md` |
-| Unimplemented SMS design | `docs/INC-08-PLAN.md` (proposal/plan, not proof of code) |
+| Remaining SMS design (inbound polling/consent ledger, provider activation) | `docs/INC-08-PLAN.md`, `docs/INC-08-STEP2-PROPOSAL.md` (proposal/plan, not proof of code) |
 | Current status | `README.md` |
 
 ## Reminder scheduling and date boundaries
@@ -65,7 +65,7 @@ See `docs/INC-06-REPORT.md`, `docs/INC-07-REPORT.md` and `docs/INC-08-STEP1-REPO
 - Consent is explicit and never inferred from a phone number. `sms_opt_out` is sticky; START/UNSTOP never auto-clears it.
 - Provider-level STOP/Advanced Opt-Out is authoritative when a provider path exists. Local suppression must be kept current; the application cannot prove every carrier-level STOP was observed.
 - Missing phone, consent or permission suppresses the SMS channel only; the independent email channel is unaffected.
-- The Step 2 proposal's owner-attestation model and the INC-08 plan's consent-sync engine are **not implemented**. Do not add consent storage, an HMAC ledger, a consent service, a webhook or polling under any other increment.
+- The owner-attestation authorization control (single and bulk) is implemented and owner-gated. The INC-08 plan's inbound consent-sync engine (a webhook or polling service, an HMAC consent ledger) is **not implemented**; a STOP is reconciled either owner-recorded via `reconcileSmsStop` or from provider-confirmed status sync. Do not add consent storage, an HMAC ledger, a consent service, a webhook or polling under any other increment.
 
 ## Email and SMS mode gates
 
@@ -81,7 +81,7 @@ See `docs/INC-06-REPORT.md`, `docs/INC-07-REPORT.md` and `docs/INC-08-STEP1-REPO
 ## Provider integration and failure handling
 
 - **Email:** `MailApp` is confined to `EmailAdapter.gs`. A completed `MailApp` call is `ACCEPTED_BY_GOOGLE`, not `DELIVERED_TO_INBOX`. Preflight the whole batch against quota and reserve capacity for owner alerts; hold the remainder rather than partially exceeding the cap.
-- **SMS:** there is no adapter or provider call today. The `TWILIO_*` keys in `SmsSettings.gs` are validated for presence only. Do not add `UrlFetchApp`, a Twilio request, a webhook or a provider scope without explicit authorization.
+- **SMS:** the adapter exists (`SmsAdapter.gs`, the only module allowed to reference `UrlFetchApp`/`api.twilio.com`) but the real transport is unreachable: `appsscript.json` has no `script.external_request` scope and `SMS_SEND_MODE` is `DISABLED`. The `TWILIO_*` keys are validated for presence only and never returned by configuration or health. Do not add the URL Fetch scope, a Twilio request outside the adapter, a webhook or a provider scope without explicit authorization.
 - Treat timeouts, 5xx responses and lost responses as `UNKNOWN_REVIEW`; never blind-retry. A definite provider rejection is `FAILED` and requires owner retry with a reason and full revalidation.
 - Check the kill switch and mode again immediately before submission. A reservation made under an old mode is not permission to send.
 - Provider acceptance is not handset delivery. Record what is known and do not overclaim.
@@ -118,7 +118,7 @@ See `docs/INC-06-REPORT.md`, `docs/INC-07-REPORT.md` and `docs/INC-08-STEP1-REPO
 
 ## Pitfalls and failure scenarios
 
-- **Proposal treated as code:** implementing Step 2 consent attestation or the Twilio path because a plan describes it. Plans and proposals are not authorization.
+- **Proposal treated as code:** implementing an inbound consent webhook, consent ledger or provider activation because a plan or proposal describes it. The merged SMS path is the accepted scope; anything beyond it still needs explicit authorization.
 - **Rule change smuggled in:** altering eligibility, dates, holds or fee logic while adding a channel. INC-06/07/08 require reuse of the accepted decision engine.
 - **Send before reserve:** calling the provider before the `SendLog` reservation creates duplicates under concurrency.
 - **Lock around the provider:** holding the script lock during `MailApp`/`UrlFetchApp` blocks every writer and risks lock timeout.
