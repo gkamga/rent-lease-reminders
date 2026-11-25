@@ -265,7 +265,9 @@ test('TEST dispatch uses only the allowlist and never writes SendLog', () => {
   const request = response.calls[0];
   assert.ok(request.payload.indexOf(encodeURIComponent(TEST_RECIPIENT)) !== -1);
   assert.ok(decodeURIComponent(request.payload).indexOf('TEST MESSAGE - NO ACTION REQUIRED') !== -1);
-  assert.ok(rt.rowsOf('RunLog').some(row => row.job_name === 'SMS_TEST_SEND'));
+  const testRun = rt.rowsOf('RunLog').find(row => row.job_name === 'SMS_TEST_SEND');
+  assert.ok(testRun);
+  assert.ok(String(testRun.error_summary).indexOf('cost_cents=') !== -1);
   assert.ok(rt.rowsOf('AuditLog').some(row => row.action === 'TEST_SMS_SENT'));
 });
 

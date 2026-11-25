@@ -334,6 +334,20 @@ function smsGuardCapReason_(config, item, usage) {
   return '';
 }
 
+/** Respect the configured inter-message pacing between attempts. */
+function smsPace_(config) {
+  var delay = config && isFinite(config.interMessageDelayMs)
+    ? config.interMessageDelayMs : 0;
+  if (delay <= 0) { return; }
+  try {
+    if (typeof Utilities !== 'undefined' && Utilities && typeof Utilities.sleep === 'function') {
+      Utilities.sleep(delay);
+    }
+  } catch (_e) {
+    // Pacing is best effort; it never changes an outcome.
+  }
+}
+
 /** LIVE send-window recheck. TEST has no window and always passes. */
 function smsWithinSendWindow_(config, nowDate) {
   if (!config || !config.window) { return true; }
@@ -645,6 +659,7 @@ function executeSmsPlan_(plan, config, marker, options) {
     smsAuditProviderOutcome_(item.event_key, result,
       isTest ? 'TEST_SMS_PROVIDER_OUTCOME' : 'SMS_PROVIDER_OUTCOME');
     smsUsageAddAttempt_(usage, item, smsCostPerSegmentCents_(config));
+    if (i < plan.items.length - 1) { smsPace_(config); }
 
     if (result.classification === 'OPT_OUT_BLOCKED' && !isTest) {
       var optOut = applySmsOptOutUnderLock_(item.tenant_id,
@@ -1123,7 +1138,8 @@ function runTestSmsDispatchInternal_(runDate, maxSends, confirmation, options) {
     { planned: result.counts.planned, sent: result.counts.accepted,
       held: result.counts.held, failed: result.counts.failed },
     'test_sms=' + result.counts.accepted + '; failed=' + result.counts.failed +
-      '; unknown=' + result.counts.unknown + '; segments=' + result.segments);
+      '; unknown=' + result.counts.unknown + '; segments=' + result.segments +
+      '; cost_cents=' + (result.estimated_cost_cents || 0));
 
   return {
     success: result.counts.failed === 0 && result.counts.unknown === 0,

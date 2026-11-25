@@ -661,6 +661,7 @@ export default [
         validateSmsEventBeforeSend_: 'readonly',
         smsGuardCapReason_: 'readonly',
         smsWithinSendWindow_: 'readonly',
+        smsPace_: 'readonly',
         smsUsageAddAttempt_: 'readonly',
         smsReservationPayload_: 'readonly',
         smsRunIdForItem_: 'readonly',
