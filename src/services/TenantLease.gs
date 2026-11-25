@@ -209,6 +209,44 @@ function duplicateTenantError_(tenantId) {
     'resolve the duplicate before changing it.';
 }
 
+/** Mask an email address or phone number for audit evidence. */
+function maskTenantAuditContact_(channel, value) {
+  var text = String(value === undefined || value === null ? '' : value).trim();
+  if (!text) {return '';}
+  if (channel === 'EMAIL') {
+    var at = text.indexOf('@');
+    if (at === -1) {return '***';}
+    var local = text.slice(0, at);
+    return (local.length <= 2 ? local.slice(0, 1) : local.slice(0, 2)) +
+      '***@' + text.slice(at + 1);
+  }
+  var digits = text.replace(/[^\d]/g, '');
+  return '***' + digits.slice(-4);
+}
+
+/**
+ * Tenant snapshot for AuditLog evidence. AuditLog must never receive a raw
+ * email address, phone number, street address or personal name; it records the
+ * operational state and masked contact values instead.
+ */
+function redactTenantAuditSnapshot_(tenant) {
+  if (!tenant) {return null;}
+  return {
+    tenant_id: String(tenant.tenant_id || ''),
+    property_id: String(tenant.property_id || ''),
+    unit: String(tenant.unit || ''),
+    active: String(tenant.active === undefined || tenant.active === null ? '' : tenant.active),
+    email_allowed: String(tenant.email_allowed === undefined || tenant.email_allowed === null
+      ? '' : tenant.email_allowed),
+    sms_consent: String(tenant.sms_consent === undefined || tenant.sms_consent === null
+      ? '' : tenant.sms_consent),
+    sms_opt_out: String(tenant.sms_opt_out === undefined || tenant.sms_opt_out === null
+      ? '' : tenant.sms_opt_out),
+    email_masked: maskTenantAuditContact_('EMAIL', tenant.email),
+    phone_masked: maskTenantAuditContact_('SMS', tenant.phone_e164),
+  };
+}
+
 /**
  * Save (create or update) a tenant record.
  * @param {Object} data - Tenant data (includes tenant_id for updates, excludes for creation)
@@ -305,9 +343,9 @@ function saveTenant_(data) {
     recordAuditUnderLock_(
       isNew ? 'TENANT_CREATED' : 'TENANT_UPDATED',
       'TENANT', tenantId,
-      before ? JSON.stringify(before) : null,
-      JSON.stringify(after),
-      'Tenant ' + (isNew ? 'created' : 'updated') + ': ' + (data.name || '')
+      before ? JSON.stringify(redactTenantAuditSnapshot_(before)) : null,
+      JSON.stringify(redactTenantAuditSnapshot_(after)),
+      'Tenant ' + (isNew ? 'created' : 'updated')
     );
 
     return {
@@ -637,9 +675,9 @@ function deactivateTenant_(tenantId, reason) {
     }
 
     var tenant = tenants[matching[0]];
-    var before = JSON.stringify(tenant);
+    var before = JSON.stringify(redactTenantAuditSnapshot_(tenant));
     tenant.active = 'False';
-    var after = JSON.stringify(tenant);
+    var after = JSON.stringify(redactTenantAuditSnapshot_(tenant));
     tenants[matching[0]] = tenant;
 
     setRows_('Tenants', tenants);

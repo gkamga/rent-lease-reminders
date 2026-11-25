@@ -91,9 +91,18 @@ function applySmsProviderStatusUnderLock_(eventKey, classified) {
     if (classified.suppression) {
       var tenantId = String(row.tenant_id || '');
       var tenants = getRows_('Tenants') || [];
-      for (var i = 0; i < tenants.length; i++) {
-        if (String(tenants[i].tenant_id || '') !== tenantId) { continue; }
-        var tenant = tenants[i];
+      var indexes = tenantRowIndexes_(tenants, tenantId);
+      if (indexes.length > 1) {
+        // A duplicate tenant_id is a data conflict. Applying the opt-out to
+        // only the first row would leave the duplicate unsuppressed, so record
+        // the conflict for owner review and change neither row.
+        appendAuditEntriesUnderLock_([buildAuditEntry_(
+          'TENANT_SMS_OPT_OUT_CONFLICT', 'TENANT', tenantId, null,
+          JSON.stringify({ status: 'DUPLICATE_TENANT_ID' }),
+          'Provider-confirmed opt-out could not be applied: tenant_id appears more than once'
+        )]);
+      } else if (indexes.length === 1) {
+        var tenant = tenants[indexes[0]];
         if (!consentFlagIsTrue_(tenant.sms_opt_out)) {
           var tenantBefore = smsAuthorizationAuditSnapshot_(tenant);
           tenant.sms_opt_out = 'True';
@@ -105,7 +114,6 @@ function applySmsProviderStatusUnderLock_(eventKey, classified) {
             'Provider-confirmed opt-out detected during status sync'
           )]);
         }
-        break;
       }
     }
 
