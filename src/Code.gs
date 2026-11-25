@@ -118,9 +118,19 @@ function importData(importRows, execute) {
     return result;
   }
 
-  // Execute import
+  // Execution is fail-closed: any validation error blocks the write. Partially
+  // committing an import can drop consent evidence or double-count rent.
   if (preview.errors.length > 0) {
-    // If non-fatal, we still try but report
+    return {
+      phase: 'preview',
+      outcome: 'REJECTED',
+      summary: preview.summary,
+      errors: preview.errors,
+      warnings: preview.warnings,
+      reconciliation: preview.reconciliation,
+      imported: [],
+      safeToProceed: false,
+    };
   }
 
   var importResult = executeImport_(importRows);

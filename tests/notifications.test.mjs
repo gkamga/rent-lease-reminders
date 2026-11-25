@@ -441,6 +441,56 @@ test('UP-12: one tenant cannot alter another tenant decision', () => {
   assert.equal(decisionFor(workflow, 'SMS', 'T-002').reason_code, 'ELIGIBLE');
 });
 
+test('UP-13 / F1: a charge billed under a superseded predecessor keeps the successor notice eligible', () => {
+  const data = syntheticData({
+    Leases: [
+      leaseRow({ lease_id: 'L-001', end_date: '2026-12-31', superseded_by_lease_id: 'L-002' }),
+      leaseRow({ lease_id: 'L-002', start_date: '2026-12-01', end_date: '2027-12-31',
+        superseded_by_lease_id: '' }),
+    ],
+    Charges: [chargeRow({ lease_id: 'L-001', unique_key: 'L-001|2026-12|RENT' })],
+  });
+  const email = decisionFor(preview(data, '2026-11-25').workflows.UPCOMING_RENT, 'EMAIL');
+  assert.equal(email.reason_code, 'ELIGIBLE', 'a billed predecessor must not suppress the successor');
+  assert.equal(email.lease_id, 'L-002');
+  assert.equal(email.amount_snapshot_cents, 150000, 'the billed charge is authoritative');
+  assert.ok(email.warnings.some(warning => warning.type === 'RENT_CHARGE_ON_SUPERSEDED_LEASE'));
+});
+
+test('UP-14 / F1: the tenant-period fallback never merges two charges across leases', () => {
+  const data = syntheticData({
+    Leases: [
+      leaseRow({ lease_id: 'L-001', superseded_by_lease_id: 'L-002' }),
+      leaseRow({ lease_id: 'L-002', start_date: '2026-12-01', end_date: '2027-12-31',
+        superseded_by_lease_id: '' }),
+    ],
+    Charges: [
+      chargeRow({ lease_id: 'L-001', unique_key: 'L-001|2026-12|RENT' }),
+      chargeRow({ charge_id: 'C-00002', lease_id: 'L-003', unique_key: 'L-003|2026-12|RENT' }),
+    ],
+  });
+  assert.equal(decisionFor(preview(data, '2026-11-25').workflows.UPCOMING_RENT, 'EMAIL').reason_code,
+    'DUPLICATE_RENT_CHARGE');
+});
+
+test('UP-15 / F1: a duplicate under another lease is still held when the eligible lease has its own charge', () => {
+  const data = syntheticData({
+    Leases: [
+      leaseRow({ lease_id: 'L-001', superseded_by_lease_id: 'L-002' }),
+      leaseRow({ lease_id: 'L-002', start_date: '2026-12-01', end_date: '2027-12-31',
+        superseded_by_lease_id: '' }),
+    ],
+    Charges: [
+      chargeRow({ lease_id: 'L-001', unique_key: 'L-001|2026-12|RENT' }),
+      chargeRow({ charge_id: 'C-00002', lease_id: 'L-002', unique_key: 'L-002|2026-12|RENT' }),
+    ],
+  });
+  const email = decisionFor(preview(data, '2026-11-25').workflows.UPCOMING_RENT, 'EMAIL');
+  assert.equal(email.reason_code, 'DUPLICATE_RENT_CHARGE',
+    'two tenant-period charges must never produce an inflated, sendable amount');
+  assert.ok(email.warnings.some(warning => warning.type === 'DUPLICATE_RENT_CHARGE'));
+});
+
 // ---------------------------------------------------------------------------
 // Overdue rent
 // ---------------------------------------------------------------------------
@@ -481,6 +531,21 @@ test('OV-09b / PD-07: unreconciled unallocated money neither blocks nor reduces 
   assert.equal(email.reason_code, 'ELIGIBLE');
   assert.equal(email.amount_snapshot_cents, 150000, 'unreconciled money reduces nothing');
   assert.ok(email.warnings.some(warning => warning.type === 'UNRECONCILED_UNAPPLIED_PAYMENT'));
+});
+
+test('OV-09c / F1: a predecessor-billed charge keeps the successor overdue notice eligible', () => {
+  const data = syntheticData({
+    Leases: [
+      leaseRow({ lease_id: 'L-001', end_date: '2026-12-31', superseded_by_lease_id: 'L-002' }),
+      leaseRow({ lease_id: 'L-002', start_date: '2026-12-01', end_date: '2027-12-31',
+        superseded_by_lease_id: '' }),
+    ],
+    Charges: [chargeRow({ lease_id: 'L-001', unique_key: 'L-001|2026-12|RENT' })],
+  });
+  const email = decisionFor(preview(data, '2026-12-06').workflows.OVERDUE_RENT, 'EMAIL');
+  assert.equal(email.reason_code, 'ELIGIBLE', 'a billed predecessor must not suppress the successor');
+  assert.equal(email.amount_snapshot_cents, 150000);
+  assert.ok(email.warnings.some(warning => warning.type === 'RENT_CHARGE_ON_SUPERSEDED_LEASE'));
 });
 
 test('OV-10 / PD-02: a period hold blocks the whole overdue batch', () => {

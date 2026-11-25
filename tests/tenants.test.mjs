@@ -1092,6 +1092,125 @@ test('executeImport_ cannot grant SMS consent, but preserves existing consent an
   assert.equal(byId['T-003'].sms_opt_out, 'True', 'imported opt-out suppression is preserved');
 });
 
+test('executeImport_ retains tenants omitted from the import with their consent', () => {
+  const { context } = setupSmsContext([
+    smsTenant({ tenant_id: 'T-001', sms_consent: 'True', sms_opt_out: 'False' }),
+    smsTenant({ tenant_id: 'T-002', name: 'Tenant Two', sms_consent: 'True', sms_opt_out: 'True' }),
+  ], []);
+
+  const result = context.executeImport_({
+    Tenants: [smsTenant({ tenant_id: 'T-001', sms_consent: 'False' })],
+  });
+  assert.equal(result.errors.length, 0);
+
+  const byId = {};
+  for (const row of context.getRows_('Tenants')) { byId[row.tenant_id] = row; }
+  assert.ok(byId['T-002'], 'a tenant omitted from the import must not be deleted');
+  assert.equal(byId['T-002'].sms_consent, 'True');
+  assert.equal(byId['T-002'].sms_opt_out, 'True', 'sticky opt-out survives an unrelated import');
+  assert.equal(byId['T-001'].sms_consent, 'True', 'existing authorization is preserved');
+});
+
+test('executeImport_ never promotes a malformed existing consent value', () => {
+  const { context } = setupSmsContext([
+    smsTenant({ tenant_id: 'T-001', sms_consent: 'TRUE' }),
+    smsTenant({ tenant_id: 'T-002', name: 'Tenant Two', sms_consent: ' true ' }),
+  ], []);
+
+  const result = context.executeImport_({
+    Tenants: [
+      smsTenant({ tenant_id: 'T-001', sms_consent: 'False' }),
+      smsTenant({ tenant_id: 'T-002', name: 'Tenant Two', sms_consent: 'False' }),
+    ],
+  });
+  assert.equal(result.errors.length, 0);
+
+  const byId = {};
+  for (const row of context.getRows_('Tenants')) { byId[row.tenant_id] = row; }
+  assert.equal(byId['T-001'].sms_consent, 'TRUE', 'a malformed value is preserved verbatim');
+  assert.equal(byId['T-002'].sms_consent, ' true ', 'a malformed value is preserved verbatim');
+  assert.equal(context.getTenant_('T-001').sms_consent, false,
+    'a malformed value is not SMS authorization');
+});
+
+test('executeImport_ aborts instead of revoking consent when the tenant read fails', () => {
+  const { context } = setupSmsContext([
+    smsTenant({ tenant_id: 'T-001', sms_consent: 'True' }),
+  ], []);
+
+  const originalGetRows = context.getRows_;
+  context.getRows_ = (tabName) => {
+    if (tabName === 'Tenants') { throw new Error('transient read failure'); }
+    return originalGetRows(tabName);
+  };
+  let result;
+  try {
+    result = context.executeImport_({
+      Tenants: [smsTenant({ tenant_id: 'T-001', sms_consent: 'False' })],
+    });
+  } finally {
+    context.getRows_ = originalGetRows;
+  }
+
+  assert.ok(result.errors.length > 0, 'the import reports the failed read');
+  assert.equal(context.getRows_('Tenants')[0].sms_consent, 'True',
+    'stored authorization is untouched');
+});
+
+test('importData refuses to execute when preview validation fails', () => {
+  const { context } = setupSmsContext([smsTenant({ tenant_id: 'T-001' })], []);
+
+  const result = context.importData({
+    Tenants: [
+      smsTenant({ tenant_id: 'T-001', name: 'First' }),
+      smsTenant({ tenant_id: 'T-001', name: 'Duplicate' }),
+    ],
+  }, true);
+
+  assert.equal(result.outcome, 'REJECTED');
+  assert.equal(result.imported.length, 0);
+  assert.equal(result.safeToProceed, false);
+  assert.equal(context.getRows_('Tenants').length, 1, 'a rejected import must not write');
+});
+
+test('authorizeTenantSms_ fails closed on duplicate tenant rows', () => {
+  const duplicate = smsTenant({ tenant_id: 'T-001', sms_consent: 'False' });
+  const { context } = setupSmsContext([duplicate, Object.assign({}, duplicate)], [smsLease()]);
+
+  const result = context.authorizeTenantSms_(smsRequest());
+  assert.equal(result.success, false);
+  assert.ok(result.errors.some(error => /appears more than once/.test(error)));
+  assert.equal(context.getRows_('Tenants').filter(row => row.tenant_id === 'T-001').length, 2,
+    'a refused mutation must not rewrite either duplicate');
+});
+
+test('bulk authorization and disable fail closed on duplicate tenant rows', () => {
+  const duplicate = smsTenant({ tenant_id: 'T-001', sms_consent: 'True' });
+  const { context } = setupSmsContext([duplicate, Object.assign({}, duplicate)], [smsLease()]);
+
+  const bulk = context.authorizeTenantsSms_({
+    confirmed: true,
+    tenants: [{ tenant_id: 'T-001', lease_id: 'L-001', initials: 'AB' }],
+  });
+  assert.equal(bulk.success, false);
+  assert.ok(bulk.errors.some(error => /appears more than once/.test(error)));
+
+  const disabled = context.disableTenantSms_('T-001', 'test');
+  assert.equal(disabled.success, false);
+  assert.ok(disabled.errors.some(error => /appears more than once/.test(error)));
+});
+
+test('saveTenant_ fails closed when the target tenant_id is duplicated', () => {
+  const duplicate = smsTenant({ tenant_id: 'T-001' });
+  const { context } = setupSmsContext([duplicate, Object.assign({}, duplicate)], []);
+
+  const result = context.saveTenant_({
+    tenant_id: 'T-001', name: 'Renamed', property_id: 'P1', active: 'True',
+  });
+  assert.equal(result.success, false);
+  assert.ok(result.errors.some(error => /appears more than once/.test(error)));
+});
+
 test('deactivateTenant_ sets active to False', () => {
   const ss = new MockSpreadsheet('Test');
   const { context } = createRuntime(ss);
@@ -1122,6 +1241,27 @@ test('deactivateTenant_ returns error for non-existent valid format ID', () => {
   const result = context.deactivateTenant_('T-999', 'test');
   assert.equal(result.success, false);
   assert.ok(result.errors.length > 0);
+});
+
+test('deactivateTenant_ fails closed on duplicate tenant rows', () => {
+  const duplicate = smsTenant({ tenant_id: 'T-001', active: 'True' });
+  const { context } = setupSmsContext([duplicate, Object.assign({}, duplicate)], []);
+
+  const result = context.deactivateTenant_('T-001', 'test');
+  assert.equal(result.success, false);
+  assert.ok(result.errors.some(error => /appears more than once/.test(error)));
+  const rows = context.getRows_('Tenants').filter(row => row.tenant_id === 'T-001');
+  assert.equal(rows.filter(row => String(row.active) === 'True').length, 2,
+    'a refused deactivation must not touch either duplicate');
+});
+
+test('deactivateTenant_ reads and writes under one lock', () => {
+  const { context, lockState } = setupSmsContext([smsTenant({ tenant_id: 'T-001' })], []);
+  trackLockWrites(context, lockState);
+
+  const result = context.deactivateTenant_('T-001', 'test');
+  assert.equal(result.success, true);
+  assert.equal(lockState.writesOutsideLock, 0);
 });
 
 // =====================================================================

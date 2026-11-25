@@ -189,6 +189,27 @@ function listProperties_() {
 }
 
 /**
+ * Every row index for one tenant_id.
+ *
+ * A tenant_id is a primary key. More than one matching row is a data conflict:
+ * updating only the first match would leave a divergent duplicate that can
+ * still be selected for SMS authorization. Callers fail closed instead.
+ */
+function tenantRowIndexes_(tenants, tenantId) {
+  var indexes = [];
+  var target = String(tenantId);
+  for (var i = 0; i < (tenants || []).length; i++) {
+    if (String(tenants[i].tenant_id || '') === target) {indexes.push(i);}
+  }
+  return indexes;
+}
+
+function duplicateTenantError_(tenantId) {
+  return 'Tenant ' + tenantId + ' appears more than once in the Tenants tab; ' +
+    'resolve the duplicate before changing it.';
+}
+
+/**
  * Save (create or update) a tenant record.
  * @param {Object} data - Tenant data (includes tenant_id for updates, excludes for creation)
  * @returns {Object} { success: boolean, tenant_id: string, errors: string[], warnings: string[] }
@@ -214,12 +235,14 @@ function saveTenant_(data) {
     var isNew = false;
     var tenantId = data.tenant_id;
     if (tenantId && isValidId_('tenant_id', tenantId)) {
-      for (var i = 0; i < tenants.length; i++) {
-        if (tenants[i].tenant_id === tenantId) {
-          existingIndex = i;
-          break;
-        }
+      var matching = tenantRowIndexes_(tenants, tenantId);
+      if (matching.length > 1) {
+        return {
+          success: false, errors: [duplicateTenantError_(tenantId)],
+          warnings: validation.warnings, tenant_id: tenantId,
+        };
       }
+      if (matching.length === 1) {existingIndex = matching[0];}
     }
 
     if (existingIndex === -1) {
@@ -332,13 +355,14 @@ function authorizeTenantSms_(request) {
     var allData = exportAllTabRows_();
     var tenants = allData.Tenants || [];
     var leases = allData.Leases || [];
-    var index = -1;
-    for (var i = 0; i < tenants.length; i++) {
-      if (tenants[i].tenant_id === tenantId) {
-        index = i;
-        break;
-      }
+    var matching = tenantRowIndexes_(tenants, tenantId);
+    if (matching.length > 1) {
+      return {
+        success: false, changed: false, tenant_id: tenantId,
+        errors: ['SMS authorization: ' + duplicateTenantError_(tenantId)], warnings: [],
+      };
     }
+    var index = matching.length === 1 ? matching[0] : -1;
     if (index === -1) {
       return {
         success: false, changed: false, tenant_id: tenantId,
@@ -416,8 +440,14 @@ function authorizeTenantsSms_(request) {
     var leases = allData.Leases || [];
 
     var tenantIndex = {};
+    var duplicateIds = {};
     for (var i = 0; i < tenants.length; i++) {
-      tenantIndex[tenants[i].tenant_id] = i;
+      var rowId = tenants[i].tenant_id;
+      if (Object.prototype.hasOwnProperty.call(tenantIndex, rowId)) {
+        duplicateIds[rowId] = true;
+      } else {
+        tenantIndex[rowId] = i;
+      }
     }
 
     var seen = {};
@@ -438,6 +468,10 @@ function authorizeTenantsSms_(request) {
       }
       seen[tenantId] = true;
 
+      if (duplicateIds[tenantId]) {
+        errors.push('SMS authorization: ' + duplicateTenantError_(tenantId));
+        continue;
+      }
       var index = tenantIndex[tenantId];
       if (index === undefined) {
         errors.push('SMS authorization: tenant ' + tenantId + ' not found.');
@@ -536,13 +570,14 @@ function disableTenantSms_(tenantId, reason) {
   return withLock_(function () {
     var allData = exportAllTabRows_();
     var tenants = allData.Tenants || [];
-    var index = -1;
-    for (var i = 0; i < tenants.length; i++) {
-      if (tenants[i].tenant_id === tenantId) {
-        index = i;
-        break;
-      }
+    var matching = tenantRowIndexes_(tenants, tenantId);
+    if (matching.length > 1) {
+      return {
+        success: false, changed: false,
+        errors: ['SMS authorization: ' + duplicateTenantError_(tenantId)],
+      };
     }
+    var index = matching.length === 1 ? matching[0] : -1;
     if (index === -1) {
       return {
         success: false, changed: false,
@@ -585,32 +620,34 @@ function deactivateTenant_(tenantId, reason) {
     throw new Error('Invalid tenant_id format: ' + tenantId);
   }
 
-  var allData = exportAllTabRows_();
-  var tenants = allData.Tenants || [];
-  var found = false;
-
-  for (var i = 0; i < tenants.length; i++) {
-    if (tenants[i].tenant_id === tenantId) {
-      var before = JSON.stringify(tenants[i]);
-      tenants[i].active = 'False';
-      var after = JSON.stringify(tenants[i]);
-
-      withLock_(function () {
-        setRows_('Tenants', tenants);
-        recordAuditUnderLock_('TENANT_DEACTIVATED', 'TENANT', tenantId, before, after,
-          reason || 'Tenant deactivated');
-      });
-
-      found = true;
-      break;
+  // Read, validate and write under one lock. A snapshot read before the lock
+  // can overwrite a concurrent consent or opt-out change when it is written
+  // back, and a duplicate tenant_id must be resolved before either row is
+  // edited.
+  return withLock_(function () {
+    // exportAllTabRows_ tolerates a workbook without a Tenants tab, which is
+    // still reported as "tenant not found" rather than an exception.
+    var tenants = exportAllTabRows_().Tenants || [];
+    var matching = tenantRowIndexes_(tenants, tenantId);
+    if (matching.length > 1) {
+      return { success: false, errors: [duplicateTenantError_(tenantId)] };
     }
-  }
+    if (matching.length === 0) {
+      return { success: false, errors: ['Tenant ' + tenantId + ' not found.'] };
+    }
 
-  if (!found) {
-    return { success: false, errors: ['Tenant ' + tenantId + ' not found.'] };
-  }
+    var tenant = tenants[matching[0]];
+    var before = JSON.stringify(tenant);
+    tenant.active = 'False';
+    var after = JSON.stringify(tenant);
+    tenants[matching[0]] = tenant;
 
-  return { success: true, errors: [] };
+    setRows_('Tenants', tenants);
+    recordAuditUnderLock_('TENANT_DEACTIVATED', 'TENANT', tenantId, before, after,
+      reason || 'Tenant deactivated');
+
+    return { success: true, errors: [] };
+  });
 }
 
 // =====================================================================

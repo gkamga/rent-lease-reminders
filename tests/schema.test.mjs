@@ -545,6 +545,56 @@ test('import preview rejects duplicate IDs', () => {
   assert.equal(preview.errors[0].type, 'duplicate_ids');
 });
 
+test('import preview rejects two POSTED rent charges for one tenant-period across leases', () => {
+  const { context } = createInc01Runtime();
+  const cols = context.TAB_SCHEMAS_.Charges.columns;
+  function charge(overrides) {
+    const row = {};
+    for (let c = 0; c < cols.length; c++) { row[cols[c]] = ''; }
+    return Object.assign(row, {
+      charge_id: 'C-00001', lease_id: 'L-001', tenant_id: 'T-001', rent_period: '2026-12',
+      category: 'RENT', amount_cents: '150000', due_date: '2026-12-01', policy_id: '',
+      status: 'POSTED', created_at: '2026-11-01T10:00:00-05:00',
+      created_by: 'owner@foundation.test', unique_key: 'L-001|2026-12|RENT', note: '',
+    }, overrides || {});
+  }
+
+  const preview = context.buildImportPreview_({
+    Charges: [
+      charge({}),
+      charge({ charge_id: 'C-00002', lease_id: 'L-002', unique_key: 'L-002|2026-12|RENT' }),
+    ],
+  });
+  assert.equal(preview.summary.Charges.status, 'ERROR');
+  assert.ok(preview.errors.some(error => error.type === 'duplicate_tenant_period_rent'));
+});
+
+test('import preview allows a rent charge and a late fee for the same tenant-period', () => {
+  const { context } = createInc01Runtime();
+  const cols = context.TAB_SCHEMAS_.Charges.columns;
+  function charge(overrides) {
+    const row = {};
+    for (let c = 0; c < cols.length; c++) { row[cols[c]] = ''; }
+    return Object.assign(row, {
+      charge_id: 'C-00001', lease_id: 'L-001', tenant_id: 'T-001', rent_period: '2026-12',
+      category: 'RENT', amount_cents: '150000', due_date: '2026-12-01', policy_id: '',
+      status: 'POSTED', created_at: '2026-11-01T10:00:00-05:00',
+      created_by: 'owner@foundation.test', unique_key: 'L-001|2026-12|RENT', note: '',
+    }, overrides || {});
+  }
+
+  const preview = context.buildImportPreview_({
+    Charges: [
+      charge({}),
+      charge({ charge_id: 'C-00002', category: 'LATE_FEE', amount_cents: '5000',
+        policy_id: 'FP-FIX50', status: 'POSTED',
+        unique_key: 'L-001|2026-12|FP-FIX50|LATE_FEE' }),
+    ],
+  });
+  assert.equal(preview.summary.Charges.status, 'READY');
+  assert.equal(preview.errors.length, 0);
+});
+
 test('import preview rejects missing required fields', () => {
   const { context } = createInc01Runtime();
   const rows = [{ tenant_id: 'T-999' }]; // missing name, property_id, active

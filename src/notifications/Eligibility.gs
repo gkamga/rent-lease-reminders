@@ -79,6 +79,48 @@ function postedRentChargesForLeasePeriod_(charges, leaseId, period) {
   return rows;
 }
 
+/**
+ * Every POSTED RENT charge for a tenant-period, regardless of lease. Rent is
+ * billed once per tenant-period: when a superseded predecessor holds the
+ * charge and the eligible successor holds none, the notice must still see the
+ * one authoritative charge instead of suppressing the reminder (F1).
+ */
+function postedRentChargesForTenantPeriod_(charges, tenantId, period) {
+  var rows = [];
+  for (var i = 0; i < (charges || []).length; i++) {
+    var charge = charges[i];
+    if (charge.category !== 'RENT') {continue;}
+    if (charge.status !== CHARGE_STATUS_POSTED_) {continue;}
+    if (charge.tenant_id !== tenantId || charge.rent_period !== period) {continue;}
+    rows.push(charge);
+  }
+  return rows;
+}
+
+/**
+ * Resolve the authoritative POSTED rent charge(s) for a decision.
+ *
+ * The eligible lease's own charge wins. Only when it has none does the search
+ * widen to the whole tenant-period, so a billed predecessor never suppresses a
+ * notice for its accepted successor. The fallback never merges charges across
+ * leases; more than one tenant-period charge is still a duplicate conflict.
+ */
+function resolvePeriodRentCharges_(charges, tenantId, lease, period) {
+  // Always look at the whole tenant-period first so a legacy duplicate under a
+  // different lease is surfaced even when the eligible lease has its own
+  // charge. A single charge is authoritative; the billed lease may differ from
+  // the eligible one after a supersession.
+  var tenantCharges = postedRentChargesForTenantPeriod_(charges, tenantId, period);
+  if (tenantCharges.length > 1) {
+    return { posted: tenantCharges, crossLease: true };
+  }
+  if (tenantCharges.length === 1) {
+    var ownLease = !!lease && tenantCharges[0].lease_id === lease.lease_id;
+    return { posted: tenantCharges, crossLease: !ownLease };
+  }
+  return { posted: [], crossLease: false };
+}
+
 /** Per-channel contact/consent eligibility. Channels are independent. */
 function tenantChannelEligibility_(tenant, channel) {
   if (channel === 'EMAIL') {
@@ -565,11 +607,14 @@ function buildUpcomingRentWorkflow_(context, runDate) {
 
     var amountCents = 0;
     var dueDate = '';
-    var posted = lease ? postedRentChargesForLeasePeriod_(
-      context.data.Charges || [], lease.lease_id, period
-    ) : [];
+    var resolved = { posted: [], crossLease: false };
+    var posted = resolved.posted;
 
     if (reasonCode === 'ELIGIBLE') {
+      resolved = resolvePeriodRentCharges_(
+        context.data.Charges || [], tenant.tenant_id, lease, period
+      );
+      posted = resolved.posted;
       if (posted.length === 0) {
         reasonCode = 'NO_NEXT_RENT_CHARGE';
         reasonDetail = 'No POSTED rent charge exists for ' + period + '.';
@@ -577,10 +622,19 @@ function buildUpcomingRentWorkflow_(context, runDate) {
         reasonCode = 'DUPLICATE_RENT_CHARGE';
         reasonDetail = 'More than one POSTED rent charge exists for ' + period + '.';
         warningsForTenant.push({
-          type: 'DUPLICATE_RENT_CHARGE', lease_id: lease.lease_id,
+          type: 'DUPLICATE_RENT_CHARGE', lease_id: lease ? lease.lease_id : '',
           charge_ids: posted.map(function (item) { return item.charge_id; }),
         });
       }
+    }
+
+    if (resolved.crossLease && posted.length > 0) {
+      warningsForTenant.push({
+        type: 'RENT_CHARGE_ON_SUPERSEDED_LEASE',
+        detail: 'The POSTED rent charge for ' + period + ' is billed under lease ' +
+          posted[0].lease_id + ', not the eligible lease ' +
+          (lease ? lease.lease_id : '') + '; the billed charge is authoritative.',
+      });
     }
 
     if (posted.length === 1) {
@@ -711,11 +765,14 @@ function buildOverdueRentWorkflow_(context, runDate) {
     var amountCents = 0;
     var breakdown = { unpaid_rent_cents: 0, unpaid_fee_cents: 0, prior_balance_cents: 0 };
     var dueDate = '';
-    var posted = lease ? postedRentChargesForLeasePeriod_(
-      context.data.Charges || [], lease.lease_id, period
-    ) : [];
+    var resolved = { posted: [], crossLease: false };
+    var posted = resolved.posted;
 
     if (reasonCode === 'ELIGIBLE') {
+      resolved = resolvePeriodRentCharges_(
+        context.data.Charges || [], tenant.tenant_id, lease, period
+      );
+      posted = resolved.posted;
       if (posted.length === 0) {
         reasonCode = 'NO_CURRENT_RENT_CHARGE';
         reasonDetail = 'No POSTED rent charge exists for ' + period + '.';
@@ -723,10 +780,19 @@ function buildOverdueRentWorkflow_(context, runDate) {
         reasonCode = 'DUPLICATE_RENT_CHARGE';
         reasonDetail = 'More than one POSTED rent charge exists for ' + period + '.';
         warningsForTenant.push({
-          type: 'DUPLICATE_RENT_CHARGE', lease_id: lease.lease_id,
+          type: 'DUPLICATE_RENT_CHARGE', lease_id: lease ? lease.lease_id : '',
           charge_ids: posted.map(function (item) { return item.charge_id; }),
         });
       }
+    }
+
+    if (resolved.crossLease && posted.length > 0) {
+      warningsForTenant.push({
+        type: 'RENT_CHARGE_ON_SUPERSEDED_LEASE',
+        detail: 'The POSTED rent charge for ' + period + ' is billed under lease ' +
+          posted[0].lease_id + ', not the eligible lease ' +
+          (lease ? lease.lease_id : '') + '; the billed charge is authoritative.',
+      });
     }
 
     if (posted.length === 1) {

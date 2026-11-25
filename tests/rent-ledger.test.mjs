@@ -509,6 +509,62 @@ test('a successor covering an already-billed month does not duplicate the tenant
     'a skipped generation must not invalidate readiness');
 });
 
+test('F2: an EXPIRED successor does not suppress billing for the predecessor', () => {
+  const tenants = [tenantRow()];
+  const leases = [
+    leaseRow({ lease_id: 'L-001', start_date: '2026-01-01', end_date: '2026-12-31',
+      superseded_by_lease_id: 'L-002' }),
+    leaseRow({ lease_id: 'L-002', start_date: '2026-12-01', end_date: '2026-12-31',
+      status: 'EXPIRED', superseded_by_lease_id: '' }),
+  ];
+  const { context } = setupMinimal({ tenants, leases, charges: [] });
+
+  const generated = context.generateRentCharges_('2026-12');
+  assert.equal(generated.success, true);
+  assert.equal(generated.created, 1,
+    'a non-billable successor must not leave the period unbilled');
+  const charges = readTab(context, 'Charges');
+  assert.equal(charges.length, 1);
+  assert.equal(charges[0].lease_id, 'L-001');
+});
+
+test('F2: a predecessor is never billed twice when the expired successor already holds the charge', () => {
+  const tenants = [tenantRow()];
+  const leases = [
+    leaseRow({ lease_id: 'L-001', start_date: '2026-01-01', end_date: '2026-12-31',
+      superseded_by_lease_id: 'L-002' }),
+    leaseRow({ lease_id: 'L-002', start_date: '2026-12-01', end_date: '2026-12-31',
+      status: 'EXPIRED', superseded_by_lease_id: '' }),
+  ];
+  const charges = [
+    chargeRow({ lease_id: 'L-002', unique_key: 'L-002|2026-12|RENT' }),
+  ];
+  const { context } = setupMinimal({ tenants, leases, charges });
+
+  const generated = context.generateRentCharges_('2026-12');
+  assert.equal(generated.success, true);
+  assert.equal(generated.created, 0, 'the tenant-period is already billed');
+  assert.ok(generated.skippedDetails.some(
+    skipped => skipped.reason === 'TENANT_PERIOD_ALREADY_BILLED'
+  ));
+  assert.equal(readTab(context, 'Charges').length, 1);
+});
+
+test('a billable successor still displaces its predecessor', () => {
+  const tenants = [tenantRow()];
+  const leases = [
+    leaseRow({ lease_id: 'L-001', start_date: '2026-01-01', end_date: '2026-12-31',
+      superseded_by_lease_id: 'L-002' }),
+    leaseRow({ lease_id: 'L-002', start_date: '2026-12-01', end_date: '2027-12-31',
+      status: 'ACTIVE', superseded_by_lease_id: '' }),
+  ];
+  const { context } = setupMinimal({ tenants, leases, charges: [] });
+
+  const generated = context.generateRentCharges_('2026-12');
+  assert.equal(generated.created, 1);
+  assert.equal(readTab(context, 'Charges')[0].lease_id, 'L-002');
+});
+
 test('generated charges preserve historical rent when the lease amount changes', () => {
   const {context} = setupMinimal({charges: []});
   const january = context.generateRentCharges_('2027-01');

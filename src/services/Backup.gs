@@ -152,44 +152,115 @@ function verifyBackup_(backupFileId, expectedTabs) {
 }
 
 /**
+ * Reconcile SMS authorization after a restore.
+ *
+ * A backup is historical evidence, not a fresh authorization. A restored row
+ * therefore keeps consent only if it was already recorded for that tenant
+ * before the restore; an opt-out is sticky across the backup and the current
+ * state. A tenant that did not exist before is restored unauthorized.
+ */
+function reconcileRestoredTenantConsent_(restoredRows, priorById) {
+  priorById = priorById || {};
+  var rows = [];
+  for (var i = 0; i < (restoredRows || []).length; i++) {
+    var row = {};
+    var source = restoredRows[i] || {};
+    for (var key in source) {
+      if (Object.prototype.hasOwnProperty.call(source, key)) {
+        row[key] = source[key];
+      }
+    }
+    var prior = priorById[String(row.tenant_id || '')];
+    if (prior) {
+      // Preserve the prior value verbatim. A malformed 'TRUE' is not consent
+      // to the notification engine and must not be canonicalized into it.
+      row.sms_consent = prior.sms_consent !== undefined && prior.sms_consent !== null
+        ? prior.sms_consent : 'False';
+      row.sms_opt_out = (consentFlagIsTrue_(prior.sms_opt_out) ||
+        consentFlagIsTrue_(source.sms_opt_out)) ? 'True' : 'False';
+    } else {
+      row.sms_consent = 'False';
+      row.sms_opt_out = consentFlagIsTrue_(source.sms_opt_out) ? 'True' : 'False';
+    }
+    rows.push(row);
+  }
+  return rows;
+}
+
+/**
  * Restore a backup workbook by copying its sheets into the current workbook.
  * Returns { restoredSheets: string[], errors: string[] }.
  * WARNING: This is a destructive operation. Requires explicit confirmation.
+ *
+ * The copy happens before any sheet is deleted, so a failed copy cannot leave
+ * the workbook without its previous data. SMS authorization is reconciled
+ * afterwards so a backup never grants consent or clears a sticky opt-out.
  */
 function restoreFromBackup_(backupFileId, overwriteExisting) {
-  var errors = [];
-  var restoredSheets = [];
+  return withLock_(function () {
+    var errors = [];
+    var restoredSheets = [];
 
-  try {
-    var backupSs = SpreadsheetApp.openById(backupFileId);
-  } catch (e) {
-    return { restoredSheets: [], errors: ['Cannot open backup file: ' + e.message] };
-  }
-
-  var targetSs = getWorkbook_();
-  var backupSheets = backupSs.getSheets();
-
-  for (var i = 0; i < backupSheets.length; i++) {
-    var sheetName = backupSheets[i].getName();
-    if (overwriteExisting) {
-      var existing = targetSs.getSheetByName(sheetName);
-      if (existing) {
-        targetSs.deleteSheet(existing);
-      }
-    }
     try {
-      backupSheets[i].copyTo(targetSs);
-      var newSheet = targetSs.getSheetByName('Copy of ' + sheetName);
-      if (newSheet) {
-        newSheet.setName(sheetName);
-      }
-      restoredSheets.push(sheetName);
-    } catch (e2) {
-      errors.push('Failed to restore sheet "' + sheetName + '": ' + e2.message);
+      var backupSs = SpreadsheetApp.openById(backupFileId);
+    } catch (e) {
+      return { restoredSheets: [], errors: ['Cannot open backup file: ' + e.message] };
     }
-  }
 
-  return { restoredSheets: restoredSheets, errors: errors };
+    var targetSs = getWorkbook_();
+
+    var priorById = {};
+    try {
+      var priorTenants = getRows_('Tenants') || [];
+      for (var p = 0; p < priorTenants.length; p++) {
+        priorById[String(priorTenants[p].tenant_id || '')] = priorTenants[p];
+      }
+    } catch (_priorError) {
+      priorById = {};
+    }
+
+    var backupSheets = backupSs.getSheets();
+
+    for (var i = 0; i < backupSheets.length; i++) {
+      var sheetName = backupSheets[i].getName();
+      try {
+        // Copy first; only remove the previous sheet after the copy succeeds.
+        var copied = backupSheets[i].copyTo(targetSs);
+        var newSheet = copied || targetSs.getSheetByName('Copy of ' + sheetName);
+        var existing = targetSs.getSheetByName(sheetName);
+        if (existing && existing !== newSheet) {
+          if (!overwriteExisting) {
+            errors.push('Sheet "' + sheetName + '" already exists; restore skipped.');
+            if (newSheet && typeof targetSs.deleteSheet === 'function') {
+              targetSs.deleteSheet(newSheet);
+            }
+            continue;
+          }
+          targetSs.deleteSheet(existing);
+        }
+        if (newSheet) {
+          newSheet.setName(sheetName);
+        }
+        restoredSheets.push(sheetName);
+      } catch (e2) {
+        errors.push('Failed to restore sheet "' + sheetName + '": ' + e2.message);
+        continue;
+      }
+
+      // Reconcile consent immediately after the Tenants sheet lands. It must
+      // not depend on later sheets copying successfully, or a failure on an
+      // unrelated tab would leave the backup's raw consent flags in place.
+      if (sheetName === 'Tenants') {
+        try {
+          setRows_('Tenants', reconcileRestoredTenantConsent_(getRows_('Tenants'), priorById));
+        } catch (e3) {
+          errors.push('Failed to reconcile restored SMS consent: ' + e3.message);
+        }
+      }
+    }
+
+    return { restoredSheets: restoredSheets, errors: errors };
+  });
 }
 
 // ---- Backup metadata ----
