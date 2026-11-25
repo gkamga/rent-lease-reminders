@@ -390,6 +390,14 @@ function disableTenantSms(tenantId, reason) {
 }
 
 /**
+ * Owner-only, DEV/TEST-only SMS test dispatch to the allowlisted recipients.
+ * It never writes SendLog and never contacts a tenant phone.
+ */
+function runTestSmsDispatch(runDate, maxSends, confirmation) {
+  return runTestSmsDispatch_(runDate, maxSends, confirmation);
+}
+
+/**
  * List leases with optional filters.
  */
 function listLeases(filters) {
