@@ -34,7 +34,8 @@ test('both isolated clasp targets upload only the application source', () => {
       'src/notifications/Dispatcher.gs', 'src/notifications/TriggerInstaller.gs',
       'src/notifications/EmailSettings.gs', 'src/notifications/EmailAdapter.gs',
       'src/notifications/EmailPlanner.gs', 'src/notifications/EmailDispatcher.gs',
-      'src/notifications/EmailTesting.gs',
+      'src/notifications/EmailTesting.gs', 'src/notifications/SmsTemplates.gs',
+      'src/notifications/SmsPlanner.gs',
       'src/ui/Index.html',
     ].sort());
   }
