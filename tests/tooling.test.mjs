@@ -29,7 +29,7 @@ test('both isolated clasp targets upload only the application source', () => {
       'src/services/LateFee.gs', 'src/services/Reconciliation.gs',
       'src/services/Dashboard.gs', 'src/notifications/Calendar.gs',
       'src/notifications/Settings.gs', 'src/notifications/SmsSettings.gs',
-      'src/notifications/Templates.gs',
+      'src/notifications/SmsAdapter.gs', 'src/notifications/Templates.gs',
       'src/notifications/Idempotency.gs', 'src/notifications/Eligibility.gs',
       'src/notifications/Dispatcher.gs', 'src/notifications/TriggerInstaller.gs',
       'src/notifications/EmailSettings.gs', 'src/notifications/EmailAdapter.gs',
@@ -40,19 +40,26 @@ test('both isolated clasp targets upload only the application source', () => {
   }
 });
 
-test('INC-07: MailApp is confined to EmailAdapter.gs and no other provider exists', () => {
+test('INC-07/INC-08: email and SMS providers are confined to their adapter modules', () => {
   for (const path of sourceFiles) {
     const source = readFileSync(`${root}${path}`, 'utf8');
     if (path.endsWith('/EmailAdapter.gs')) {
-      assert.ok(source.includes('MailApp.sendEmail'), 'the adapter is the provider boundary');
+      assert.ok(source.includes('MailApp.sendEmail'), 'the email adapter is the provider boundary');
     } else {
       assert.equal(/\bMailApp\b/.test(source), false,
         `${path} must not reference MailApp`);
     }
-    for (const forbidden of ['GmailApp', 'UrlFetchApp', 'Twilio', 'twilio', 'api.twilio.com']) {
-      assert.equal(source.includes(forbidden), false,
-        `${path} must not reference ${forbidden}`);
+    if (path.endsWith('/SmsAdapter.gs')) {
+      assert.ok(source.includes('UrlFetchApp'), 'the SMS adapter is the transport boundary');
+      assert.ok(source.includes('api.twilio.com'), 'the SMS adapter is the Twilio boundary');
+    } else {
+      for (const forbidden of ['UrlFetchApp', 'Twilio', 'twilio', 'api.twilio.com']) {
+        assert.equal(source.includes(forbidden), false,
+          `${path} must not reference ${forbidden}`);
+      }
     }
+    assert.equal(source.includes('GmailApp'), false,
+      `${path} must not reference GmailApp`);
     assert.equal(/function\s+doPost\b/.test(source), false,
       `${path} must not define a public webhook entry point`);
   }
