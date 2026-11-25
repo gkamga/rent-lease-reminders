@@ -38,6 +38,8 @@ for (const environment of ['DEV', 'PROD']) {
       smsKillSwitch: true,
       smsBrandClass: 'NOT_CONFIGURED',
       smsBrandClassVerified: false,
+      smsRegistrationConfigured: false,
+      smsBalanceConfigured: false,
       smsConsentSync: 'NOT_CONFIGURED',
       smsCaps: {
         maxRecipientsPerRun: 50,
@@ -46,6 +48,7 @@ for (const environment of ['DEV', 'PROD']) {
         maxSegmentsPerDay: 150,
         maxSegmentsPerMonth: 450,
         monthlyBudgetUsd: 15,
+        minBalanceUsd: 5,
       },
     });
     assert.deepEqual(calls.privileged, []);

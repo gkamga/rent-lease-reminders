@@ -113,6 +113,9 @@ function applySmsProviderStatusUnderLock_(eventKey, classified) {
             JSON.stringify(tenantBefore), JSON.stringify(smsAuthorizationAuditSnapshot_(tenant)),
             'Provider-confirmed opt-out detected during status sync'
           )]);
+          recordSmsOwnerAlertUnderLock_('TENANT_OPT_OUT:' + tenantId, {
+            classes: ['OPT_OUT'], tenant_id: tenantId, source: 'status_sync',
+          }, 'Provider-confirmed SMS opt-out requires owner awareness');
         }
       }
     }

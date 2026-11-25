@@ -417,6 +417,9 @@ function applySmsOptOutUnderLock_(tenantId, providerIdMasked, reason) {
       JSON.stringify(before), JSON.stringify(smsAuthorizationAuditSnapshot_(tenant)),
       'Provider-confirmed opt-out (' + (providerIdMasked || 'provider') + '): ' + (reason || 'STOP')
     )]);
+    recordSmsOwnerAlertUnderLock_('TENANT_OPT_OUT:' + id, {
+      classes: ['OPT_OUT'], tenant_id: id, source: 'provider',
+    }, 'Provider-confirmed SMS opt-out requires owner awareness');
     return { success: true, updated: true, errors: [] };
   });
 }
@@ -785,6 +788,44 @@ function executeSmsPlan_(plan, config, marker, options) {
   };
 }
 
+/**
+ * Alert classes that require owner attention for one SMS run. Pure and
+ * provider-free so the decision can be tested directly.
+ */
+function smsOwnerAlertClasses_(result) {
+  var counts = (result && result.counts) || {};
+  var classes = [];
+  if ((counts.failed || 0) > 0) { classes.push('FAILED'); }
+  if ((counts.unknown || 0) > 0) { classes.push('UNKNOWN_REVIEW'); }
+  if ((counts.suppressed_opt_out || 0) > 0) { classes.push('OPT_OUT'); }
+  if (result && result.status && result.status !== 'COMPLETE') {
+    classes.push('STATUS_' + result.status);
+  }
+  return classes;
+}
+
+/**
+ * Write one deduplicated SMS owner-alert evidence row. The caller must hold
+ * the lock. This records evidence for the owner dashboard; it never sends a
+ * message.
+ */
+function recordSmsOwnerAlertUnderLock_(entityId, payload, reason) {
+  var id = String(entityId || '');
+  if (!id) { return { recorded: false, already_recorded: false }; }
+  var audits = getRows_('AuditLog') || [];
+  for (var i = 0; i < audits.length; i++) {
+    if (String(audits[i].action || '') === 'SMS_OWNER_ALERT' &&
+        String(audits[i].entity_id || '') === id) {
+      return { recorded: false, already_recorded: true };
+    }
+  }
+  appendAuditEntriesUnderLock_([buildAuditEntry_(
+    'SMS_OWNER_ALERT', 'SMS_ALERT', id, null, JSON.stringify(payload || {}),
+    reason || 'SMS owner alert'
+  )]);
+  return { recorded: true, already_recorded: false };
+}
+
 function rewriteSmsRunLogsUnderLock_(marker, result, config, nowIso) {
   return withLock_(function () {
     var rows = getRows_('RunLog') || [];
@@ -829,6 +870,20 @@ function rewriteSmsRunLogsUnderLock_(marker, result, config, nowIso) {
       }),
       'SMS dispatch finished with status ' + result.status
     )]);
+
+    var alertClasses = smsOwnerAlertClasses_(result);
+    if (alertClasses.length > 0) {
+      var runKey = Object.keys(runIds).map(function (k) { return runIds[k]; }).join(',');
+      if (!runKey) {
+        runKey = 'SMS_RUN|' + String(result.run_date || '') + '|' + String(result.status || '');
+      }
+      recordSmsOwnerAlertUnderLock_(runKey, {
+        status: result.status,
+        classes: alertClasses,
+        counts: counts,
+        stopped_reason: result.stopped_reason || '',
+      }, 'SMS owner alert: ' + alertClasses.join(', '));
+    }
     return { updated: updated };
   });
 }

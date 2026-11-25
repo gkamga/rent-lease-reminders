@@ -647,6 +647,70 @@ function disableTenantSms_(tenantId, reason) {
 }
 
 /**
+ * Record an owner-verified inbound STOP / opt-out for one tenant.
+ *
+ * This is the manual reconciliation path for a STOP received outside the
+ * provider webhook: owner-controlled, confirmed, locked, audited and
+ * idempotent. The opt-out is sticky and never clears consent or changes the
+ * phone number. Only a masked provider reference is written to evidence.
+ */
+function reconcileSmsStop_(request) {
+  requireOwner_();
+  request = request || {};
+  if (request.confirmed !== true) {
+    return { success: false, changed: false, errors: ['Owner confirmation is required.'] };
+  }
+  var tenantId = String(request.tenant_id || '').trim();
+  if (!isValidId_('tenant_id', tenantId)) {
+    return { success: false, changed: false, errors: ['SMS opt-out: invalid tenant_id format.'] };
+  }
+  var reason = String(request.reason || '').trim();
+  if (!reason) {
+    return {
+      success: false, changed: false,
+      errors: ['A reason is required to record an inbound STOP.'],
+    };
+  }
+  var providerRefMasked = maskTenantAuditContact_('SMS', request.provider_reference);
+
+  return withLock_(function () {
+    var tenants = exportAllTabRows_().Tenants || [];
+    var indexes = tenantRowIndexes_(tenants, tenantId);
+    if (indexes.length > 1) {
+      return { success: false, changed: false, errors: [duplicateTenantError_(tenantId)] };
+    }
+    if (indexes.length === 0) {
+      return {
+        success: false, changed: false,
+        errors: ['SMS opt-out: tenant ' + tenantId + ' not found.'],
+      };
+    }
+
+    var tenant = tenants[indexes[0]];
+    if (consentFlagIsTrue_(tenant.sms_opt_out)) {
+      return {
+        success: true, changed: false, already_opted_out: true,
+        tenant_id: tenantId, errors: [],
+      };
+    }
+
+    var before = smsAuthorizationAuditSnapshot_(tenant);
+    tenant.sms_opt_out = 'True';
+    tenant.updated_at = new Date().toISOString();
+    tenants[indexes[0]] = tenant;
+    setRows_('Tenants', tenants);
+    recordAuditUnderLock_(
+      'TENANT_SMS_OPT_OUT_OWNER_RECONCILED', 'TENANT', tenantId,
+      JSON.stringify(before), JSON.stringify(smsAuthorizationAuditSnapshot_(tenant)),
+      'Owner-recorded inbound STOP' + (providerRefMasked ? ' (' + providerRefMasked + ')' : '') +
+        ': ' + reason
+    );
+
+    return { success: true, changed: true, tenant_id: tenantId, errors: [] };
+  });
+}
+
+/**
  * Deactivate a tenant (set active = False).
  * @param {string} tenantId
  * @param {string} reason - Optional reason

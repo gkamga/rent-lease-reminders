@@ -988,8 +988,10 @@ function buildNotificationPreview_(data, runDate, options) {
     };
   }
 
+  var settingsNow = options.nowIso ? new Date(options.nowIso) : new Date();
+  if (!isFinite(settingsNow.getTime())) { settingsNow = new Date(); }
   var settings = buildNotificationSettingsForMode_(
-    data.Settings || [], options.scriptProperties || {}, data.Tenants || []
+    data.Settings || [], options.scriptProperties || {}, data.Tenants || [], settingsNow
   );
   if (!settings.ok) {
     return {

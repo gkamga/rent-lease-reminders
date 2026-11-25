@@ -609,10 +609,17 @@ function buildEmailDeliverySettings_(settingsRows, scriptProperties, now, option
  * mode is configured the email-aware validator owns the decision so INC-06's
  * dry-run evidence and the 300-decision oracle stay identical.
  */
-function buildNotificationSettingsForMode_(settingsRows, scriptProperties, tenantRows) {
+function buildNotificationSettingsForMode_(settingsRows, scriptProperties, tenantRows, now) {
   var properties = scriptProperties || {};
   var emailMode = resolveEmailMode_(properties);
   var smsMode = resolveSmsMode_(properties);
+  // Time-sensitive gates (send window, balance freshness) must validate against
+  // the run's injected clock, not the wall clock, so a dry-run or scheduled run
+  // is deterministic and reproducible.
+  var validationNow = isSmsDateLike_(now) ? new Date(now.getTime()) : new Date(now);
+  if (!isFinite(validationNow.getTime())) {
+    validationNow = new Date();
+  }
 
   // Both channels unconfigured: the accepted INC-06 validator is authoritative
   // and the 300-decision oracle stays byte-identical.
@@ -637,7 +644,7 @@ function buildNotificationSettingsForMode_(settingsRows, scriptProperties, tenan
   var ok = true;
 
   if (emailMode !== EMAIL_MODE_DISABLED_) {
-    var emailConfig = buildEmailDeliverySettings_(settingsRows || [], properties, new Date(),
+    var emailConfig = buildEmailDeliverySettings_(settingsRows || [], properties, validationNow,
       { tenantRows: tenantRows || [] });
     if (!emailConfig.ok) {
       ok = false;
@@ -659,7 +666,7 @@ function buildNotificationSettingsForMode_(settingsRows, scriptProperties, tenan
   }
 
   if (smsMode !== SMS_MODE_DISABLED_) {
-    var smsConfig = buildSmsDeliverySettings_(settingsRows || [], properties, new Date(),
+    var smsConfig = buildSmsDeliverySettings_(settingsRows || [], properties, validationNow,
       { tenantRows: tenantRows || [] });
     if (!smsConfig.ok) {
       ok = false;
