@@ -334,6 +334,14 @@ function smsGuardCapReason_(config, item, usage) {
   return '';
 }
 
+/** LIVE send-window recheck. TEST has no window and always passes. */
+function smsWithinSendWindow_(config, nowDate) {
+  if (!config || !config.window) { return true; }
+  var minutes = smsLocalClockMinutes_(nowDate, config.timeZone);
+  if (minutes === null) { return false; }
+  return minutes >= config.window.startMinutes && minutes < config.window.endMinutes;
+}
+
 function smsUsageAddAttempt_(usage, item, costPerSegmentCents) {
   var cost = isFinite(costPerSegmentCents) ? costPerSegmentCents : 0;
   usage.dayRecipients += 1;
@@ -532,6 +540,10 @@ function executeSmsPlan_(plan, config, marker, options) {
     if (flags.mode !== config.mode) { stoppedReason = 'SMS_MODE_CHANGED'; break; }
 
     var nowMs = clock();
+    if (!smsWithinSendWindow_(config, new Date(nowMs))) {
+      stoppedReason = 'SMS_OUTSIDE_SEND_WINDOW';
+      break;
+    }
     if (emailTimeBudgetExhausted_(runStartMs, nowMs, config.timeBudgetMs)) {
       stoppedReason = 'TIME_BUDGET_EXHAUSTED';
       break;
@@ -634,7 +646,7 @@ function executeSmsPlan_(plan, config, marker, options) {
       isTest ? 'TEST_SMS_PROVIDER_OUTCOME' : 'SMS_PROVIDER_OUTCOME');
     smsUsageAddAttempt_(usage, item, smsCostPerSegmentCents_(config));
 
-    if (result.classification === 'OPT_OUT_BLOCKED') {
+    if (result.classification === 'OPT_OUT_BLOCKED' && !isTest) {
       var optOut = applySmsOptOutUnderLock_(item.tenant_id,
         smsAdapterMaskSid_(result.provider_id || ''), result.reason_code || 'TWILIO_21610');
       if (optOut.success && optOut.updated) { counts.suppressed_opt_out++; }
@@ -655,7 +667,8 @@ function executeSmsPlan_(plan, config, marker, options) {
           segments: item.segments,
         });
       } else {
-        var testClassification = result.classification === 'FAILED' ? 'FAILED' : 'UNKNOWN_REVIEW';
+        var testClassification = (result.classification === 'FAILED' ||
+          result.classification === 'OPT_OUT_BLOCKED') ? 'FAILED' : 'UNKNOWN_REVIEW';
         if (testClassification === 'FAILED') {
           counts.failed++;
           failedKeys.push(item.event_key);
@@ -1094,6 +1107,16 @@ function runTestSmsDispatchInternal_(runDate, maxSends, confirmation, options) {
     transport: options.transport,
     actor: 'owner',
   });
+
+  if (String(result.status || '').indexOf('BLOCKED_') === 0) {
+    return {
+      success: false,
+      error_code: result.reasonCode || result.stopped_reason || 'SMS_TEST_BLOCKED',
+      errors: ['The TEST dispatch was blocked before any message was accepted.'],
+      counts: result.counts,
+      results: result.exceptions,
+    };
+  }
 
   var runId = recordSmsTestRun_(resolved.date,
     result.counts.failed === 0 && result.counts.unknown === 0 ? 'TEST_SEND_COMPLETE' : 'TEST_SEND_PARTIAL',

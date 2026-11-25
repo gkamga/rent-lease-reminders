@@ -660,6 +660,7 @@ export default [
         sweepStaleSmsAttemptsUnderLock_: 'readonly',
         validateSmsEventBeforeSend_: 'readonly',
         smsGuardCapReason_: 'readonly',
+        smsWithinSendWindow_: 'readonly',
         smsUsageAddAttempt_: 'readonly',
         smsReservationPayload_: 'readonly',
         smsRunIdForItem_: 'readonly',

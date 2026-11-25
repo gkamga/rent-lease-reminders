@@ -320,3 +320,33 @@ test('email and SMS scheduled entries are independent', () => {
   assert.equal(result.sms.status, 'MODE_NOT_LIVE');
   assert.notEqual(result.email, undefined);
 });
+
+test('a TEST 21610 never changes the represented tenant opt-out', () => {
+  const data = workbook('TEST');
+  const rt = createEmailRuntime({ properties: testProperties(), tabs: data, now: NOW });
+  const before = Object.fromEntries(rt.rowsOf('Tenants').map(row => [row.tenant_id, row.sms_opt_out]));
+  const beforeSmsRows = smsRows(rt).length;
+  const response = transportReturning({ code: 21610, message: 'tester opted out' }, 400);
+
+  const result = rt.context.runTestSmsDispatchInternal_('2026-11-25', 3, 'RUN SMS TEST', {
+    snapshot: data, transport: response.transport,
+  });
+
+  assert.equal(result.success, false, JSON.stringify(result));
+  assert.equal(result.counts.failed, 1, JSON.stringify(result));
+  const after = Object.fromEntries(rt.rowsOf('Tenants').map(row => [row.tenant_id, row.sms_opt_out]));
+  assert.deepEqual(after, before, 'the tester is not the tenant');
+  assert.equal(smsRows(rt).length, beforeSmsRows, 'TEST still writes no new SendLog row');
+});
+
+test('the LIVE send-window guard rejects a moment outside the window', () => {
+  const rt = createEmailRuntime({ properties: liveProperties(), tabs: workbook('LIVE'), now: NOW });
+  const config = { window: { startMinutes: 540, endMinutes: 600 }, timeZone: TZ };
+
+  assert.equal(rt.context.smsWithinSendWindow_(config,
+    new Date('2026-11-25T09:30:00-05:00')), true);
+  assert.equal(rt.context.smsWithinSendWindow_(config,
+    new Date('2026-11-25T10:30:00-05:00')), false);
+  assert.equal(rt.context.smsWithinSendWindow_({ window: null },
+    new Date('2026-11-25T23:59:00-05:00')), true);
+});
