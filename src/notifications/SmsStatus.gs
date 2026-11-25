@@ -116,28 +116,49 @@ function applySmsProviderStatusUnderLock_(eventKey, classified) {
   });
 }
 
+/** One fail-closed status-poll refusal. Every refusal is read-only: no
+ * provider request, no SendLog or consent mutation. */
+function smsStatusPollRefusal_(reasonCode, detail, mode) {
+  return {
+    success: false,
+    error_code: String(reasonCode || 'SMS_CONFIG_INVALID'),
+    mode: String(mode === undefined || mode === null ? '' : mode),
+    errors: [detail || reasonCode || 'SMS status polling was refused.'],
+    checked: 0, updated: 0, suppressed: 0, unchanged: 0, results: [],
+  };
+}
+
 /**
  * Poll one bounded batch of ACCEPTED SMS events. One request per event, no
  * retry, no lock held during the request. Owner gate is applied by the caller.
+ *
+ * The complete validated SMS matrix is applied before any candidate is read:
+ * environment/mode pairing, flag consistency, LIVE approvals and the send
+ * window. A refused poll makes no provider request and writes nothing.
  */
 function pollSmsDeliveryStatusInternal_(limit, options) {
   options = options || {};
   var properties = options.properties || readSmsScriptProperties_();
-  var flags = options.safetyFlags || readSmsSafetyFlags_();
-  if (flags.killSwitch) {
-    return { success: false, error_code: 'BLOCKED_KILL_SWITCH',
-      errors: ['The SMS kill switch is active.'],
-      checked: 0, updated: 0, suppressed: 0, unchanged: 0, results: [] };
+  var settingsRows = options.settingsRows;
+  if (!settingsRows && typeof getRows_ === 'function') {
+    settingsRows = getRows_('Settings') || [];
   }
-  if (flags.killSwitchInvalid) {
-    return { success: false, error_code: 'SMS_CONFIG_INVALID',
-      errors: ['SMS_KILL_SWITCH must be true or false.'],
-      checked: 0, updated: 0, suppressed: 0, unchanged: 0, results: [] };
+  var tenantRows = options.tenantRows;
+  if (!tenantRows && typeof getRows_ === 'function') {
+    tenantRows = getRows_('Tenants') || [];
   }
-  if (flags.mode === SMS_MODE_DISABLED_) {
-    return { success: false, error_code: 'SMS_MODE_DISABLED',
-      errors: ['Status polling requires SMS_SEND_MODE TEST or LIVE.'],
-      checked: 0, updated: 0, suppressed: 0, unchanged: 0, results: [] };
+  var now = isSmsDateLike_(options.now) ? new Date(options.now.getTime())
+    : (typeof options.nowMs === 'number' && isFinite(options.nowMs)
+      ? new Date(options.nowMs) : new Date());
+  var config = buildSmsDeliverySettings_(settingsRows || [], properties, now, {
+    tenantRows: tenantRows || [],
+  });
+  if (!config.ok) {
+    return smsStatusPollRefusal_(config.reasonCode, config.detail, config.mode);
+  }
+  if (config.mode === SMS_MODE_DISABLED_) {
+    return smsStatusPollRefusal_('SMS_MODE_DISABLED',
+      'Status polling requires SMS_SEND_MODE TEST or LIVE.', config.mode);
   }
   var adapter = options.adapterConfig
     ? { ok: true, config: options.adapterConfig }

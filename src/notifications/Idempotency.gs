@@ -341,8 +341,11 @@ function applySendLogOwnerTransition_(eventKey, expectedFrom, targetStatus, audi
   });
 }
 
-/** SendLog evidence never carries an unmasked recipient. */
+/** SendLog evidence never carries an unmasked recipient. SMS provider SIDs
+ * are masked here; the full SID stays in the SendLog operational row used for
+ * provider correlation. */
 function redactSendLogRowForEvidence_(row) {
+  var isSms = String(row.channel || '').toUpperCase() === 'SMS';
   return {
     event_key: row.event_key || '',
     run_id: row.run_id || '',
@@ -355,7 +358,7 @@ function redactSendLogRowForEvidence_(row) {
     amount_snapshot_cents: row.amount_snapshot_cents,
     template_version: row.template_version || '',
     status: row.status || '',
-    provider_id: row.provider_id || '',
+    provider_id: isSms ? smsAdapterMaskSid_(row.provider_id) : (row.provider_id || ''),
     error_code: row.error_code || '',
     attempted_at: row.attempted_at || '',
     updated_at: row.updated_at || '',

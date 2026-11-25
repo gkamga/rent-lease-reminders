@@ -693,6 +693,7 @@ export default [
         smsStatusCandidateRows_: 'readonly',
         smsStatusSortKey_: 'readonly',
         applySmsProviderStatusUnderLock_: 'readonly',
+        smsStatusPollRefusal_: 'readonly',
         pollSmsDeliveryStatusInternal_: 'readonly',
         pollSmsDeliveryStatus_: 'readonly',
         smsStatusCounts_: 'readonly',

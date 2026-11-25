@@ -17,6 +17,27 @@ const MESSAGE_SID = 'SM' + 'e'.repeat(32);
 const NOW_MS = new Date('2026-11-25T10:00:00-05:00').getTime();
 const ATTEMPTED = '2026-11-25T09:00:00-05:00';
 
+const SEND_WINDOW = { start: '08:00', end: '18:00' };
+
+function smsSettingsRows(mode = 'LIVE') {
+  const flags = mode === 'DISABLED'
+    ? { SMS_ENABLED: 'false', SMS_LIVE_SEND_ENABLED: 'false', SMS_DRY_RUN_DEFAULT: 'true' }
+    : mode === 'TEST'
+      ? { SMS_ENABLED: 'true', SMS_LIVE_SEND_ENABLED: 'false', SMS_DRY_RUN_DEFAULT: 'true' }
+      : { SMS_ENABLED: 'true', SMS_LIVE_SEND_ENABLED: 'true', SMS_DRY_RUN_DEFAULT: 'false' };
+  return [
+    { key: 'timezone', value: TZ, updated_at: '', updated_by: '' },
+    { key: 'FEE_AUTO_POST_ENABLED', value: 'false', updated_at: '', updated_by: '' },
+    { key: 'REQUIRE_RECONCILIATION_READY', value: 'true', updated_at: '', updated_by: '' },
+    { key: 'OVERDUE_FEE_ONLY_ENABLED', value: 'false', updated_at: '', updated_by: '' },
+    ...Object.keys(flags).map(key => ({
+      key, value: flags[key], updated_at: '', updated_by: '',
+    })),
+  ];
+}
+
+/** A complete, valid LIVE SMS configuration: the poll must apply the same
+ * matrix as dispatch, including approvals, brand class and the send window. */
 function properties(extra = {}) {
   return {
     APP_ENV: 'PROD',
@@ -27,6 +48,16 @@ function properties(extra = {}) {
     SMS_LIVE_SEND_ENABLED: 'true',
     SMS_DRY_RUN_DEFAULT: 'false',
     SMS_KILL_SWITCH: 'false',
+    SMS_SENDER_APPROVED_BY: 'synthetic-owner',
+    SMS_COPY_APPROVED_BY: 'synthetic-owner',
+    SMS_CAMPAIGN_APPROVED_BY: 'synthetic-owner',
+    SMS_BUSINESS_NAME: 'Synthetic Rent Manager',
+    SMS_BRAND_APPROVED_AT: '2026-01-01',
+    SMS_BRAND_CLASS: 'SOLE_PROPRIETOR',
+    SMS_LEGAL_STATUS: 'INDIVIDUAL_SOLE_PROPRIETOR',
+    SMS_EIN_VERIFIED: 'false',
+    SMS_SEND_WINDOW_START: SEND_WINDOW.start,
+    SMS_SEND_WINDOW_END: SEND_WINDOW.end,
     TWILIO_ACCOUNT_SID: ACCOUNT_SID,
     TWILIO_API_KEY_SID: KEY_SID,
     TWILIO_API_KEY_SECRET: KEY_MATERIAL,
@@ -58,14 +89,15 @@ function sendLogRow(overrides = {}) {
   };
 }
 
-function workbook(sendRows = [sendLogRow()]) {
-  return { ...fixtureData(), SendLog: sendRows };
+function workbook(sendRows = [sendLogRow()], mode = 'LIVE') {
+  return { ...fixtureData(), Settings: smsSettingsRows(mode), SendLog: sendRows };
 }
 
 function runtime(extraProperties = {}, sendRows) {
-  const data = workbook(sendRows);
+  const props = properties(extraProperties);
+  const data = workbook(sendRows, props.SMS_SEND_MODE);
   const rt = createEmailRuntime({
-    properties: properties(extraProperties), tabs: data, now: NOW_MS,
+    properties: props, tabs: data, now: NOW_MS,
   });
   return { rt, data };
 }
@@ -280,25 +312,92 @@ test('the status request is a pinned GET with no request body', () => {
   assert.equal(invalid.ok, false);
 });
 
-test('status polling refuses while SMS is disabled or the kill switch is active', () => {
-  const { rt } = runtime();
+// ---- Refusal matrix (no request, no mutation) -----------------------------
+
+/** Poll after asserting a fail-closed refusal wrote nothing. */
+function pollRefused(rt, transport) {
+  const beforeSend = JSON.stringify(rt.rowsOf('SendLog'));
+  const beforeTenants = JSON.stringify(rt.rowsOf('Tenants'));
+  const beforeAudit = rt.rowsOf('AuditLog').length;
+  const beforeWrites = rt.shared.writes;
+  const result = rt.context.pollSmsDeliveryStatusInternal_(10, { nowMs: NOW_MS, transport });
+
+  assert.equal(result.success, false);
+  assert.equal(result.checked, 0);
+  assert.equal(result.updated, 0);
+  assert.equal(result.suppressed, 0);
+  assert.equal(JSON.stringify(rt.rowsOf('SendLog')), beforeSend,
+    'a refused poll must not mutate SendLog');
+  assert.equal(JSON.stringify(rt.rowsOf('Tenants')), beforeTenants,
+    'a refused poll must not mutate consent');
+  assert.equal(rt.rowsOf('AuditLog').length, beforeAudit,
+    'a refused poll must not append audit evidence');
+  assert.equal(rt.shared.writes, beforeWrites, 'a refused poll must not write');
+  return result;
+}
+
+test('polling refuses a disabled mode or an unsafe kill switch without a request', () => {
   let calls = 0;
   const transport = () => { calls++; return response({ status: 'delivered' }); };
 
-  const disabled = rt.context.pollSmsDeliveryStatusInternal_(10, {
-    nowMs: NOW_MS,
-    transport,
-    safetyFlags: { mode: 'DISABLED', killSwitch: false, killSwitchInvalid: false },
+  const disabled = runtime({
+    SMS_SEND_MODE: 'DISABLED', SMS_ENABLED: 'false',
+    SMS_LIVE_SEND_ENABLED: 'false', SMS_DRY_RUN_DEFAULT: 'true',
   });
-  assert.equal(disabled.success, false);
-  assert.equal(disabled.error_code, 'SMS_MODE_DISABLED');
+  assert.equal(pollRefused(disabled.rt, transport).error_code, 'SMS_MODE_DISABLED');
 
-  const killed = rt.context.pollSmsDeliveryStatusInternal_(10, {
-    nowMs: NOW_MS,
-    transport,
-    safetyFlags: { mode: 'LIVE', killSwitch: true, killSwitchInvalid: false },
-  });
-  assert.equal(killed.success, false);
-  assert.equal(killed.error_code, 'BLOCKED_KILL_SWITCH');
+  const killed = runtime({ SMS_KILL_SWITCH: 'true' });
+  assert.equal(pollRefused(killed.rt, transport).error_code, 'BLOCKED_KILL_SWITCH');
+
+  const invalid = runtime({ SMS_KILL_SWITCH: 'maybe' });
+  assert.equal(pollRefused(invalid.rt, transport).error_code, 'SMS_CONFIG_INVALID');
   assert.equal(calls, 0);
+});
+
+test('polling refuses an invalid environment/mode pairing without a request', () => {
+  let calls = 0;
+  const transport = () => { calls++; return response({ status: 'delivered' }); };
+
+  const devLive = runtime({ APP_ENV: 'DEV' });
+  assert.equal(pollRefused(devLive.rt, transport).error_code, 'SMS_MODE_NOT_PERMITTED');
+
+  const prodTest = runtime({ SMS_SEND_MODE: 'TEST' });
+  assert.equal(pollRefused(prodTest.rt, transport).error_code, 'SMS_MODE_NOT_PERMITTED');
+  assert.equal(calls, 0);
+});
+
+test('polling refuses contradictory flags, missing approvals and an outside window', () => {
+  let calls = 0;
+  const transport = () => { calls++; return response({ status: 'delivered' }); };
+
+  const conflict = runtime({ SMS_DRY_RUN_DEFAULT: 'true' });
+  assert.equal(pollRefused(conflict.rt, transport).error_code, 'SMS_CONFIG_CONFLICT');
+
+  const noApproval = runtime({ SMS_SENDER_APPROVED_BY: '' });
+  assert.equal(pollRefused(noApproval.rt, transport).error_code, 'SMS_CONFIG_INVALID');
+
+  const outside = runtime({ SMS_SEND_WINDOW_START: '12:00', SMS_SEND_WINDOW_END: '13:00' });
+  assert.equal(pollRefused(outside.rt, transport).error_code, 'SMS_OUTSIDE_SEND_WINDOW');
+  assert.equal(calls, 0);
+});
+
+test('SMS status audit evidence masks the provider SID but SendLog keeps it', () => {
+  const { rt } = runtime();
+  const result = rt.context.pollSmsDeliveryStatusInternal_(10, {
+    nowMs: NOW_MS,
+    transport: () => response({ status: 'delivered' }),
+  });
+  assert.equal(result.updated, 1);
+
+  // The operational SendLog row retains the full SID for provider correlation.
+  assert.equal(rt.rowsOf('SendLog')[0].provider_id, MESSAGE_SID);
+
+  const audit = rt.rowsOf('AuditLog')
+    .find(row => row.action === 'SMS_DELIVERY_STATUS_UPDATED');
+  assert.ok(audit, 'the status change is audited');
+  const evidence = `${audit.before_redacted}\n${audit.after_redacted}`;
+  assert.equal(evidence.includes(MESSAGE_SID), false,
+    'audit evidence must not carry the full provider SID');
+  assert.ok(evidence.includes('SM***eeee'),
+    'audit evidence carries the masked provider SID');
 });
