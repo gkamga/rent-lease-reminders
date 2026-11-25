@@ -16,7 +16,7 @@ Use the read-only `financial-integrity-reviewer` subagent for material ledger, f
 |---|---|---|
 | RPC entry points | `src/Code.gs` | `doGet` and owner-gated `google.script.run` functions; thin wrappers over private services. |
 | Business logic | `src/services/` | Pure ledger math (`LedgerMath.gs`), ledger writes (`RentLedger.gs`), storage, schema, import/backup, tenants/leases, late fees, reconciliation, dashboard. |
-| Notifications | `src/notifications/` | Calendar/date rules, settings, templates, pure eligibility decisions, idempotency, dry-run dispatcher, email gate/planner/dispatcher, SMS configuration gate, private trigger installer. |
+| Notifications | `src/notifications/` | Calendar/date rules, settings, templates, pure eligibility decisions, idempotency, dry-run dispatcher, email gate/planner/dispatcher, SMS gate/planner/dispatcher/status sync/consent, private trigger installer. |
 | Security/config | `src/security/Auth.gs`, `src/config/Config.gs` | Owner identity gate and fail-closed Script Property parsing. |
 | UI | `src/ui/Index.html` | HTML Service single-page interface; server is authoritative. |
 | Manifest | `src/appsscript.json` | V8 runtime, owner-only web app, minimal OAuth scopes. |
@@ -36,7 +36,7 @@ Do not restate these documents; read the relevant one and reference it.
 | Script Properties, modes, secrets inventory | `docs/CONFIGURATION.md` |
 | Owner deployment and access checks | `docs/DEPLOYMENT.md` |
 | PRE-01–PRE-10 readiness | `docs/READINESS-CHECKLIST.md` |
-| Per-increment evidence | `docs/INC-00-REPORT.md` … `docs/INC-07-REPORT.md`, `docs/INC-08-STEP1-REPORT.md` |
+| Per-increment evidence | `docs/INC-00-REPORT.md` … `docs/INC-07-REPORT.md`, `docs/INC-08-STEP1-REPORT.md`, `docs/INC-08-PHASE2-REPORT.md` |
 | Implementation plans (not evidence of implemented behavior) | `docs/INC-05-PLAN.md`, `docs/INC-06-PLAN.md`, `docs/INC-07-PLAN.md`, `docs/INC-08-PLAN.md` |
 | Explicit proposal, not authorization | `docs/INC-08-STEP2-PROPOSAL.md` |
 | Fixture rules and schema | `test-data/README.md`, `test-data/DATA-DICTIONARY.md`, `test-data/fixture-integrity.json` |
@@ -108,9 +108,11 @@ python3 scripts/security_scan.py --staged   # exact index content, including for
 
 ## Current authorization boundaries
 
-Accepted and merged: INC-00 through INC-07 and INC-08 Step 1 (SMS configuration gate). Email and SMS delivery remain disabled; no production trigger or deployment exists.
+Accepted and merged: INC-00 through INC-07 and INC-08, including the SMS configuration gate, the owner/bulk SMS authorization control, the isolated transport-injected Twilio adapter, the SMS planner, dispatcher, provider status sync, opt-out suppression, the dual-channel scheduled dispatch path, and the Phase 2 hardening (financial/lease/import integrity, tenant audit redaction, SMS balance/registration LIVE gates, deduplicated owner alerts and owner-recorded inbound STOP reconciliation). Evidence: `docs/INC-08-PHASE2-REPORT.md` and the INC-08 reports.
 
-Not authorized: INC-08 Step 2 implementation, the Twilio adapter/dispatcher/consent work in `docs/INC-08-PLAN.md`, any live email or SMS send, any production resource access, any deployment, and any automatic fee posting. `docs/INC-08-STEP2-PROPOSAL.md` is a proposal only.
+Delivery remains disabled end-to-end: `EMAIL_SEND_MODE` and `SMS_SEND_MODE` are `DISABLED`, the SMS kill switch defaults ON, `src/appsscript.json` carries no `script.external_request` scope (so the adapter's real transport cannot run), and no production trigger or deployment exists.
+
+Not authorized: any live email or SMS send, any provider call in a live path, adding the `script.external_request` (URL Fetch) scope, any production resource access, any deployment or trigger installation, and any automatic fee posting. Remaining SMS provider activation — Twilio Messaging Service approval, A2P/10DLC registration, tenant onboarding and consent attestation, controlled DEV activation and production scheduling — requires a new explicit owner authorization. `docs/INC-08-STEP2-PROPOSAL.md` is a proposal only.
 
 Treat implemented behavior as the baseline and proposals as unapproved designs. Confirm the current state in `README.md`, `docs/CONFIGURATION.md`, and the latest accepted report before changing behavior. If a task crosses an authorization boundary, stop and ask the owner.
 
