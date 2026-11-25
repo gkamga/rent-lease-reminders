@@ -225,7 +225,7 @@ function createRuntime(currentSs, options = {}) {
   };
 
   const context = vm.createContext(sandbox);
-  const files = ['src/services/Schema.gs', 'src/services/Storage.gs', 'src/services/Import.gs', 'src/services/Backup.gs', 'src/services/DateTime.gs'];
+  const files = ['src/services/Schema.gs', 'src/services/Storage.gs', 'src/services/Import.gs', 'src/services/Backup.gs', 'src/services/DateTime.gs', 'src/services/Validation.gs'];
   for (const file of files) {
     vm.runInContext(readFileSync(join(root, file), 'utf8'), context, { filename: file });
   }
@@ -421,6 +421,32 @@ test('backup preserves protected Unpaid Rent sheet', () => {
   // Original Unpaid Rent should still be in original spreadsheet
   assert.ok(ss.getSheetByName('Unpaid Rent'));
   assert.equal(backup.sheetCount, 2);
+});
+
+test('restore never grants SMS consent and keeps a sticky opt-out', () => {
+  const { context } = createRuntime(new MockSpreadsheet('Restore Test'));
+  const restored = [
+    { tenant_id: 'T-001', sms_consent: 'False', sms_opt_out: 'False' },
+    { tenant_id: 'T-002', sms_consent: 'True', sms_opt_out: 'True' },
+    { tenant_id: 'T-003', sms_consent: 'True', sms_opt_out: 'False' },
+    { tenant_id: 'T-004', sms_consent: 'True', sms_opt_out: 'False' },
+  ];
+  const priorById = {
+    'T-001': { tenant_id: 'T-001', sms_consent: 'True', sms_opt_out: 'False' },
+    'T-002': { tenant_id: 'T-002', sms_consent: 'False', sms_opt_out: 'True' },
+    'T-003': { tenant_id: 'T-003', sms_consent: 'TRUE', sms_opt_out: 'False' },
+  };
+
+  const rows = context.reconcileRestoredTenantConsent_(restored, priorById);
+  const byId = {};
+  for (const row of rows) { byId[row.tenant_id] = row; }
+
+  assert.equal(byId['T-001'].sms_consent, 'True', 'a prior authorization is retained');
+  assert.equal(byId['T-002'].sms_consent, 'False', 'a backup cannot grant consent');
+  assert.equal(byId['T-002'].sms_opt_out, 'True', 'a prior opt-out is sticky');
+  assert.equal(byId['T-003'].sms_consent, 'TRUE',
+    'a malformed prior value is preserved verbatim, not promoted to consent');
+  assert.equal(byId['T-004'].sms_consent, 'False', 'a new tenant is restored unauthorized');
 });
 
 test('backup to folder with non-existent folder handles error gracefully', () => {

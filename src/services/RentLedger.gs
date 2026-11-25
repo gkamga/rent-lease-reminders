@@ -230,8 +230,13 @@ function eligibleLeasesForPeriod_(leases, tenants, period) {
     if (!tenantMap[lease.tenant_id]) {continue;}
     if (!leaseCoversRentPeriod_(lease, period)) {continue;}
 
+    // Only a successor that is itself billable can displace its predecessor.
+    // A link to an EXPIRED (or otherwise non-billable) successor must not
+    // suppress the predecessor, or no charge is generated for the period (F2).
     var successorId = lease.superseded_by_lease_id;
-    if (successorId && leaseMap[successorId] && leaseCoversRentPeriod_(leaseMap[successorId], period)) {
+    var successor = successorId ? leaseMap[successorId] : null;
+    if (successor && (successor.status === 'ACTIVE' || successor.status === 'FUTURE') &&
+        leaseCoversRentPeriod_(successor, period)) {
       continue;
     }
     eligible.push(lease);

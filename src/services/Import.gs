@@ -84,6 +84,25 @@ function buildImportPreview_(importRows) {
         summary[tabName] = { status: 'ERROR', reason: 'Duplicate unique keys', count: uniqueKeyDups.length };
         continue;
       }
+
+      // Rent is billed once per tenant-period. Two POSTED RENT rows for the
+      // same tenant and period under different lease IDs carry different
+      // unique keys, so the check above misses them and the ledger would
+      // double-count unpaid rent.
+      var tenantPeriodDups = findDuplicateTenantPeriodRentCharges_(rows);
+      if (tenantPeriodDups.length > 0) {
+        errors.push({
+          tab: tabName, type: 'duplicate_tenant_period_rent',
+          details: tenantPeriodDups.map(function (d) {
+            return d.key + ' at rows ' + d.firstRow + ', ' + d.secondRow;
+          }),
+        });
+        summary[tabName] = {
+          status: 'ERROR', reason: 'Duplicate tenant-period rent charges',
+          count: tenantPeriodDups.length,
+        };
+        continue;
+      }
     }
 
     summary[tabName] = { status: 'READY', rowCount: rows.length };
@@ -148,6 +167,33 @@ function buildImportPreview_(importRows) {
     readyTabs: Object.keys(summary).filter(function (n) { return summary[n].status === 'READY'; }).length,
     errorTabs: Object.keys(summary).filter(function (n) { return summary[n].status === 'ERROR'; }).length,
   };
+}
+
+// ---- Duplicate detection ----
+
+/**
+ * Two POSTED RENT charges for the same tenant-period are a duplicate even
+ * when they belong to different leases (a superseded predecessor and its
+ * successor). Unique keys are lease-scoped, so they do not catch this.
+ */
+function findDuplicateTenantPeriodRentCharges_(rows) {
+  var seen = {};
+  var duplicates = [];
+  for (var i = 0; i < (rows || []).length; i++) {
+    var row = rows[i] || {};
+    if (String(row.category || '').trim() !== 'RENT') {continue;}
+    if (String(row.status || '').trim() !== 'POSTED') {continue;}
+    var tenantId = String(row.tenant_id || '').trim();
+    var period = String(row.rent_period || '').trim();
+    if (!tenantId || !period) {continue;}
+    var key = tenantId + '|' + period;
+    if (seen[key] !== undefined) {
+      duplicates.push({ key: key, firstRow: seen[key], secondRow: i });
+    } else {
+      seen[key] = i;
+    }
+  }
+  return duplicates;
 }
 
 // ---- Reconciliation report ----
@@ -249,14 +295,12 @@ function computeReconciliationReport_(allData) {
  * import itself grant SMS consent.
  */
 function sanitizeImportedTenantRows_(rows) {
+  // A read failure must abort the import, not silently treat every existing
+  // tenant as unauthorized and revoke its consent.
   var existingById = {};
-  try {
-    var existingRows = getRows_('Tenants') || [];
-    for (var i = 0; i < existingRows.length; i++) {
-      existingById[existingRows[i].tenant_id] = existingRows[i];
-    }
-  } catch (_e) {
-    existingById = {};
+  var existingRows = getRows_('Tenants') || [];
+  for (var i = 0; i < existingRows.length; i++) {
+    existingById[existingRows[i].tenant_id] = existingRows[i];
   }
 
   var sanitized = [];
@@ -269,13 +313,55 @@ function sanitizeImportedTenantRows_(rows) {
       }
     }
     var existing = existingById[row.tenant_id];
-    row.sms_consent = existing && consentFlagIsTrue_(existing.sms_consent) ? 'True' : 'False';
-    // Opt-out is sticky: keep an existing or imported suppression, never clear it.
+    // Preserve an existing flag verbatim. Consent is granted only by the
+    // dedicated authorization action; canonicalizing a malformed value such as
+    // 'TRUE' or ' true ' into 'True' would grant authorization the
+    // notification engine otherwise does not see.
+    row.sms_consent = existing && existing.sms_consent !== undefined &&
+      existing.sms_consent !== null ? existing.sms_consent : 'False';
+    // Opt-out is sticky and suppression is conservative: keep an existing or
+    // imported true value, never clear it.
     row.sms_opt_out = (existing && consentFlagIsTrue_(existing.sms_opt_out)) ||
       consentFlagIsTrue_(source.sms_opt_out) ? 'True' : 'False';
     sanitized.push(row);
   }
   return sanitized;
+}
+
+/**
+ * Merge imported tenant rows over the stored ones by tenant_id.
+ *
+ * An import is not a deletion. A tenant omitted from the file is retained
+ * together with its recorded consent and opt-out; a tenant present in the file
+ * keeps its sanitized consent flags. New tenants are appended.
+ */
+function mergeImportedTenantRows_(existingRows, importedRows) {
+  var importById = {};
+  var order = [];
+  for (var i = 0; i < (importedRows || []).length; i++) {
+    var incoming = importedRows[i];
+    if (!incoming || incoming.tenant_id === undefined) {continue;}
+    var id = String(incoming.tenant_id);
+    if (!Object.prototype.hasOwnProperty.call(importById, id)) {order.push(id);}
+    importById[id] = incoming;
+  }
+
+  var merged = [];
+  var consumed = {};
+  for (var e = 0; e < (existingRows || []).length; e++) {
+    var existing = existingRows[e];
+    var existingId = String(existing.tenant_id || '');
+    if (Object.prototype.hasOwnProperty.call(importById, existingId)) {
+      merged.push(importById[existingId]);
+      consumed[existingId] = true;
+    } else {
+      merged.push(existing);
+    }
+  }
+  for (var o = 0; o < order.length; o++) {
+    if (!consumed[order[o]]) {merged.push(importById[order[o]]);}
+  }
+  return merged;
 }
 
 /**
@@ -298,7 +384,9 @@ function executeImport_(importRows) {
       try {
         var rows = importRows[tabName];
         if (tabName === 'Tenants') {
-          rows = sanitizeImportedTenantRows_(rows);
+          rows = mergeImportedTenantRows_(
+            getRows_('Tenants') || [], sanitizeImportedTenantRows_(rows)
+          );
         }
         setRows_(tabName, rows);
         imported.push(tabName);
