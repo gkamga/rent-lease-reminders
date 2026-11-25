@@ -446,3 +446,30 @@ test('the fixture decision oracle remains 300/300 with the planner loaded', () =
   }
   assert.equal(total, 300);
 });
+
+test('a prior FAILED SMS event key is held and never retried', () => {
+  const config = liveConfig();
+  const decision = minimalDecision('T-001', {
+    body_preview: 'Synthetic Rentals: Synthetic T-001, rent due 2026-12-01. ' +
+      'Reply HELP for help, STOP to opt out.',
+  });
+  const template = {
+    template_id: 'TMPL-SMS-LIVE', notice_type: 'UPCOMING_RENT', channel: 'SMS',
+    subject: '', version: '2.0', approved_by: 'synthetic-owner', active: 'True',
+    body: '{{business_name}}: {{tenant_name}}, rent due {{due_date}}. ' +
+      'Reply HELP for help, STOP to opt out.',
+  };
+  const plan = PURE.buildSmsWorkPlan_(minimalPreview([decision]), {
+    config,
+    tenantRows: [minimalTenant('T-001')],
+    templates: [template],
+    landlordRows: [{ business_name: 'Synthetic Rentals' }],
+    sendLogRows: [{ event_key: decision.event_key, channel: 'SMS', status: 'FAILED' }],
+    timeZone: TZ,
+    usage: { dayRecipients: 0, daySegments: 0, dayTestSends: 0, monthSegments: 0, monthCostCents: 0 },
+  });
+
+  assert.equal(plan.ok, true, plan.reasonCode);
+  assert.equal(plan.items.length, 0);
+  assert.equal(plan.held[0].reason_code, 'PRIOR_FAILED_OWNER_RETRY_REQUIRED');
+});

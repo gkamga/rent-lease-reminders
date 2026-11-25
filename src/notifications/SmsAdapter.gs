@@ -189,6 +189,11 @@ function readTwilioAdapterConfig_(properties) {
   };
 }
 
+/** Provider-neutral alias for non-adapter modules; this module owns the name. */
+function readSmsProviderConfig_(properties) {
+  return readTwilioAdapterConfig_(properties);
+}
+
 /**
  * Resolve the POC configuration: Twilio credentials plus exactly one
  * allowlisted Virtual Phone recipient. It builds a request; it never sends.

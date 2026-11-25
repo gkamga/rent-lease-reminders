@@ -347,6 +347,7 @@ function buildSmsWorkPlan_(preview, options) {
         reference: String(decision.rent_period_or_lease_end || ''),
         recipient_raw: to,
         recipient_masked: maskNotificationRecipient_('SMS', to),
+        original_recipient_raw: phone,
         original_recipient_masked: decision.recipient_masked || '',
         amount_cents: parseInt(decision.amount_snapshot_cents, 10) || 0,
         amount_breakdown: decision.amount_breakdown || {},
