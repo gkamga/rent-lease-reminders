@@ -123,6 +123,22 @@ function applySmsProviderStatusUnderLock_(eventKey, classified) {
 function pollSmsDeliveryStatusInternal_(limit, options) {
   options = options || {};
   var properties = options.properties || readSmsScriptProperties_();
+  var flags = options.safetyFlags || readSmsSafetyFlags_();
+  if (flags.killSwitch) {
+    return { success: false, error_code: 'BLOCKED_KILL_SWITCH',
+      errors: ['The SMS kill switch is active.'],
+      checked: 0, updated: 0, suppressed: 0, unchanged: 0, results: [] };
+  }
+  if (flags.killSwitchInvalid) {
+    return { success: false, error_code: 'SMS_CONFIG_INVALID',
+      errors: ['SMS_KILL_SWITCH must be true or false.'],
+      checked: 0, updated: 0, suppressed: 0, unchanged: 0, results: [] };
+  }
+  if (flags.mode === SMS_MODE_DISABLED_) {
+    return { success: false, error_code: 'SMS_MODE_DISABLED',
+      errors: ['Status polling requires SMS_SEND_MODE TEST or LIVE.'],
+      checked: 0, updated: 0, suppressed: 0, unchanged: 0, results: [] };
+  }
   var adapter = options.adapterConfig
     ? { ok: true, config: options.adapterConfig }
     : smsAdapterConfigOrRefusal_();

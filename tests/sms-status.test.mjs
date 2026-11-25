@@ -279,3 +279,26 @@ test('the status request is a pinned GET with no request body', () => {
   const invalid = rt.context.buildSmsStatusRequest_(resolved.config, 'not-a-sid');
   assert.equal(invalid.ok, false);
 });
+
+test('status polling refuses while SMS is disabled or the kill switch is active', () => {
+  const { rt } = runtime();
+  let calls = 0;
+  const transport = () => { calls++; return response({ status: 'delivered' }); };
+
+  const disabled = rt.context.pollSmsDeliveryStatusInternal_(10, {
+    nowMs: NOW_MS,
+    transport,
+    safetyFlags: { mode: 'DISABLED', killSwitch: false, killSwitchInvalid: false },
+  });
+  assert.equal(disabled.success, false);
+  assert.equal(disabled.error_code, 'SMS_MODE_DISABLED');
+
+  const killed = rt.context.pollSmsDeliveryStatusInternal_(10, {
+    nowMs: NOW_MS,
+    transport,
+    safetyFlags: { mode: 'LIVE', killSwitch: true, killSwitchInvalid: false },
+  });
+  assert.equal(killed.success, false);
+  assert.equal(killed.error_code, 'BLOCKED_KILL_SWITCH');
+  assert.equal(calls, 0);
+});
