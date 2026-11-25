@@ -161,8 +161,13 @@ function pollSmsDeliveryStatusInternal_(limit, options) {
   var now = isSmsDateLike_(options.now) ? new Date(options.now.getTime())
     : (typeof options.nowMs === 'number' && isFinite(options.nowMs)
       ? new Date(options.nowMs) : new Date());
+  // Status polling only reads provider state and reconciles local evidence; it
+  // sends nothing. Send-path evidence gates (registration, balance) must not
+  // stop it, or a stale balance would hide provider opt-outs and undelivered
+  // confirmations until the owner refreshes the balance.
   var config = buildSmsDeliverySettings_(settingsRows || [], properties, now, {
     tenantRows: tenantRows || [],
+    skipLiveSendGates: true,
   });
   if (!config.ok) {
     return smsStatusPollRefusal_(config.reasonCode, config.detail, config.mode);

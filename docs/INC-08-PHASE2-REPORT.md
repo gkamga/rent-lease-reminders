@@ -48,12 +48,21 @@ was published.
 
 | Requirement | Implementation |
 |---|---|
-| `SMS_MIN_BALANCE_USD` enforcement | LIVE refuses without `SMS_ACCOUNT_BALANCE_USD` and `SMS_ACCOUNT_BALANCE_CHECKED_AT`; the balance must be ≥ `SMS_MIN_BALANCE_USD` and no older than `SMS_BALANCE_MAX_AGE_HOURS` (default 24). No provider balance call is made. |
-| Deduplicated owner alerts | `SMS_OWNER_ALERT` audit evidence: one row per run for failure/`UNKNOWN_REVIEW`/non-`COMPLETE`, and one per opted-out tenant; a repeat is suppressed by entity id. Evidence only; no separate SMS alert is sent. |
-| Owner-controlled inbound STOP | `reconcileSmsStop` RPC → `reconcileSmsStop_`: owner gate, `confirmed: true`, mandatory reason, one lock, unique tenant, sticky opt-out, masked reference, `TENANT_SMS_OPT_OUT_OWNER_RECONCILED` audit, idempotent. Never clears consent. |
+| `SMS_MIN_BALANCE_USD` enforcement | LIVE refuses without `SMS_ACCOUNT_BALANCE_USD` and `SMS_ACCOUNT_BALANCE_CHECKED_AT`; the balance must be ≥ `SMS_MIN_BALANCE_USD`, no older than `SMS_BALANCE_MAX_AGE_HOURS` (default 24) and not future-dated. No provider balance call is made. It is a send-path gate: the composed preview and read-only status poll skip it so SMS evidence cannot suppress email or stop opt-out reconciliation; SMS dispatch always re-validates. |
+| Deduplicated owner alerts | `SMS_OWNER_ALERT` audit evidence: one row per run for failure/`UNKNOWN_REVIEW`/non-`COMPLETE`/configuration refusal, one per opted-out tenant, and one for an opt-out that cannot be applied to a duplicated tenant; a repeat is suppressed by entity id. Evidence only; no separate SMS alert is sent. |
+| Owner-controlled inbound STOP | `reconcileSmsStop` RPC → `reconcileSmsStop_`: owner gate, `confirmed: true`, mandatory reason, one lock, unique tenant, sticky opt-out, masked reference, `TENANT_SMS_OPT_OUT_OWNER_RECONCILED` audit, idempotent. Never clears consent. The provider-confirmed dispatch path now also fails closed on a duplicated tenant row and records `TENANT_SMS_OPT_OUT_CONFLICT`. |
 | Enrollment/registration evidence for LIVE | LIVE requires `SMS_ENROLLMENT_REQUIRED=true` (an exemption is TEST-only), `SMS_REGISTRATION_APPROVED_AT` (parseable) and `SMS_REGISTRATION_REFERENCE`. |
 | Deterministic time gates | Notification settings validation now receives the run's injected clock, so send-window and balance-freshness checks are reproducible and match the dispatch clock. |
 | Stale documentation | README status, `docs/CONFIGURATION.md` inventory/health and the PRE-07 readiness row corrected. |
+
+A second financial-integrity review covered the PR-2/PR-3 cumulative diff. It found
+two majors and two minors, all fixed and tested: the provider-dispatch opt-out path
+still mutated the first duplicated tenant row; an SMS balance/registration refusal
+suppressed email through the shared preview; the read-only status poll was blocked by
+the new send-path gate; and a future-dated balance check was treated as fresh. Tests
+added: duplicated-tenant provider opt-out, stale-balance dispatch refusal, blocked-run
+alert evidence, preview clock threading, future balance rejection, status sync under a
+stale balance, and `TENANT_CREATED` redaction.
 
 **Owner action still required:** `CLAUDE.md` and
 `.claude/skills/notification-engineering/SKILL.md` still describe the SMS
@@ -71,12 +80,12 @@ All runs use synthetic tenants and mocked providers. No provider request was mad
 | Overdue rent, email + SMS | Pass | `email-overdue` suite; `scheduled LIVE SMS dispatch covers … overdue …` |
 | Lease renewal, email + SMS | Pass | `email-planner` suite; scheduled SMS renewal case |
 | SMS consent/opt-out suppression | Pass | `21610 records a sticky opt-out…`, `a confirmed status opt-out is sticky…`, opt-out notification decisions |
-| One channel fails, the other succeeds | Pass | `one channel throwing never suppresses the other scheduled channel` |
+| One channel fails, the other succeeds | Pass | `one channel throwing never suppresses the other scheduled channel`; `an SMS send-evidence gap does not fail the composed notification preview` |
 | Independent SendLog/RunLog evidence and idempotency | Pass | Channel-scoped event keys; `ID-04/ID-05`, `ID-09`, per-channel reservation tests |
 | Duplicate scheduling / manual-scheduled overlap | Pass | Blocking `RESERVED` classification and `ALREADY_SUBMITTED` retry tests |
 | Financial records unchanged by delivery | Pass | `email-overdue` financial-tab assertion and `an SMS dispatch leaves financial tabs unchanged` |
 
-Full regression on the PR-3 branch: **665 Node tests pass, 0 fail; 15 Python tests
+Full regression on the PR-3 branch: **671 Node tests pass, 0 fail; 15 Python tests
 pass**; `npm run validate:data` passes; security scan PASS (147 files, protected
 fixtures unchanged). The regression oracles remain **300/300** channel decisions,
 **3/3** aggregate run rows and **194/194** balances.
@@ -118,3 +127,6 @@ Source: [INC-08 POC report](INC-08-POC-REPORT.md).
 - Local fake-runtime and mocked-provider tests are not Google-hosted verification.
 - Live-fee logic remains lease-scoped (under-billing risk when a predecessor holds the
   charge) — pre-existing and outside the authorized PR-1 defects.
+- The manual STOP `reason` is owner free text written to AuditLog. It is not
+  automatically redacted; the owner should not paste a phone number or other personal
+  data into that reason.

@@ -397,14 +397,28 @@ function applySmsOptOutUnderLock_(tenantId, providerIdMasked, reason) {
   if (!id) { return { success: false, updated: false, errors: ['tenant_id is required'] }; }
   return withLock_(function () {
     var tenants = getRows_('Tenants') || [];
-    var index = -1;
-    for (var i = 0; i < tenants.length; i++) {
-      if (String(tenants[i].tenant_id || '') === id) { index = i; break; }
+    var indexes = tenantRowIndexes_(tenants, id);
+    if (indexes.length > 1) {
+      // The dispatched number and the stored row are ambiguous. Suppressing an
+      // arbitrary row would leave the number that stopped still eligible, so
+      // record the conflict for owner review and change neither row.
+      appendAuditEntriesUnderLock_([buildAuditEntry_(
+        'TENANT_SMS_OPT_OUT_CONFLICT', 'TENANT', id, null,
+        JSON.stringify({ status: 'DUPLICATE_TENANT_ID', source: 'provider' }),
+        'Provider-confirmed opt-out could not be applied: tenant_id appears more than once'
+      )]);
+      recordSmsOwnerAlertUnderLock_('TENANT_OPT_OUT_CONFLICT:' + id, {
+        classes: ['OPT_OUT_CONFLICT'], tenant_id: id, source: 'provider',
+      }, 'Provider-confirmed SMS opt-out could not be applied to a duplicated tenant');
+      return {
+        success: false, updated: false, conflict: true,
+        errors: ['Tenant ' + id + ' appears more than once; opt-out not applied.'],
+      };
     }
-    if (index === -1) {
+    if (indexes.length === 0) {
       return { success: false, updated: false, errors: ['Tenant not found.'] };
     }
-    var tenant = tenants[index];
+    var tenant = tenants[indexes[0]];
     if (consentFlagIsTrue_(tenant.sms_opt_out)) {
       return { success: true, updated: false, already_opted_out: true, errors: [] };
     }
@@ -924,6 +938,12 @@ function recordBlockedSmsRun_(runDate, mode, reasonCode, detail) {
       JSON.stringify({ mode: mode, reason_code: reasonCode }),
       detail || 'SMS configuration refused'
     )]);
+    // A configuration refusal blocks an intended run, so it needs the same
+    // owner-attention evidence as any other non-complete run, deduplicated by
+    // run id.
+    recordSmsOwnerAlertUnderLock_(runId, {
+      status: reasonCode, classes: ['STATUS_' + reasonCode], counts: {},
+    }, 'SMS owner alert: configuration refused (' + reasonCode + ')');
     return { run_id: runId, status: reasonCode };
   });
 }

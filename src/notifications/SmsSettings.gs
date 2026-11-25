@@ -321,13 +321,21 @@ function smsBalanceEvidence_(properties, minBalanceUsd, now) {
       detail: 'SMS_ACCOUNT_BALANCE_CHECKED_AT must be a valid timestamp.',
     };
   }
+  var nowMs = isSmsDateLike_(now) ? now.getTime() : Date.parse(now);
+  if (!isFinite(nowMs)) { nowMs = Date.now(); }
+  // A future check time cannot prove a fresh balance; allow only a small clock
+  // skew before treating the evidence as invalid.
+  if (checkedMs > nowMs + 5 * 60 * 1000) {
+    return {
+      ok: false, reasonCode: 'SMS_BALANCE_NOT_VERIFIED',
+      detail: 'SMS_ACCOUNT_BALANCE_CHECKED_AT must not be in the future.',
+    };
+  }
   var maxAge = smsIntSetting_(properties, 'SMS_BALANCE_MAX_AGE_HOURS',
     SMS_DEFAULT_BALANCE_MAX_AGE_HOURS_, 1, 720, 'SMS_BALANCE_MAX_AGE_HOURS');
   if (!maxAge.ok) {
     return { ok: false, reasonCode: maxAge.reasonCode, detail: maxAge.detail };
   }
-  var nowMs = isSmsDateLike_(now) ? now.getTime() : Date.parse(now);
-  if (!isFinite(nowMs)) { nowMs = Date.now(); }
   if (nowMs - checkedMs > maxAge.value * 60 * 60 * 1000) {
     return {
       ok: false, reasonCode: 'SMS_BALANCE_STALE',
@@ -718,21 +726,26 @@ function buildSmsDeliverySettings_(settingsRows, scriptProperties, now, options)
 
   // Enrollment and registration evidence are separate from brand approval.
   // LIVE refuses without a completed enrollment decision and a recorded
-  // registration approval and reference.
-  if (!enrollment.required) {
-    return smsRefusal_('SMS_ENROLLMENT_NOT_CONFIRMED',
-      'LIVE SMS requires SMS_ENROLLMENT_REQUIRED=true; an exemption is not valid for LIVE.',
-      { mode: mode });
-  }
-  var registrationApprovedAt = smsProperty_(properties, 'SMS_REGISTRATION_APPROVED_AT');
-  if (registrationApprovedAt === '' || !isFinite(Date.parse(registrationApprovedAt))) {
-    return smsRefusal_('SMS_REGISTRATION_NOT_VERIFIED',
-      'SMS_REGISTRATION_APPROVED_AT must record the provider registration approval.',
-      { mode: mode });
-  }
-  if (smsProperty_(properties, 'SMS_REGISTRATION_REFERENCE') === '') {
-    return smsRefusal_('SMS_REGISTRATION_NOT_VERIFIED',
-      'SMS_REGISTRATION_REFERENCE is required for LIVE.', { mode: mode });
+  // registration approval and reference. The composed notification preview
+  // skips these send-path gates so an SMS evidence gap cannot suppress the
+  // independent email channel; the SMS dispatch path always re-validates.
+  var skipLiveSendGates = !!(options && options.skipLiveSendGates);
+  if (!skipLiveSendGates) {
+    if (!enrollment.required) {
+      return smsRefusal_('SMS_ENROLLMENT_NOT_CONFIRMED',
+        'LIVE SMS requires SMS_ENROLLMENT_REQUIRED=true; an exemption is not valid for LIVE.',
+        { mode: mode });
+    }
+    var registrationApprovedAt = smsProperty_(properties, 'SMS_REGISTRATION_APPROVED_AT');
+    if (registrationApprovedAt === '' || !isFinite(Date.parse(registrationApprovedAt))) {
+      return smsRefusal_('SMS_REGISTRATION_NOT_VERIFIED',
+        'SMS_REGISTRATION_APPROVED_AT must record the provider registration approval.',
+        { mode: mode });
+    }
+    if (smsProperty_(properties, 'SMS_REGISTRATION_REFERENCE') === '') {
+      return smsRefusal_('SMS_REGISTRATION_NOT_VERIFIED',
+        'SMS_REGISTRATION_REFERENCE is required for LIVE.', { mode: mode });
+    }
   }
 
   var window = parseSmsSendWindow_(
@@ -751,9 +764,11 @@ function buildSmsDeliverySettings_(settingsRows, scriptProperties, now, options)
     return smsRefusal_('SMS_OUTSIDE_SEND_WINDOW', 'The current local time is outside the approved send window.', { mode: mode });
   }
 
-  var balanceEvidence = smsBalanceEvidence_(properties, caps.minBalanceUsd, clockNow);
-  if (!balanceEvidence.ok) {
-    return smsRefusal_(balanceEvidence.reasonCode, balanceEvidence.detail, { mode: mode });
+  if (!skipLiveSendGates) {
+    var balanceEvidence = smsBalanceEvidence_(properties, caps.minBalanceUsd, clockNow);
+    if (!balanceEvidence.ok) {
+      return smsRefusal_(balanceEvidence.reasonCode, balanceEvidence.detail, { mode: mode });
+    }
   }
 
   return Object.freeze({
@@ -778,8 +793,8 @@ function buildSmsDeliverySettings_(settingsRows, scriptProperties, now, options)
     allowedCountryCodes: Object.freeze(countryCodes.values.slice()),
     pilotTenantIds: Object.freeze(pilot.values.slice()),
     enrollmentRequired: enrollment.required,
-    registrationVerified: true,
-    balanceVerified: true,
+    registrationVerified: !skipLiveSendGates,
+    balanceVerified: !skipLiveSendGates,
     brandClass: brand.brandClass,
     legalStatus: brand.legalStatus,
     einVerified: brand.einVerified,

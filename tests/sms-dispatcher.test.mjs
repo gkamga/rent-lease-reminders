@@ -265,6 +265,51 @@ test('21610 records a sticky opt-out under lock and keeps consent unchanged', ()
     entry.entity_id === row.tenant_id));
 });
 
+test('a provider opt-out fails closed on duplicate tenant rows', () => {
+  const data = workbook('LIVE');
+  const baseTenant = data.Tenants.find(entry => entry.tenant_id === 'T-001');
+  data.Tenants = data.Tenants
+    .filter(entry => entry.tenant_id !== 'T-001')
+    .concat([
+      { ...baseTenant, sms_opt_out: 'False' },
+      { ...baseTenant, sms_opt_out: 'False' },
+    ]);
+  const rt = createEmailRuntime({ properties: liveProperties(), tabs: data, now: NOW });
+
+  const result = rt.context.applySmsOptOutUnderLock_('T-001', 'SM***aaaa', 'STOP');
+  assert.equal(result.success, false);
+  assert.equal(result.conflict, true);
+
+  const duplicates = rt.rowsOf('Tenants').filter(entry => entry.tenant_id === 'T-001');
+  assert.equal(duplicates.length, 2);
+  assert.ok(duplicates.every(entry => String(entry.sms_opt_out) !== 'True'),
+    'neither duplicated row may be opted out silently');
+  assert.ok(rt.rowsOf('AuditLog').some(entry =>
+    entry.action === 'TENANT_SMS_OPT_OUT_CONFLICT'));
+});
+
+test('a stale verified balance blocks the SMS dispatch before any provider call', () => {
+  const data = workbook('LIVE');
+  const rt = createEmailRuntime({
+    properties: liveProperties({
+      SMS_ACCOUNT_BALANCE_CHECKED_AT: '2026-11-20T09:00:00-05:00',
+    }),
+    tabs: data,
+    now: NOW,
+  });
+  let calls = 0;
+
+  const result = rt.context.runSmsDispatchForDate_('2026-11-25', 'SCHEDULED', {
+    snapshot: data, guardData: data, now: NOW, clock: () => NOW.getTime(),
+    transport() { calls++; return { status: 201, bodyText: '{}' }; },
+  });
+
+  assert.equal(result.status, 'BLOCKED_CONFIG');
+  assert.equal(result.reasonCode, 'SMS_BALANCE_STALE');
+  assert.equal(calls, 0);
+  assert.ok(rt.rowsOf('AuditLog').some(entry => entry.action === 'SMS_OWNER_ALERT'));
+});
+
 test('the SMS kill switch blocks the run before any provider call', () => {
   const data = workbook('LIVE');
   const rt = createEmailRuntime({
@@ -280,6 +325,8 @@ test('the SMS kill switch blocks the run before any provider call', () => {
   assert.equal(result.status, 'BLOCKED_KILL_SWITCH');
   assert.equal(calls, 0);
   assert.ok(rt.rowsOf('RunLog').some(row => row.status === 'BLOCKED_KILL_SWITCH'));
+  assert.ok(rt.rowsOf('AuditLog').some(row => row.action === 'SMS_OWNER_ALERT'),
+    'a blocked run still records owner-attention evidence');
 });
 
 test('a direct TWILIO_FROM sender is refused outside the isolated POC', () => {

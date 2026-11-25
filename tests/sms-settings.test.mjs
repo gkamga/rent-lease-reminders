@@ -288,6 +288,9 @@ test('LIVE requires enrollment, registration and verified balance evidence', () 
   assert.equal(build(smsLiveProps({
     SMS_ACCOUNT_BALANCE_CHECKED_AT: '2026-11-20T09:00:00-05:00',
   })).reasonCode, 'SMS_BALANCE_STALE');
+  assert.equal(build(smsLiveProps({
+    SMS_ACCOUNT_BALANCE_CHECKED_AT: '2027-01-01T00:00:00-05:00',
+  })).reasonCode, 'SMS_BALANCE_NOT_VERIFIED', 'a future check time is not fresh evidence');
 
   const ok = build(smsLiveProps());
   assert.equal(ok.ok, true);
@@ -374,6 +377,35 @@ test('email and SMS compose independently across every mode combination', () => 
     ...smsTestProps({ APP_ENV: 'DEV', ADMIN_EMAIL: OWNER, APP_TIME_ZONE: TZ }),
   }, []);
   assert.equal(emailDisabledSmsTest.ok, true);
+});
+
+test('the preview validates time gates against the injected run clock', () => {
+  const minimal = {
+    Settings: [], Tenants: [], Leases: [], Charges: [], Payments: [], Allocations: [],
+    Holds: [], Templates: [], SendLog: [], RunLog: [], AuditLog: [], FeePolicies: [],
+    Reconciliation: [], Landlords: [], Properties: [],
+  };
+  const inside = P.buildNotificationPreview_(minimal, '2026-11-22', {
+    timeZone: TZ, nowIso: '2026-11-22T12:00:00-05:00', scriptProperties: smsLiveProps(),
+  });
+  assert.equal(inside.success, true, JSON.stringify(inside.errors));
+
+  const outside = P.buildNotificationPreview_(minimal, '2026-11-22', {
+    timeZone: TZ, nowIso: '2026-11-22T23:30:00-05:00', scriptProperties: smsLiveProps(),
+  });
+  assert.equal(outside.success, false,
+    'a run outside the send window must be refused using the injected clock');
+  assert.equal(outside.error_code, 'CONFIG_CONFLICT');
+});
+
+test('an SMS send-evidence gap does not fail the composed notification preview', () => {
+  const stale = smsLiveProps({ SMS_ACCOUNT_BALANCE_CHECKED_AT: '2026-11-20T09:00:00-05:00' });
+  assert.equal(build(stale).reasonCode, 'SMS_BALANCE_STALE',
+    'the SMS dispatch path still refuses');
+
+  const composed = P.buildNotificationSettingsForMode_([], stale, [], INSIDE_WINDOW);
+  assert.equal(composed.ok, true,
+    'an SMS-only evidence gap must not suppress the independent email channel');
 });
 
 test('email TEST with SMS DISABLED rejects contradictory Settings-tab SMS flags', () => {

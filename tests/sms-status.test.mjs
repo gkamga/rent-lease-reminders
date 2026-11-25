@@ -246,6 +246,21 @@ test('a confirmed opt-out fails closed on duplicate tenant rows', () => {
   'the conflict is recorded for owner review');
 });
 
+test('status sync still runs when the verified balance is stale', () => {
+  const props = properties({
+    SMS_ACCOUNT_BALANCE_CHECKED_AT: '2026-11-20T09:00:00-05:00',
+  });
+  const rt = createEmailRuntime({ properties: props, tabs: workbook(), now: NOW_MS });
+
+  const result = rt.context.pollSmsDeliveryStatusInternal_(10, {
+    nowMs: NOW_MS,
+    transport: () => response({ status: 'delivered' }),
+  });
+  assert.equal(result.success, true);
+  assert.equal(result.updated, 1,
+    'a read-only status poll must not be blocked by a send-path balance gate');
+});
+
 test('only ACCEPTED SMS rows with a SID inside the day window are polled', () => {
   const rows = [
     sendLogRow(),

@@ -667,7 +667,7 @@ function buildNotificationSettingsForMode_(settingsRows, scriptProperties, tenan
 
   if (smsMode !== SMS_MODE_DISABLED_) {
     var smsConfig = buildSmsDeliverySettings_(settingsRows || [], properties, validationNow,
-      { tenantRows: tenantRows || [] });
+      { tenantRows: tenantRows || [], skipLiveSendGates: true });
     if (!smsConfig.ok) {
       ok = false;
       conflicts = conflicts.concat(smsConfig.conflicts && smsConfig.conflicts.length > 0

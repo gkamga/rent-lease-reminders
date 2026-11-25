@@ -1033,6 +1033,23 @@ test('saveTenant_ audit evidence never contains raw tenant PII', () => {
   assert.ok(evidence.includes('***0101'), 'masked phone is recorded');
 });
 
+test('a new tenant audit row never contains raw tenant PII', () => {
+  const { context } = setupSmsContext([], []);
+  const result = context.saveTenant_({
+    name: 'Brand New Tenant', property_id: 'P1', active: 'True', email_allowed: 'True',
+    email: 'new.tenant@rent-fixture.test', phone_e164: '+14785550199',
+  });
+  assert.equal(result.success, true);
+
+  const audit = context.getRows_('AuditLog').find(row => row.action === 'TENANT_CREATED');
+  assert.ok(audit);
+  const evidence = `${audit.before_redacted}\n${audit.after_redacted}`;
+  assert.equal(evidence.includes('Brand New Tenant'), false, 'raw name must not be logged');
+  assert.equal(evidence.includes('new.tenant@rent-fixture.test'), false);
+  assert.equal(evidence.includes('+14785550199'), false);
+  assert.ok(evidence.includes('***0199'));
+});
+
 test('deactivateTenant_ audit evidence never contains raw tenant PII', () => {
   const { context } = setupSmsContext([smsTenant({ tenant_id: 'T-001' })], []);
   assert.equal(context.deactivateTenant_('T-001', 'test').success, true);
