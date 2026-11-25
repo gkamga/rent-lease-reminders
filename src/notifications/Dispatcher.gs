@@ -446,6 +446,8 @@ function getNotificationScheduleStatus(runDate) {
     }
   }
 
+  var scheduler = schedulerInstallationState_();
+
   return {
     success: true,
     mode: 'DRY_RUN',
@@ -455,8 +457,11 @@ function getNotificationScheduleStatus(runDate) {
     due_types: dueTypes,
     workflows: workflows,
     missed: missed,
-    scheduler_configured: false,
-    scheduler_note: 'Scheduler not installed; dry run only.',
+    scheduler_configured: scheduler.installed,
+    scheduler_handler: scheduler.handler,
+    scheduler_note: scheduler.installed
+      ? 'Daily dual-channel scheduler is installed.'
+      : 'Scheduler not installed; dry run only.',
     errors: [],
   };
 }

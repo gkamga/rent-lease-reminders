@@ -13,7 +13,7 @@
  * financial calculations.
  */
 
-var SCHEDULER_HANDLER_ = 'dailyDispatcher_';
+var SCHEDULER_HANDLER_ = 'dispatchScheduledChannels_';
 var SCHEDULER_TIME_ZONE_ = 'America/New_York';
 var SCHEDULER_HOUR_ = 9;
 var SCHEDULER_APPROVED_ENVIRONMENTS_ = Object.freeze(['DEV']);
@@ -79,6 +79,42 @@ function isClockTrigger_(trigger) {
 }
 
 /**
+ * Read-only scheduler installation state for health reporting. It never
+ * installs, removes, enables or modifies a trigger. When ScriptApp is absent
+ * (for example a Node test runtime) or inspection fails, it reports not
+ * installed rather than guessing.
+ */
+function schedulerInstallationState_() {
+  var state = {
+    available: typeof ScriptApp !== 'undefined',
+    installed: false,
+    compatible: false,
+    conflict: false,
+    handler: SCHEDULER_HANDLER_,
+    trigger_count: 0,
+  };
+  if (!state.available) { return state; }
+  var triggers;
+  try {
+    triggers = ScriptApp.getProjectTriggers() || [];
+  } catch (_error) {
+    return state;
+  }
+  var owned = [];
+  for (var i = 0; i < triggers.length; i++) {
+    var trigger = triggers[i];
+    if (trigger && trigger.getHandlerFunction() === SCHEDULER_HANDLER_) {
+      owned.push(trigger);
+    }
+  }
+  state.trigger_count = owned.length;
+  state.installed = owned.length > 0;
+  state.compatible = owned.length === 1 && isClockTrigger_(owned[0]);
+  state.conflict = owned.length > 1 || (owned.length === 1 && !state.compatible);
+  return state;
+}
+
+/**
  * Install exactly one daily time-driven trigger for the private dispatcher.
  *
  * Idempotent: an existing compatible trigger is reported and left unchanged.
@@ -89,7 +125,7 @@ function installDailyScheduler_() {
   requireSchedulerOwner_();
   var configuration = schedulerConfiguration_();
 
-  if (typeof dailyDispatcher_ !== 'function') {
+  if (typeof dispatchScheduledChannels_ !== 'function') {
     throw new Error('Scheduler handler is unavailable.');
   }
 
@@ -144,10 +180,11 @@ function installDailyScheduler_() {
 }
 
 /**
- * Remove only the application's own `dailyDispatcher_` triggers. Removal is
- * always safe to retry and never deletes a trigger that belongs to another
- * handler. It requires the strict owner gate, but not the install-only
- * environment allowlist, so an accidental trigger can always be deactivated.
+ * Remove only the application's own scheduler triggers for
+ * `dispatchScheduledChannels_`. Removal is always safe to retry and never
+ * deletes a trigger that belongs to another handler. It requires the strict
+ * owner gate, but not the install-only environment allowlist, so an accidental
+ * trigger can always be deactivated.
  */
 function removeDailyScheduler_() {
   requireOwner_();

@@ -323,6 +323,66 @@ test('email and SMS scheduled entries are independent', () => {
   assert.notEqual(result.email, undefined);
 });
 
+test('one channel throwing never suppresses the other scheduled channel', () => {
+  const data = fixtureData();
+  const rt = createEmailRuntime({ properties: {
+    APP_ENV: 'DEV', ADMIN_EMAIL: OWNER, APP_TIME_ZONE: TZ,
+  }, tabs: data, now: NOW });
+
+  const originalEmail = rt.context.dailyDispatcher_;
+  rt.context.dailyDispatcher_ = () => { throw new Error('email boom'); };
+  try {
+    const result = rt.context.dispatchScheduledChannels_();
+    assert.equal(result.success, false);
+    assert.equal(result.email.error_code, 'EMAIL_DISPATCH_THREW');
+    assert.equal(result.sms.status, 'MODE_NOT_LIVE',
+      'a broken email channel must not prevent SMS from running');
+  } finally {
+    rt.context.dailyDispatcher_ = originalEmail;
+  }
+
+  const originalSms = rt.context.dailySmsDispatcher_;
+  rt.context.dailySmsDispatcher_ = () => { throw new Error('sms boom'); };
+  try {
+    const result = rt.context.dispatchScheduledChannels_();
+    assert.equal(result.success, false);
+    assert.equal(result.sms.error_code, 'SMS_DISPATCH_THREW');
+    assert.notEqual(result.email, undefined,
+      'a broken SMS channel must not prevent email from running');
+  } finally {
+    rt.context.dailySmsDispatcher_ = originalSms;
+  }
+});
+
+test('scheduled LIVE SMS dispatch covers upcoming, overdue and renewal dates', () => {
+  const cases = [
+    ['2026-11-20', 'LEASE_RENEWAL'],
+    ['2026-11-25', 'UPCOMING_RENT'],
+    ['2026-12-06', 'OVERDUE_RENT'],
+  ];
+  for (const [date, noticeType] of cases) {
+    const data = workbook('LIVE');
+    const runNow = new Date(`${date}T10:00:00-05:00`);
+    const rt = createEmailRuntime({ properties: liveProperties(), tabs: data, now: runNow });
+    const response = transportReturning({ sid: MESSAGE_SID, status: 'queued', num_segments: '1' });
+
+    const result = rt.context.runSmsDispatchForDate_(date, 'SCHEDULED', {
+      snapshot: data,
+      guardData: data,
+      now: runNow,
+      clock: () => runNow.getTime(),
+      transport: response.transport,
+    });
+
+    assert.equal(result.status, 'COMPLETE', `${date}: ${JSON.stringify(result.exceptions)}`);
+    assert.ok(result.counts.accepted >= 1, `${date}: no SMS accepted`);
+    assert.equal(response.calls.length, result.counts.accepted,
+      `${date}: one provider request per accepted send`);
+    assert.ok(smsRows(rt).some(row => row.notice_type === noticeType),
+      `${date}: expected ${noticeType}`);
+  }
+});
+
 test('a TEST 21610 never changes the represented tenant opt-out', () => {
   const data = workbook('TEST');
   const rt = createEmailRuntime({ properties: testProperties(), tabs: data, now: NOW });

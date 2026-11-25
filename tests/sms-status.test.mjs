@@ -381,6 +381,30 @@ test('polling refuses contradictory flags, missing approvals and an outside wind
   assert.equal(calls, 0);
 });
 
+test('delivery health reports the actual scheduler installation state', () => {
+  const { rt } = runtime();
+  assert.equal(rt.context.getSmsDeliveryStatus_('2026-11-25').scheduler_installed, false,
+    'no ScriptApp in this runtime means not installed');
+
+  rt.context.ScriptApp = {
+    EventType: { CLOCK: 'CLOCK' },
+    getProjectTriggers: () => [{
+      getHandlerFunction: () => 'dispatchScheduledChannels_',
+      getEventType: () => 'CLOCK',
+    }],
+  };
+  const installed = rt.context.getSmsDeliveryStatus_('2026-11-25');
+  assert.equal(installed.scheduler_installed, true);
+  assert.equal(installed.scheduler_handler, 'dispatchScheduledChannels_');
+
+  rt.context.ScriptApp = {
+    EventType: { CLOCK: 'CLOCK' },
+    getProjectTriggers: () => { throw new Error('inspection unavailable'); },
+  };
+  assert.equal(rt.context.getSmsDeliveryStatus_('2026-11-25').scheduler_installed, false,
+    'an unreadable trigger list fails closed as not installed');
+});
+
 test('SMS status audit evidence masks the provider SID but SendLog keeps it', () => {
   const { rt } = runtime();
   const result = rt.context.pollSmsDeliveryStatusInternal_(10, {

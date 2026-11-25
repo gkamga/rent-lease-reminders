@@ -353,6 +353,7 @@ function getSmsDeliveryStatus_(runDate) {
   var exceptions = mapped.filter(function (row) {
     return ['FAILED', 'UNKNOWN_REVIEW', 'UNDELIVERED'].indexOf(String(row.status).toUpperCase()) !== -1;
   }).slice(0, SMS_STATUS_EXCEPTION_LIMIT_);
+  var scheduler = schedulerInstallationState_();
 
   return {
     success: true,
@@ -365,7 +366,8 @@ function getSmsDeliveryStatus_(runDate) {
     rows: mapped,
     runs: runRows.slice(0, SMS_STATUS_RUN_LIMIT_).map(smsDeliveryStatusRun_),
     exceptions: exceptions,
-    scheduler_installed: false,
+    scheduler_installed: scheduler.installed,
+    scheduler_handler: scheduler.handler,
     generated_at: ledgerNowIso_(),
   };
 }
