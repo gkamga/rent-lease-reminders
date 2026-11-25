@@ -605,6 +605,10 @@ export default [
         smsAdapterSegmentInfo_: 'readonly',
         readTwilioAdapterConfig_: 'readonly',
         readSmsProviderConfig_: 'readonly',
+        isTwilioMessageStatusUrl_: 'readonly',
+        buildSmsStatusRequest_: 'readonly',
+        classifyTwilioStatusResponse_: 'readonly',
+        classifySmsStatusResponse_: 'readonly',
         readSmsPocConfiguration_: 'readonly',
         validateSmsAdapterMessage_: 'readonly',
         isTwilioMessagesUrl_: 'readonly',
@@ -681,6 +685,21 @@ export default [
         runTestSmsDispatchInternal_: 'readonly',
         dailySmsDispatcher_: 'readonly',
         dispatchScheduledChannels_: 'readonly',
+        // INC-08 PR-C SMS status tracking
+        SMS_STATUS_SYNC_ROW_LIMIT_: 'readonly',
+        SMS_STATUS_RUN_LIMIT_: 'readonly',
+        SMS_STATUS_EXCEPTION_LIMIT_: 'readonly',
+        smsStatusBounds_: 'readonly',
+        smsStatusCandidateRows_: 'readonly',
+        smsStatusSortKey_: 'readonly',
+        applySmsProviderStatusUnderLock_: 'readonly',
+        smsStatusPollRefusal_: 'readonly',
+        pollSmsDeliveryStatusInternal_: 'readonly',
+        pollSmsDeliveryStatus_: 'readonly',
+        smsStatusCounts_: 'readonly',
+        smsDeliveryStatusRow_: 'readonly',
+        smsDeliveryStatusRun_: 'readonly',
+        getSmsDeliveryStatus_: 'readonly',
         // Apps Script built-ins
         SpreadsheetApp: 'readonly',
         LockService: 'readonly',
@@ -695,7 +714,7 @@ export default [
     rules: {
       // In Apps Script, trailing-underscore functions are shared across .gs files
       // and RPC handlers are called by name from the client.
-      'no-unused-vars': ['error', { argsIgnorePattern: '^_', caughtErrors: 'none', varsIgnorePattern: '^(_|.*_$|doGet|getHealth|getSchemaVersion|validateId|validateEventKey|importData|initializeTabs|verifyTabs|getReconciliationReport|createBackup|verifyBackup|exportAllData|getTenantBalance|getAuditLog|testLock|listTenants|getTenant|listProperties|saveTenant|deactivateTenant|authorizeTenantSms|authorizeTenantsSms|disableTenantSms|listLeases|getLease|saveLease|getLeaseSupersessionReport|generateRentCharges|generateNextMonthCharges|listCharges|getCharge|recordPayment|reconcilePayment|reversePayment|replacePayment|listPayments|getPayment|getTenantAccount|getOutstandingBalances|getUnpaidRentProjection|detectUnpaidRentDiscrepancies|listFeePolicies|listLateFeeCandidates|generateLateFeeCandidates|approveLateFee|waiveLateFee|adjustLateFee|placeHold|clearHold|listHolds|markPeriodReady|getReconciliationStatus|getDashboard|previewNotifications|runNotificationDryRun|getNotificationScheduleStatus|getEmailDeliveryStatus|previewEmailDispatch|sendTestEmail|runTestEmailDispatch|retryFailedEmailEvent|resolveUnknownEmailEvent|runTestSmsDispatch|SHEET_CACHE_DURATION_MS_|TAB_SCHEMAS_|PROTECTED_TABS_|ID_PATTERNS_|EVENT_KEY_PATTERN_|SCHEMA_VERSION_)$' }],
+      'no-unused-vars': ['error', { argsIgnorePattern: '^_', caughtErrors: 'none', varsIgnorePattern: '^(_|.*_$|doGet|getHealth|getSchemaVersion|validateId|validateEventKey|importData|initializeTabs|verifyTabs|getReconciliationReport|createBackup|verifyBackup|exportAllData|getTenantBalance|getAuditLog|testLock|listTenants|getTenant|listProperties|saveTenant|deactivateTenant|authorizeTenantSms|authorizeTenantsSms|disableTenantSms|listLeases|getLease|saveLease|getLeaseSupersessionReport|generateRentCharges|generateNextMonthCharges|listCharges|getCharge|recordPayment|reconcilePayment|reversePayment|replacePayment|listPayments|getPayment|getTenantAccount|getOutstandingBalances|getUnpaidRentProjection|detectUnpaidRentDiscrepancies|listFeePolicies|listLateFeeCandidates|generateLateFeeCandidates|approveLateFee|waiveLateFee|adjustLateFee|placeHold|clearHold|listHolds|markPeriodReady|getReconciliationStatus|getDashboard|previewNotifications|runNotificationDryRun|getNotificationScheduleStatus|getEmailDeliveryStatus|previewEmailDispatch|sendTestEmail|runTestEmailDispatch|retryFailedEmailEvent|resolveUnknownEmailEvent|runTestSmsDispatch|getSmsDeliveryStatus|pollSmsDeliveryStatus|SHEET_CACHE_DURATION_MS_|TAB_SCHEMAS_|PROTECTED_TABS_|ID_PATTERNS_|EVENT_KEY_PATTERN_|SCHEMA_VERSION_)$' }],
     },
   },
 ];

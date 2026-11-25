@@ -895,6 +895,71 @@
             <button class="btn" id="nt-refresh-email" onclick="loadEmailDelivery()">Refresh delivery status</button>
           </div>
         </div>
+
+        <div class="card" id="nt-sms-card">
+          <div class="card-header">
+            <h2>SMS delivery</h2>
+            <span class="badge badge-status" id="nt-sms-badge">Checking mode…</span>
+          </div>
+          <div id="nt-sms-kill-banner" class="error-state" style="display:none">
+            SMS KILL SWITCH ACTIVE — no SMS is submitted.
+          </div>
+          <div class="scope-note">
+            ACCEPTED means accepted by the provider — delivery is not confirmed until a
+            status poll records DELIVERED or UNDELIVERED. There is no live batch control
+            here; LIVE SMS runs only from the scheduled trigger. TEST runs use allowlisted
+            recipients and never write SendLog.
+          </div>
+          <div id="nt-sms-error" class="error-state" style="display:none"></div>
+          <div class="summary-grid" id="nt-sms-summary"></div>
+          <div id="nt-sms-msg" aria-live="polite"></div>
+
+          <div class="dashboard-section-head">
+            <h3 class="section-title">Delivery exceptions</h3>
+            <span id="nt-sms-exception-count" class="dash-count"></span>
+          </div>
+          <div class="table-wrap" id="nt-sms-exception-wrap" style="display:none">
+            <table>
+              <thead>
+                <tr>
+                  <th>Event key</th>
+                  <th>Workflow</th>
+                  <th>Recipient</th>
+                  <th>Status</th>
+                  <th>Error</th>
+                  <th>Updated</th>
+                </tr>
+              </thead>
+              <tbody id="nt-sms-exception-body"></tbody>
+            </table>
+          </div>
+          <div id="nt-sms-exception-empty" class="empty-state">No SMS delivery exceptions.</div>
+
+          <div class="dashboard-section-head">
+            <h3 class="section-title">Recent SMS events</h3>
+          </div>
+          <div class="table-wrap" id="nt-sms-row-wrap" style="display:none">
+            <table>
+              <thead>
+                <tr>
+                  <th>Event key</th>
+                  <th>Workflow</th>
+                  <th>Status</th>
+                  <th>Recipient</th>
+                  <th>Provider</th>
+                  <th>Updated</th>
+                </tr>
+              </thead>
+              <tbody id="nt-sms-row-body"></tbody>
+            </table>
+          </div>
+          <div id="nt-sms-row-empty" class="empty-state">No SMS events recorded.</div>
+
+          <div class="search-bar">
+            <button class="btn" id="nt-refresh-sms" onclick="loadSmsDelivery()">Refresh SMS status</button>
+            <button class="btn" id="nt-poll-sms" onclick="pollSmsStatuses()">Poll provider statuses</button>
+          </div>
+        </div>
       </div>
 
       <!-- ======== System Page ======== -->
@@ -1255,7 +1320,7 @@
         else if (name === 'leases') loadLeases();
         else if (name === 'rent') loadRentPage();
         else if (name === 'fees') loadFeesPage();
-        else if (name === 'notifications') { loadNotificationScheduleStatus(); loadEmailDelivery(); }
+        else if (name === 'notifications') { loadNotificationScheduleStatus(); loadEmailDelivery(); loadSmsDelivery(); }
         else if (name === 'health') loadSystemInfo();
       }
 
@@ -3967,6 +4032,132 @@
       function showEmailMessage(message) {
         var target = document.getElementById('nt-email-msg');
         target.innerHTML = '<div class="scope-note">' + escapeHtml(message) + '</div>';
+      }
+
+      function smsModeBadgeClass(mode) {
+        if (mode === 'LIVE') { return 'badge-danger'; }
+        if (mode === 'TEST') { return 'badge-warning'; }
+        return 'badge-status';
+      }
+
+      function showSmsError(message) {
+        var box = document.getElementById('nt-sms-error');
+        box.textContent = message;
+        box.style.display = 'block';
+      }
+
+      function loadSmsDelivery() {
+        document.getElementById('nt-sms-error').style.display = 'none';
+        serverCall('getSmsDeliveryStatus', [], {
+          success: function (result) {
+            if (!result || result.success === false) {
+              showSmsError('Unable to load SMS delivery status.');
+              return;
+            }
+            renderSmsDelivery(result);
+          },
+          failure: function (err) {
+            showSmsError('Error loading SMS delivery status: ' + err);
+          },
+        });
+      }
+
+      function renderSmsDelivery(status) {
+        var health = status.health || {};
+        var badge = document.getElementById('nt-sms-badge');
+        badge.className = 'badge ' + smsModeBadgeClass(status.mode);
+        badge.textContent = status.mode +
+          (status.mode === 'LIVE' && !health.brandClassVerified ? ' · CONFIG REVIEW' : '');
+        document.getElementById('nt-sms-kill-banner').style.display =
+          health.killSwitch ? 'block' : 'none';
+
+        var bounds = status.status_sync || {};
+        document.getElementById('nt-sms-summary').innerHTML = [
+          '<div class="summary-tile"><div class="summary-label">Mode</div><div class="summary-value">' +
+            escapeHtml(status.mode || 'DISABLED') + '</div></div>',
+          '<div class="summary-tile"><div class="summary-label">Kill switch</div><div class="summary-value">' +
+            escapeHtml(health.killSwitch ? 'Active' : 'Clear') + '</div></div>',
+          '<div class="summary-tile"><div class="summary-label">Provider credentials</div><div class="summary-value">' +
+            escapeHtml(health.mode && health.mode !== 'DISABLED' ? 'Configured' : 'Not required') + '</div></div>',
+          '<div class="summary-tile"><div class="summary-label">Status window</div><div class="summary-value">' +
+            escapeHtml(bounds.ok ? (bounds.days + ' days') : 'Invalid') + '</div></div>',
+          '<div class="summary-tile"><div class="summary-label">Scheduler</div><div class="summary-value">' +
+            escapeHtml(status.scheduler_installed ? 'Installed' : 'Not installed') + '</div></div>',
+        ].join('');
+
+        var rows = status.rows || [];
+        var rowBody = document.getElementById('nt-sms-row-body');
+        rowBody.innerHTML = '';
+        var rowWrap = document.getElementById('nt-sms-row-wrap');
+        var rowEmpty = document.getElementById('nt-sms-row-empty');
+        if (rows.length === 0) {
+          rowWrap.style.display = 'none';
+          rowEmpty.style.display = 'block';
+        } else {
+          rowWrap.style.display = 'block';
+          rowEmpty.style.display = 'none';
+          rows.forEach(function (item) {
+            var tr = document.createElement('tr');
+            tr.innerHTML =
+              '<td><code>' + escapeHtml(item.event_key) + '</code></td>' +
+              '<td>' + escapeHtml(item.notice_type) + '</td>' +
+              '<td>' + escapeHtml(item.status) + '</td>' +
+              '<td>' + escapeHtml(item.recipient_masked || '—') + '</td>' +
+              '<td>' + escapeHtml(item.provider_id || '—') + '</td>' +
+              '<td>' + escapeHtml(item.updated_at || '—') + '</td>';
+            rowBody.appendChild(tr);
+          });
+        }
+
+        var exceptions = status.exceptions || [];
+        var body = document.getElementById('nt-sms-exception-body');
+        body.innerHTML = '';
+        var wrap = document.getElementById('nt-sms-exception-wrap');
+        var empty = document.getElementById('nt-sms-exception-empty');
+        document.getElementById('nt-sms-exception-count').textContent =
+          exceptions.length + ' event(s) need review';
+        if (exceptions.length === 0) {
+          wrap.style.display = 'none';
+          empty.style.display = 'block';
+        } else {
+          wrap.style.display = 'block';
+          empty.style.display = 'none';
+          exceptions.forEach(function (item) {
+            var tr = document.createElement('tr');
+            tr.innerHTML =
+              '<td><code>' + escapeHtml(item.event_key) + '</code></td>' +
+              '<td>' + escapeHtml(item.notice_type) + '</td>' +
+              '<td>' + escapeHtml(item.recipient_masked || '—') + '</td>' +
+              '<td>' + escapeHtml(item.status) + '</td>' +
+              '<td>' + escapeHtml(item.error_code || '—') + '</td>' +
+              '<td>' + escapeHtml(item.updated_at || '—') + '</td>';
+            body.appendChild(tr);
+          });
+        }
+      }
+
+      function pollSmsStatuses() {
+        var button = document.getElementById('nt-poll-sms');
+        var message = document.getElementById('nt-sms-msg');
+        button.disabled = true;
+        message.textContent = 'Polling provider statuses…';
+        serverCall('pollSmsDeliveryStatus', [100], {
+          success: function (result) {
+            button.disabled = false;
+            if (!result || result.success === false) {
+              message.textContent = 'Status poll refused: ' +
+                (((result && result.errors) || ['unknown error']).join(' '));
+              return;
+            }
+            message.textContent = 'Checked ' + result.checked + ' event(s); updated ' +
+              result.updated + '; opt-outs ' + result.suppressed + '.';
+            loadSmsDelivery();
+          },
+          failure: function (err) {
+            button.disabled = false;
+            message.textContent = 'Status poll failed: ' + err;
+          },
+        });
       }
 
       function loadEmailDelivery() {

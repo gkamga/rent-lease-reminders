@@ -398,6 +398,21 @@ function runTestSmsDispatch(runDate, maxSends, confirmation) {
 }
 
 /**
+ * Owner-only SMS health and bounded delivery-status evidence. Read-only.
+ */
+function getSmsDeliveryStatus(runDate) {
+  return getSmsDeliveryStatus_(runDate);
+}
+
+/**
+ * Owner-only bounded provider status poll for ACCEPTED SMS events. One
+ * request per event, no retry and no provider call under the script lock.
+ */
+function pollSmsDeliveryStatus(limit) {
+  return pollSmsDeliveryStatus_(limit);
+}
+
+/**
  * List leases with optional filters.
  */
 function listLeases(filters) {

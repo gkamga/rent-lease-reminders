@@ -288,6 +288,102 @@ function isTwilioMessagesUrl_(url) {
     .test(String(url === undefined || url === null ? '' : url));
 }
 
+/** True only for the pinned Twilio Message status resource. */
+function isTwilioMessageStatusUrl_(url) {
+  return /^https:\/\/api\.twilio\.com\/2010-04-01\/Accounts\/AC[0-9a-fA-F]{32}\/Messages\/SM[0-9a-fA-F]{32}\.json$/
+    .test(String(url === undefined || url === null ? '' : url));
+}
+
+/**
+ * Build a bounded status request for one message SID. Read-only; no retry.
+ */
+function buildSmsStatusRequest_(config, sid) {
+  var messageSid = String(sid === undefined || sid === null ? '' : sid).trim();
+  if (!config || !config.accountSid || !config.apiKeySid || !config.apiKeySecret) {
+    return { ok: false, errors: ['a resolved adapter configuration is required'], request: null };
+  }
+  if (!/^SM[0-9a-fA-F]{32}$/.test(messageSid)) {
+    return { ok: false, errors: ['provider_id is not a message SID'], request: null };
+  }
+  var request = {
+    url: SMS_ADAPTER_API_BASE_ + config.accountSid + '/Messages/' + messageSid + '.json',
+    method: 'get',
+    headers: {
+      Authorization: 'Basic ' + smsAdapterBase64Ascii_(config.apiKeySid + ':' + config.apiKeySecret),
+    },
+  };
+  if (!isTwilioMessageStatusUrl_(request.url)) {
+    return { ok: false, errors: ['status URL is not the pinned endpoint'], request: null };
+  }
+  return { ok: true, errors: [], request: request };
+}
+
+/**
+ * Parse one Message status resource. Never throws and never returns a secret.
+ */
+function classifyTwilioStatusResponse_(status, bodyText) {
+  var httpStatus = Number(status);
+  var parsed = null;
+  try {
+    parsed = JSON.parse(String(bodyText === undefined || bodyText === null ? '' : bodyText));
+  } catch (_e) {
+    parsed = null;
+  }
+  var providerStatus = parsed && parsed.status ? String(parsed.status) : '';
+  var errorCode = parsed && parsed.error_code !== undefined && parsed.error_code !== null
+    ? String(parsed.error_code) : '';
+  var base = {
+    http_status: isFinite(httpStatus) ? httpStatus : null,
+    provider_status: providerStatus,
+    error_code: errorCode,
+    error_message: smsAdapterRedactText_(parsed && (parsed.error_message || parsed.message)
+      ? String(parsed.error_message || parsed.message) : ''),
+    num_segments: parsed && parsed.num_segments !== undefined && parsed.num_segments !== null
+      ? Number(parsed.num_segments) : null,
+    price: parsed && parsed.price !== undefined && parsed.price !== null
+      ? String(parsed.price) : null,
+    suppression: false,
+  };
+
+  if (httpStatus !== 200) {
+    var reasonCode = httpStatus === 404 ? 'TWILIO_STATUS_NOT_FOUND'
+      : (httpStatus === 401 || httpStatus === 403 ? 'TWILIO_AUTH_FAILED'
+        : (httpStatus === 429 ? 'TWILIO_RATE_LIMITED'
+          : (httpStatus >= 500 ? 'TWILIO_PROVIDER_ERROR' : 'TWILIO_STATUS_HTTP_UNEXPECTED')));
+    base.ok = false;
+    base.reason_code = reasonCode;
+    base.application_status = '';
+    return base;
+  }
+  if (!parsed || !providerStatus) {
+    base.ok = false;
+    base.reason_code = 'TWILIO_STATUS_INCOMPLETE';
+    base.application_status = '';
+    return base;
+  }
+
+  var mapped = mapTwilioMessageStatus_(providerStatus);
+  if (errorCode === '21610') {
+    base.ok = true;
+    base.suppression = true;
+    base.reason_code = 'TWILIO_21610';
+    base.application_status = 'UNDELIVERED';
+    return base;
+  }
+  if (errorCode) {
+    var classified = classifyTwilioErrorCode_(errorCode);
+    base.ok = true;
+    base.reason_code = classified.reasonCode;
+    base.application_status = classified.classification === 'FAILED' ||
+      classified.classification === 'OPT_OUT_BLOCKED' ? 'UNDELIVERED' : mapped;
+    return base;
+  }
+  base.ok = true;
+  base.reason_code = '';
+  base.application_status = mapped;
+  return base;
+}
+
 /**
  * Build the form-encoded Create Message request. The secret appears only in
  * the Authorization header and is never part of the URL or payload.
@@ -335,9 +431,9 @@ function buildTwilioMessageRequest_(config, message) {
  * is ambiguous and is classified by the caller.
  */
 function smsHttpTransport_(request) {
-  if (!request || !isTwilioMessagesUrl_(request.url)) {
+  if (!request || (!isTwilioMessagesUrl_(request.url) && !isTwilioMessageStatusUrl_(request.url))) {
     throw smsAdapterError_('TWILIO_URL_REJECTED', 'FAILED',
-      'The request URL is not the pinned Twilio Messages endpoint.');
+      'The request URL is not a pinned Twilio Messages endpoint.');
   }
 
   var fetchFunction = null;
@@ -352,14 +448,17 @@ function smsHttpTransport_(request) {
       'The UrlFetchApp transport is unavailable; authorize script.external_request first.');
   }
 
-  var response = fetchFunction(request.url, {
+  var options = {
     method: request.method,
     headers: request.headers,
-    payload: request.payload,
     muteHttpExceptions: true,
     followRedirects: false,
     validateHttpsCertificates: true,
-  });
+  };
+  if (request.payload !== undefined && request.payload !== null) {
+    options.payload = request.payload;
+  }
+  var response = fetchFunction(request.url, options);
   return {
     status: response.getResponseCode(),
     bodyText: response.getContentText(),
@@ -513,6 +612,11 @@ function classifySmsTransportError_(error) {
     return { classification: 'UNKNOWN_REVIEW', reasonCode: 'TWILIO_TIMEOUT_UNKNOWN' };
   }
   return { classification: 'UNKNOWN_REVIEW', reasonCode: 'TWILIO_OUTCOME_UNKNOWN' };
+}
+
+/** Provider-neutral alias so status orchestration stays outside this module. */
+function classifySmsStatusResponse_(status, bodyText) {
+  return classifyTwilioStatusResponse_(status, bodyText);
 }
 
 /**
