@@ -352,3 +352,25 @@ test('the LIVE send-window guard rejects a moment outside the window', () => {
   assert.equal(rt.context.smsWithinSendWindow_({ window: null },
     new Date('2026-11-25T23:59:00-05:00')), true);
 });
+
+test('a TEST run blocked before submission is not reported complete', () => {
+  const data = workbook('TEST');
+  const guardData = {
+    ...data,
+    Tenants: data.Tenants.map(tenant => ({ ...tenant, sms_opt_out: 'True' })),
+  };
+  const rt = createEmailRuntime({ properties: testProperties(), tabs: data, now: NOW });
+  let calls = 0;
+
+  const result = rt.context.runTestSmsDispatchInternal_('2026-11-25', 1, 'RUN SMS TEST', {
+    snapshot: data,
+    guardData,
+    transport() { calls++; return { status: 201, bodyText: '{}' }; },
+  });
+
+  assert.equal(result.success, false, JSON.stringify(result));
+  assert.equal(result.counts.sent, 0);
+  assert.equal(calls, 0);
+  const run = rt.rowsOf('RunLog').find(row => row.job_name === 'SMS_TEST_SEND');
+  assert.equal(run.status, 'TEST_SEND_PARTIAL');
+});

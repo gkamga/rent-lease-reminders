@@ -1133,8 +1133,12 @@ function runTestSmsDispatchInternal_(runDate, maxSends, confirmation, options) {
     };
   }
 
+  var testComplete = result.counts.planned > 0 &&
+    result.counts.accepted === result.counts.planned &&
+    result.counts.failed === 0 && result.counts.unknown === 0 &&
+    result.counts.held === 0;
   var runId = recordSmsTestRun_(resolved.date,
-    result.counts.failed === 0 && result.counts.unknown === 0 ? 'TEST_SEND_COMPLETE' : 'TEST_SEND_PARTIAL',
+    testComplete ? 'TEST_SEND_COMPLETE' : 'TEST_SEND_PARTIAL',
     { planned: result.counts.planned, sent: result.counts.accepted,
       held: result.counts.held, failed: result.counts.failed },
     'test_sms=' + result.counts.accepted + '; failed=' + result.counts.failed +
@@ -1142,7 +1146,7 @@ function runTestSmsDispatchInternal_(runDate, maxSends, confirmation, options) {
       '; cost_cents=' + (result.estimated_cost_cents || 0));
 
   return {
-    success: result.counts.failed === 0 && result.counts.unknown === 0,
+    success: testComplete,
     run_id: runId,
     results: result.exceptions,
     counts: {
