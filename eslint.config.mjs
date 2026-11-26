@@ -100,6 +100,7 @@ export default [
         parseCsvLine_: 'readonly',
         // INC-01 backup
         createWorkbookBackup_: 'readonly',
+        backupTemporarySheetName_: 'readonly',
         createWorkbookBackupToFolder_: 'readonly',
         formatBackupTimestamp_: 'readonly',
         padTwo_: 'readonly',
