@@ -55,6 +55,36 @@
       }
       nav a:hover { background: #e8edf1; }
       nav a.active { background: var(--primary); color: white; border-color: var(--primary); }
+      .header-actions { display: flex; align-items: center; gap: .6rem; flex-wrap: wrap; }
+      .btn-settings { color: var(--text-muted); background: transparent; border-color: transparent; }
+      .btn-settings:hover { background: #e8edf1; color: var(--text); }
+
+      /* In-page view switch (Tenants / Leases) */
+      .segmented {
+        display: inline-flex;
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        overflow: hidden;
+        background: var(--surface);
+      }
+      .segmented-btn {
+        border: 0;
+        background: transparent;
+        color: var(--text);
+        padding: .5rem 1.1rem;
+        font-size: .88rem;
+        cursor: pointer;
+      }
+      .segmented-btn + .segmented-btn { border-left: 1px solid var(--border); }
+      .segmented-btn.active { background: var(--primary); color: white; }
+      .segmented-btn:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
+
+      /* Reminder exclusions stay collapsed until the owner opens them */
+      .exclusion-panel { margin: .75rem 0; }
+      .exclusion-panel summary { cursor: pointer; color: var(--text-muted); font-size: .88rem; }
+      .exclusion-list { margin: .5rem 0 0; padding-left: 1.2rem; font-size: .85rem; }
+      .exclusion-list li { margin-bottom: .25rem; }
+
       main { max-width: 80rem; margin: 0 auto; }
       .page { display: none; }
       .page.active { display: block; }
@@ -387,19 +417,18 @@
   <body>
     <header class="app-header">
       <h1>Rent &amp; Lease Manager</h1>
-      <span class="status">Version <?= health.version ?> · <?= health.environment ?> · Dry run</span>
+      <div class="header-actions">
+        <span class="status" id="env-indicator"><?= health.environment ?> — <?= health.dryRun ? 'Preview only' : 'Delivery configured' ?></span>
+        <button class="btn btn-sm btn-settings" onclick="openSettings()">Settings</button>
+      </div>
     </header>
 
     <nav aria-label="Primary">
       <ul>
         <li><a href="#" data-page="dashboard" class="active" aria-current="page" onclick="showPage('dashboard')">Dashboard</a></li>
-        <li><a href="#" data-page="tenants" onclick="showPage('tenants')">Tenants</a></li>
-        <li><a href="#" data-page="leases" onclick="showPage('leases')">Leases</a></li>
+        <li><a href="#" data-page="tenants" onclick="showPage('tenants')">Tenants &amp; Properties</a></li>
         <li><a href="#" data-page="outstanding" onclick="showPage('outstanding')">Outstanding Rent</a></li>
-        <li><a href="#" data-page="rent" onclick="showPage('rent')">Rent &amp; Payments</a></li>
-        <li><a href="#" data-page="fees" onclick="showPage('fees')">Fees &amp; Recon</a></li>
-        <li><a href="#" data-page="notifications" onclick="showPage('notifications')">Notifications</a></li>
-        <li><a href="#" data-page="health" onclick="showPage('health')">System</a></li>
+        <li><a href="#" data-page="notifications" onclick="showPage('notifications')">Reminders</a></li>
       </ul>
     </nav>
 
@@ -409,10 +438,9 @@
         <div class="card">
           <div class="card-header">
             <div>
-              <h2>Portfolio</h2>
-              <div class="scope-note">Rent, tenants and the next reminder at a glance.</div>
+              <h2>Dashboard</h2>
+              <div class="scope-note">Outstanding rent, late tenants, vacancy and upcoming lease renewals.</div>
             </div>
-            <span id="dash-readiness-badge" class="badge badge-status">Not loaded</span>
           </div>
           <div class="search-bar">
             <label class="sr-only" for="dash-period">Rent period</label>
@@ -435,95 +463,116 @@
         </div>
       </div>
 
-      <!-- ======== Tenants Page ======== -->
+      <!-- ======== Tenants & Properties Page (tenants, units and leases) ======== -->
       <div id="page-tenants" class="page">
         <div class="card">
           <div class="card-header">
-            <h2>Tenants</h2>
-            <div style="display:flex;gap:.5rem;flex-wrap:wrap">
-              <button class="btn" onclick="openBulkSmsAuthorization()">Authorize SMS for selected</button>
-              <button class="btn btn-primary" onclick="openTenantForm()">+ Add Tenant</button>
+            <div>
+              <h2>Tenants &amp; Properties</h2>
+              <div class="scope-note">Find tenants, see the unit they occupy and manage lease dates and renewals.</div>
             </div>
           </div>
-          <div class="search-bar">
-            <input type="text" id="tenant-search" placeholder="Search name, ID, email, unit…" oninput="debounceSearch('tenants')">
-            <select id="tenant-active-filter" onchange="loadTenants()">
-              <option value="all">All tenants</option>
-              <option value="active" selected>Active only</option>
-              <option value="inactive">Inactive only</option>
-            </select>
-            <select id="tenant-property-filter" onchange="loadTenants()">
-              <option value="">All properties</option>
-            </select>
-          </div>
-          <div id="tenant-loading" class="loading">Loading tenants…</div>
-          <div id="tenant-empty" class="empty-state" style="display:none">No tenants found.</div>
-          <div id="tenant-error" class="error-state" style="display:none"></div>
-          <div class="table-wrap" id="tenant-table-wrap" style="display:none">
-            <table>
-              <thead>
-                <tr>
-                  <th><input type="checkbox" id="tenant-select-all" onclick="toggleAllTenants(this.checked)" title="Select all"></th>
-                  <th>Name</th>
-                  <th>ID</th>
-                  <th>Property / Unit</th>
-                  <th>Email / Phone</th>
-                  <th>Leases</th>
-                  <th>Status</th>
-                  <th>SMS</th>
-                  <th></th>
-                </tr>
-              </thead>
-              <tbody id="tenant-table-body"></tbody>
-            </table>
+          <div class="segmented" role="tablist" aria-label="Tenants or leases">
+            <button type="button" class="segmented-btn active" id="props-tab-tenants" role="tab" aria-selected="true" onclick="showPropertiesView('tenants')">Tenants</button>
+            <button type="button" class="segmented-btn" id="props-tab-leases" role="tab" aria-selected="false" onclick="showPropertiesView('leases')">Leases</button>
           </div>
         </div>
-      </div>
 
-      <!-- ======== Leases Page ======== -->
-      <div id="page-leases" class="page">
-        <div class="card">
-          <div class="card-header">
-            <h2>Leases</h2>
-            <button class="btn btn-primary" onclick="openLeaseForm()">+ Add Lease</button>
+        <section id="props-tenant-view">
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h2>Tenants</h2>
+                <div id="tenant-occupancy-summary" class="scope-note"></div>
+              </div>
+              <div style="display:flex;gap:.5rem;flex-wrap:wrap">
+                <button class="btn" onclick="openBulkSmsAuthorization()">Authorize SMS for selected</button>
+                <button class="btn btn-primary" onclick="openTenantForm()">+ Add Tenant</button>
+              </div>
+            </div>
+            <div class="search-bar">
+              <input type="text" id="tenant-search" placeholder="Search name, ID, email, unit…" oninput="debounceSearch('tenants')">
+              <select id="tenant-active-filter" onchange="loadTenants()">
+                <option value="all">All tenants</option>
+                <option value="active" selected>Active only</option>
+                <option value="inactive">Inactive only</option>
+              </select>
+              <select id="tenant-occupancy-filter" onchange="renderTenantTable(state.tenants)" aria-label="Unit occupancy">
+                <option value="">All units</option>
+                <option value="OCCUPIED">Occupied</option>
+                <option value="VACANT">Vacant</option>
+              </select>
+              <select id="tenant-property-filter" onchange="loadTenants()">
+                <option value="">All properties</option>
+              </select>
+            </div>
+            <div id="tenant-loading" class="loading">Loading tenants…</div>
+            <div id="tenant-empty" class="empty-state" style="display:none">No tenants found.</div>
+            <div id="tenant-error" class="error-state" style="display:none"></div>
+            <div class="table-wrap" id="tenant-table-wrap" style="display:none">
+              <table>
+                <thead>
+                  <tr>
+                    <th><input type="checkbox" id="tenant-select-all" onclick="toggleAllTenants(this.checked)" title="Select all"></th>
+                    <th>Name</th>
+                    <th>Property / Unit</th>
+                    <th>Contact</th>
+                    <th>Leases</th>
+                    <th>Status</th>
+                    <th>SMS</th>
+                    <th></th>
+                  </tr>
+                </thead>
+                <tbody id="tenant-table-body"></tbody>
+              </table>
+            </div>
           </div>
-          <div class="search-bar">
-            <select id="lease-status-filter" onchange="loadLeases()">
-              <option value="">All statuses</option>
-              <option value="ACTIVE">Active</option>
-              <option value="FUTURE">Future</option>
-              <option value="EXPIRED">Expired</option>
-            </select>
-            <select id="lease-tenant-filter" onchange="loadLeases()">
-              <option value="">All tenants</option>
-            </select>
+        </section>
+
+        <section id="props-lease-view" style="display:none">
+          <div class="card">
+            <div class="card-header">
+              <h2>Leases</h2>
+              <button class="btn btn-primary" onclick="openLeaseForm()">+ Add Lease</button>
+            </div>
+            <div class="search-bar">
+              <select id="lease-status-filter" onchange="loadLeases()">
+                <option value="">All statuses</option>
+                <option value="ACTIVE">Active</option>
+                <option value="FUTURE">Future</option>
+                <option value="EXPIRED">Expired</option>
+              </select>
+              <select id="lease-tenant-filter" onchange="loadLeases()">
+                <option value="">All tenants</option>
+              </select>
+            </div>
+            <div id="lease-loading" class="loading">Loading leases…</div>
+            <div id="lease-empty" class="empty-state" style="display:none">No leases found.</div>
+            <div id="lease-error" class="error-state" style="display:none"></div>
+            <div class="search-bar">
+              <button class="btn" onclick="loadLeaseIntegrityReport()">Check supersession integrity</button>
+            </div>
+            <div id="lease-integrity"></div>
+            <div class="table-wrap" id="lease-table-wrap" style="display:none">
+              <table>
+                <thead>
+                  <tr>
+                    <th>ID</th>
+                    <th>Tenant</th>
+                    <th>Start</th>
+                    <th>End</th>
+                    <th>Rent</th>
+                    <th>Due</th>
+                    <th>Status</th>
+                    <th>Renewal</th>
+                    <th></th>
+                  </tr>
+                </thead>
+                <tbody id="lease-table-body"></tbody>
+              </table>
+            </div>
           </div>
-          <div id="lease-loading" class="loading">Loading leases…</div>
-          <div id="lease-empty" class="empty-state" style="display:none">No leases found.</div>
-          <div id="lease-error" class="error-state" style="display:none"></div>
-          <div class="search-bar">
-            <button class="btn" onclick="loadLeaseIntegrityReport()">Check supersession integrity</button>
-          </div>
-          <div id="lease-integrity"></div>
-          <div class="table-wrap" id="lease-table-wrap" style="display:none">
-            <table>
-              <thead>
-                <tr>
-                  <th>ID</th>
-                  <th>Tenant</th>
-                  <th>Start</th>
-                  <th>End</th>
-                  <th>Rent</th>
-                  <th>Due</th>
-                  <th>Status</th>
-                  <th>Renewal</th>
-                  <th></th>
-                </tr>
-              </thead>
-              <tbody id="lease-table-body"></tbody>
-            </table>
-          </div>
-        </div>
+        </section>
       </div>
 
       <!-- ======== Outstanding Rent Page (Simplified MVP 1.1) ======== -->
@@ -588,149 +637,6 @@
         </div>
       </div>
 
-      <!-- ======== Rent & Payments Page ======== -->
-      <div id="page-rent" class="page">
-        <div class="card">
-          <div class="card-header">
-            <h2>Rent &amp; Payments</h2>
-            <div style="display:flex;gap:.5rem;flex-wrap:wrap">
-              <button class="btn btn-primary" onclick="openPaymentForm()">+ Record Payment</button>
-              <button class="btn" onclick="generateChargesForPeriod()">Generate Charges</button>
-              <button class="btn" onclick="generateNextMonthCharges()">Generate Next Month</button>
-            </div>
-          </div>
-          <div class="search-bar">
-            <input type="month" id="rp-period" aria-label="Rent period">
-            <select id="rp-status-filter" onchange="loadRentPage()" aria-label="Payment status">
-              <option value="">All payment statuses</option>
-              <option value="UNRECONCILED">Unreconciled</option>
-              <option value="RECONCILED">Reconciled</option>
-              <option value="REVERSED">Reversed</option>
-            </select>
-            <button class="btn" onclick="loadRentPage()">Load period</button>
-          </div>
-          <div id="rp-msg"></div>
-          <div class="summary-grid" id="rp-summary"></div>
-          <div id="rp-loading" class="loading">Loading ledger…</div>
-          <div id="rp-error" class="error-state" style="display:none"></div>
-          <div id="rp-discrepancy"></div>
-
-          <h3 class="section-title">Outstanding balances</h3>
-          <div class="table-wrap" id="rp-balance-wrap" style="display:none">
-            <table>
-              <thead>
-                <tr>
-                  <th>Tenant</th>
-                  <th>Current rent</th>
-                  <th>Approved fees</th>
-                  <th>Older balance</th>
-                  <th>Unapplied credit</th>
-                  <th>Unreconciled</th>
-                  <th>Total due</th>
-                </tr>
-              </thead>
-              <tbody id="rp-balance-body"></tbody>
-            </table>
-          </div>
-          <div id="rp-balance-empty" class="empty-state" style="display:none">No tenants found.</div>
-
-          <h3 class="section-title">Payments</h3>
-          <div class="table-wrap" id="rp-payment-wrap" style="display:none">
-            <table>
-              <thead>
-                <tr>
-                  <th>Payment</th>
-                  <th>Tenant</th>
-                  <th>Date</th>
-                  <th>Amount</th>
-                  <th>Allocated</th>
-                  <th>Unapplied</th>
-                  <th>Status</th>
-                  <th>Periods</th>
-                  <th>Actions</th>
-                </tr>
-              </thead>
-              <tbody id="rp-payment-body"></tbody>
-            </table>
-          </div>
-          <div id="rp-payment-empty" class="empty-state" style="display:none">No payments in this period.</div>
-        </div>
-      </div>
-
-      <!-- ======== Fees & Reconciliation Page (INC-04) ======== -->
-      <div id="page-fees" class="page">
-        <div class="card">
-          <div class="card-header">
-            <h2>Late Fees &amp; Reconciliation</h2>
-            <div style="display:flex;gap:.5rem;flex-wrap:wrap">
-              <button class="btn btn-primary" onclick="generateFeeCandidatesFromUi()">Generate Fee Candidates</button>
-              <button class="btn" onclick="markPeriodReadyFromUi()">Mark Period READY</button>
-            </div>
-          </div>
-          <div class="search-bar">
-            <input type="month" id="fr-period" aria-label="Rent period">
-            <input type="date" id="fr-asof" aria-label="As-of date">
-            <button class="btn" onclick="loadFeesPage()">Load period</button>
-          </div>
-          <div id="fr-msg"></div>
-
-          <h3 class="section-title">Reconciliation status</h3>
-          <div id="fr-recon-status"></div>
-
-          <h3 class="section-title">Late-fee candidates</h3>
-          <div class="table-wrap" id="fr-candidate-wrap" style="display:none">
-            <table>
-              <thead>
-                <tr>
-                  <th>Charge</th><th>Tenant</th><th>Unpaid at deadline</th><th>Fee</th>
-                  <th>Policy</th><th>Status</th><th>Actions</th>
-                </tr>
-              </thead>
-              <tbody id="fr-candidate-body"></tbody>
-            </table>
-          </div>
-          <div id="fr-candidate-empty" class="empty-state" style="display:none">No late-fee candidates for this period.</div>
-
-          <h3 class="section-title">Fee policies</h3>
-          <div class="table-wrap" id="fr-policy-wrap" style="display:none">
-            <table>
-              <thead>
-                <tr><th>Policy</th><th>Type</th><th>Amount/Rate</th><th>Effective</th><th>Active</th></tr>
-              </thead>
-              <tbody id="fr-policy-body"></tbody>
-            </table>
-          </div>
-
-          <h3 class="section-title">Dispute holds</h3>
-          <div class="form-grid" style="margin-bottom:.75rem">
-            <div class="form-group">
-              <label for="fh-tenant">Tenant *</label>
-              <select id="fh-tenant"><option value="">Select tenant…</option></select>
-            </div>
-            <div class="form-group">
-              <label for="fh-scope">Scope (YYYY-MM or lease ID) *</label>
-              <input id="fh-scope" placeholder="e.g. 2026-12">
-            </div>
-            <div class="form-group full">
-              <label for="fh-reason">Reason *</label>
-              <input id="fh-reason" maxlength="500">
-            </div>
-            <div class="form-actions">
-              <button class="btn btn-primary" onclick="placeHoldFromUi()">Place hold</button>
-            </div>
-          </div>
-          <div class="table-wrap" id="fr-hold-wrap" style="display:none">
-            <table>
-              <thead>
-                <tr><th>Hold</th><th>Tenant</th><th>Scope</th><th>Reason</th><th>Active</th><th>Actions</th></tr>
-              </thead>
-              <tbody id="fr-hold-body"></tbody>
-            </table>
-          </div>
-          <div id="fr-hold-empty" class="empty-state" style="display:none">No holds.</div>
-        </div>
-      </div>
-
       <!-- ======== Notifications Page (INC-06 dry run) ======== -->
       <div id="page-notifications" class="page">
         <div class="card">
@@ -746,15 +652,15 @@
           <div class="reminder-choice" role="radiogroup" aria-label="Reminder type">
             <label class="reminder-option" for="nt-type-upcoming">
               <input type="radio" name="nt-type" id="nt-type-upcoming" value="UPCOMING_RENT" checked onchange="selectNotificationType()">
-              <span><strong>Upcoming rent</strong><small>Next month's rent, a few days before the month ends.</small></span>
+              <span><strong>Upcoming rent</strong><small>Five days before the month ends.</small></span>
             </label>
             <label class="reminder-option" for="nt-type-overdue">
               <input type="radio" name="nt-type" id="nt-type-overdue" value="OVERDUE_RENT" onchange="selectNotificationType()">
-              <span><strong>Overdue rent</strong><small>Rent still unpaid after the due date.</small></span>
+              <span><strong>Overdue rent</strong><small>On the sixth day of the month.</small></span>
             </label>
             <label class="reminder-option" for="nt-type-renewal">
               <input type="radio" name="nt-type" id="nt-type-renewal" value="LEASE_RENEWAL" onchange="selectNotificationType()">
-              <span><strong>Lease renewal</strong><small>Two months before a lease ends.</small></span>
+              <span><strong>Lease renewal</strong><small>Two calendar months before the lease ends.</small></span>
             </label>
           </div>
           <label class="sr-only" for="nt-date">Notification run date</label>
@@ -781,7 +687,7 @@
                 <thead>
                   <tr>
                     <th>Tenant</th>
-                    <th>Channel / status</th>
+                    <th>Channel</th>
                     <th>Why</th>
                   </tr>
                 </thead>
@@ -789,6 +695,11 @@
               </table>
             </div>
             <div id="nt-empty" class="empty-state" style="display:none">No recipients to show.</div>
+
+            <details class="exclusion-panel" id="nt-exclusions" style="display:none">
+              <summary id="nt-exclusion-summary">Why some tenants are not included</summary>
+              <ul id="nt-exclusion-list" class="exclusion-list"></ul>
+            </details>
 
             <h3 class="section-title">Message preview</h3>
             <div class="search-bar">
@@ -800,9 +711,8 @@
             <h3 class="section-title">3. Review — no sending</h3>
             <div id="nt-review-banner" class="success-msg"></div>
             <div id="nt-review-note" class="scope-note" style="margin-top:.5rem">
-              This preview sends nothing and changes nothing: no email, SMS, late fee,
-              rent charge, tenant record, trigger, or month readiness. Email and SMS
-              delivery remain disabled unless the owner separately enables them.
+              This preview sends nothing and changes nothing. Email and SMS delivery
+              remain off unless the owner separately enables them.
             </div>
             <div id="nt-last-run" style="margin-top:.75rem"></div>
           </div>
@@ -1002,32 +912,6 @@
         </details>
       </div>
 
-      <!-- ======== System Page ======== -->
-      <div id="page-health" class="page">
-        <div class="card">
-          <div class="card-header"><h2>System Information</h2></div>
-          <div class="detail-grid">
-            <div class="detail-item"><div class="detail-label">Version</div><div class="detail-value" id="sys-version"></div></div>
-            <div class="detail-item"><div class="detail-label">Environment</div><div class="detail-value" id="sys-env"></div></div>
-            <div class="detail-item"><div class="detail-label">Status</div><div class="detail-value" id="sys-status"></div></div>
-            <div class="detail-item"><div class="detail-label">Mode</div><div class="detail-value" id="sys-mode"></div></div>
-            <div class="detail-item"><div class="detail-label">Email</div><div class="detail-value" id="sys-email"></div></div>
-            <div class="detail-item"><div class="detail-label">SMS</div><div class="detail-value" id="sys-sms"></div></div>
-          </div>
-        </div>
-        <div class="card">
-          <div class="card-header"><h2>Audit Log</h2></div>
-          <div id="audit-table-wrap">
-            <div id="audit-loading" class="loading">Loading audit log…</div>
-            <div class="table-wrap" id="audit-table-contents" style="display:none">
-              <table>
-                <thead><tr><th>Time</th><th>Action</th><th>Entity</th><th>Details</th></tr></thead>
-                <tbody id="audit-body"></tbody>
-              </table>
-            </div>
-          </div>
-        </div>
-      </div>
     </main>
 
     <!-- ======== Tenant Form Modal ======== -->
@@ -1173,64 +1057,6 @@
       </div>
     </div>
 
-    <!-- ======== Payment Form Modal ======== -->
-    <div id="payment-modal" class="modal-overlay" style="display:none">
-      <div class="modal">
-        <h3 id="payment-modal-title">Record Payment</h3>
-        <div id="pf-msg"></div>
-        <div class="form-grid">
-          <div class="form-group full">
-            <label for="pf-tenant">Tenant *</label>
-            <select id="pf-tenant" onchange="loadPaymentCharges()">
-              <option value="">Select tenant…</option>
-            </select>
-          </div>
-          <div class="form-group">
-            <label for="pf-amount">Amount (USD) *</label>
-            <input id="pf-amount" type="number" min="0.01" step="0.01" placeholder="e.g. 1100.00">
-          </div>
-          <div class="form-group">
-            <label for="pf-date">Received date *</label>
-            <input id="pf-date" type="date">
-          </div>
-          <div class="form-group full">
-            <label for="pf-reference">Reference *</label>
-            <input id="pf-reference" maxlength="120" placeholder="Check number, transfer ID, note reference">
-          </div>
-          <div class="form-group full">
-            <label for="pf-note">Note</label>
-            <input id="pf-note" maxlength="500">
-          </div>
-          <div class="form-group full" id="pf-reason-group" style="display:none">
-            <label for="pf-reason">Correction reason *</label>
-            <input id="pf-reason" maxlength="500" placeholder="Why the original payment is being replaced">
-          </div>
-        </div>
-
-        <h4 style="margin:1rem 0 .35rem">Explicit charge allocations *</h4>
-        <div id="pf-charge-summary" class="warn-text"></div>
-        <div id="pf-alloc-body"></div>
-        <button class="btn btn-sm" onclick="addAllocationRow()">+ Add allocation</button>
-        <div id="pf-errors" class="error-text" style="margin-top:.75rem"></div>
-
-        <div class="form-actions">
-          <button class="btn btn-primary" id="pf-save-btn" onclick="savePaymentForm()">Save payment</button>
-          <button class="btn" onclick="closePaymentForm()">Cancel</button>
-        </div>
-      </div>
-    </div>
-
-    <!-- ======== Tenant Account Modal ======== -->
-    <div id="account-modal" class="modal-overlay" style="display:none">
-      <div class="modal">
-        <h3 id="account-title">Tenant Account</h3>
-        <div id="account-content"></div>
-        <div class="form-actions">
-          <button class="btn btn-sm" onclick="closeModal('account-modal')">Close</button>
-        </div>
-      </div>
-    </div>
-
     <!-- ======== Tenant Detail Modal ======== -->
     <div id="tenant-detail-modal" class="modal-overlay" style="display:none">
       <div class="modal">
@@ -1305,6 +1131,40 @@
       </div>
     </div>
 
+    <!-- ======== Settings Modal ======== -->
+    <div id="settings-modal" class="modal-overlay" style="display:none">
+      <div class="modal">
+        <div class="card-header">
+          <h3>Settings</h3>
+          <button class="btn btn-sm" onclick="closeModal('settings-modal')">Close</button>
+        </div>
+        <div class="detail-grid">
+          <div class="detail-item"><div class="detail-label">Environment</div><div class="detail-value" id="settings-env"></div></div>
+          <div class="detail-item"><div class="detail-label">Version</div><div class="detail-value" id="settings-version"></div></div>
+          <div class="detail-item"><div class="detail-label">Status</div><div class="detail-value" id="settings-status"></div></div>
+          <div class="detail-item"><div class="detail-label">Delivery mode</div><div class="detail-value" id="settings-mode"></div></div>
+          <div class="detail-item"><div class="detail-label">Email</div><div class="detail-value" id="settings-email"></div></div>
+          <div class="detail-item"><div class="detail-label">SMS</div><div class="detail-value" id="settings-sms"></div></div>
+        </div>
+        <div class="scope-note" style="margin-top:.75rem">
+          Reminder delivery is disabled by default. Configuration is managed in the
+          script's owner settings; this page only reports the active state.
+        </div>
+        <details class="technical-panel" style="margin-top:1rem">
+          <summary>Recent activity</summary>
+          <div id="audit-table-wrap">
+            <div id="audit-loading" class="loading">Loading activity…</div>
+            <div class="table-wrap" id="audit-table-contents" style="display:none">
+              <table>
+                <thead><tr><th>Time</th><th>Action</th><th>Entity</th><th>Details</th></tr></thead>
+                <tbody id="audit-body"></tbody>
+              </table>
+            </div>
+          </div>
+        </details>
+      </div>
+    </div>
+
     <script>
       // ============================================================
       // State
@@ -1324,15 +1184,6 @@
         editingTenantId: null,
         editingLeaseId: null,
         leaseSuccessorLoaded: false,
-        // INC-03 rent ledger state.
-        rentPeriod: '',
-        outstanding: null,
-        rentPayments: [],
-        paymentCharges: [],
-        paymentAllocationRows: [],
-        replacingPaymentId: null,
-        // INC-04 fees & reconciliation state.
-        feesPeriod: '',
         // INC-05 dashboard state. The server response is authoritative; the
         // client only filters and formats it.
         dashboard: null,
@@ -1366,12 +1217,23 @@
 
         if (name === 'dashboard') loadDashboard();
         else if (name === 'tenants') loadTenants();
-        else if (name === 'leases') loadLeases();
         else if (name === 'outstanding') loadOutstandingPage();
-        else if (name === 'rent') loadRentPage();
-        else if (name === 'fees') loadFeesPage();
         else if (name === 'notifications') { loadNotificationScheduleStatus(); loadEmailDelivery(); loadSmsDelivery(); }
-        else if (name === 'health') loadSystemInfo();
+      }
+
+      /** Switch between the tenant list and the lease list on one screen. */
+      function showPropertiesView(view) {
+        var leases = view === 'leases';
+        document.getElementById('props-tenant-view').style.display = leases ? 'none' : 'block';
+        document.getElementById('props-lease-view').style.display = leases ? 'block' : 'none';
+        var tenantTab = document.getElementById('props-tab-tenants');
+        var leaseTab = document.getElementById('props-tab-leases');
+        tenantTab.classList[leases ? 'remove' : 'add']('active');
+        leaseTab.classList[leases ? 'add' : 'remove']('active');
+        tenantTab.setAttribute('aria-selected', leases ? 'false' : 'true');
+        leaseTab.setAttribute('aria-selected', leases ? 'true' : 'false');
+        if (leases) loadLeases();
+        else loadTenants();
       }
 
       // ============================================================
@@ -1428,7 +1290,6 @@
             }
             state.dashboard = result;
             state.dashboardPeriod = result.period;
-            state.rentPeriod = result.period;
             document.getElementById('dash-period').value = result.period;
             renderDashboard(result);
           },
@@ -1466,66 +1327,27 @@
           parseInt(match[3], 10) + ', ' + match[1];
       }
 
-      function notificationTypeLabel(types) {
-        var labels = [];
-        (types || []).forEach(function (type) {
-          if (type === 'UPCOMING_RENT') labels.push('Upcoming rent');
-          else if (type === 'OVERDUE_RENT') labels.push('Overdue rent');
-          else if (type === 'LEASE_RENEWAL') labels.push('Lease renewal');
-          else labels.push(String(type));
-        });
-        return labels.join(' + ');
-      }
-
-      function dashboardDeliveryLabel() {
-        var health = state.health || {};
-        var emailOff = health.emailEnabled === false || health.deliveryMode === 'DISABLED';
-        var smsOff = health.smsEnabled === false || health.smsDeliveryMode === 'DISABLED';
-        if (emailOff && smsOff) return 'Email and SMS off';
-        return health.dryRun === true ? 'Preview only' : 'Delivery configured';
-      }
-
-      function dashboardReadinessLabel(readiness) {
-        var display = (readiness && (readiness.display_status || readiness.status)) || 'OPEN';
-        if (display === 'READY') return 'Month ready';
-        if (display === 'REVIEW REQUIRED') return 'Review needed';
-        return 'Month review open';
-      }
-
       function dashboardActionLabel(page) {
-        if (page === 'rent') return 'Open rent';
-        if (page === 'fees') return 'Review fees';
-        if (page === 'leases') return 'Open leases';
+        if (page === 'outstanding') return 'Update balances';
+        if (page === 'leases') return 'View leases';
         if (page === 'tenants') return 'Open tenants';
         if (page === 'notifications') return 'Review reminders';
         return 'Open';
       }
 
       var DASHBOARD_ATTENTION_ORDER_ = { HIGH: 0, MEDIUM: 1, INFO: 2 };
+      // Only issues the simplified screens can act on are shown on the
+      // dashboard. Ledger, fee and reconciliation exceptions stay in the
+      // backend but are not landlord-facing concerns here.
+      var DASHBOARD_ATTENTION_PAGES_ = {
+        outstanding: true, tenants: true, leases: true, notifications: true,
+      };
+      var DASHBOARD_ATTENTION_NOTICE_TYPES_ = {
+        NOTIFICATION_MISSED: true, NOTIFICATION_PREVIEW_DUE: true,
+      };
 
       function dashboardAttentionText(key, count, fallback) {
         var plural = count === 1 ? '' : 's';
-        if (key === 'MISSING_RENT_CHARGE') {
-          return 'Monthly rent charges have not been generated for ' + count +
-            ' active lease' + plural + '.';
-        }
-        if (key === 'UNRECONCILED_PAYMENT') {
-          return count + ' payment' + plural + (count === 1 ? ' is' : ' are') +
-            ' not reconciled, so ' + (count === 1 ? 'it is' : 'they are') +
-            ' not counted as paid.';
-        }
-        if (key === 'PROPOSED_FEE') {
-          return count + ' late fee' + plural + ' waiting for your review.';
-        }
-        if (key === 'ACTIVE_HOLD') {
-          return count + ' dispute hold' + plural + ' suppressing reminders for affected tenants.';
-        }
-        if (key === 'MONTH_REVIEW_REQUIRED') {
-          return 'The ledger for this month changed after review; review it again if you use reconciliation.';
-        }
-        if (key === 'MONTH_NOT_READY') {
-          return 'This month is not ready for reminders yet.';
-        }
         if (key === 'LEASE_EXPIRING') {
           return count + ' lease' + plural + ' expiring within 60 days.';
         }
@@ -1535,23 +1357,11 @@
         if (key === 'NOTIFICATION_PREVIEW_DUE') {
           return 'A reminder preview is due today.';
         }
-        if (key === 'NOTIFICATION_PERIOD_BLOCKED') {
-          return 'The overdue reminder is blocked because this month is not ready.';
-        }
-        if (key === 'NOTIFICATION_DATA_CONFLICT') {
-          return count + ' reminder data conflict' + plural + ' need review.';
-        }
-        if (key === 'NOTIFICATION_TEMPLATE_MISSING') {
-          return count + ' approved reminder message' + plural + ' missing.';
-        }
-        if (key === 'NOTIFICATION_TEMPLATE_CONFLICT') {
-          return count + ' reminder message conflict' + plural + ' need review.';
-        }
         if (count > 1) {
           return count + ' item' + plural + ' need review' +
             (fallback ? ': ' + fallback : '.');
         }
-        return fallback || 'Some records need review in Fees & Reconciliation.';
+        return fallback || 'Some records need review.';
       }
 
       function dashboardAttentionSort(items) {
@@ -1566,7 +1376,7 @@
         return items;
       }
 
-      function groupDashboardAttention(exceptions, outstanding) {
+      function groupDashboardAttention(exceptions) {
         var groups = {};
         var order = [];
         function add(key, severity, page, fallback) {
@@ -1585,42 +1395,20 @@
           if (!groups[key].fallback && fallback) groups[key].fallback = fallback;
         }
 
-        var result = [];
-        var o = outstanding || {};
-        var startingCount = parseInt(o.starting_balance_tenant_count, 10) || 0;
-        if (startingCount > 0) {
-          result.push({
-            key: 'STARTING_BALANCE', severity: 'INFO', page: 'rent',
-            text: startingCount + ' tenant' + (startingCount === 1 ? '' : 's') +
-              ' have outstanding starting balances (' +
-              formatDashboardMoney(o.starting_balance_cents) + ').',
-          });
-        }
-
         (exceptions || []).forEach(function (item) {
           var type = String(item.type || '');
-          if (type === 'MISSING_RENT_CHARGE') {
-            add(type, 'MEDIUM', 'rent', item.title);
-          } else if (type === 'UNRECONCILED_PAYMENT') {
-            add(type, 'HIGH', 'rent', item.title);
-          } else if (type === 'PROPOSED_FEE') {
-            add(type, 'MEDIUM', 'fees', item.title);
-          } else if (type === 'ACTIVE_HOLD') {
-            add(type, 'HIGH', 'fees', item.title);
-          } else if (type === 'MONTH_REVIEW_REQUIRED') {
-            add(type, 'HIGH', 'fees', item.title);
-          } else if (type === 'MONTH_NOT_READY') {
-            add(type, 'MEDIUM', 'fees', item.title);
-          } else if (type === 'LEASE_EXPIRING') {
+          if (type === 'LEASE_EXPIRING') {
             add(type, 'INFO', 'leases', item.title);
-          } else if (type.indexOf('NOTIFICATION_') === 0) {
+          } else if (DASHBOARD_ATTENTION_NOTICE_TYPES_[type]) {
             add(type, item.severity || 'INFO', 'notifications', item.title);
-          } else {
-            add(type || 'OTHER', item.severity || 'INFO',
-              item.action_page || 'dashboard', item.title);
+          } else if (item.action_page &&
+              DASHBOARD_ATTENTION_PAGES_[item.action_page] &&
+              type.indexOf('NOTIFICATION_') !== 0) {
+            add(type || 'OTHER', item.severity || 'INFO', item.action_page, item.title);
           }
         });
 
+        var result = [];
         order.forEach(function (key) {
           var group = groups[key];
           result.push({
@@ -1675,18 +1463,7 @@
 
       function renderDashboardAttention(data) {
         var target = document.getElementById('dash-exceptions');
-        var attention = groupDashboardAttention(
-          data.exceptions || [], data.outstanding || {}
-        );
-        var warnings = data.data_quality_warnings || [];
-        if (warnings.length > 0) {
-          attention.push({
-            key: 'DATA_QUALITY', severity: 'MEDIUM', page: 'fees',
-            text: warnings.length + ' data check' + (warnings.length === 1 ? '' : 's') +
-              ' need review in Fees & Reconciliation.',
-          });
-          dashboardAttentionSort(attention);
-        }
+        var attention = groupDashboardAttention(data.exceptions || []);
 
         document.getElementById('dash-exception-count').textContent = attention.length > 0
           ? attention.length + ' item(s) need attention'
@@ -1710,39 +1487,21 @@
       function renderDashboard(data) {
         document.getElementById('dash-loading').style.display = 'none';
         document.getElementById('dash-content').style.display = 'block';
-
-        var readiness = data.readiness || {};
-        var displayStatus = readiness.display_status || readiness.status || 'OPEN';
-        var reviewRequired = readiness.review_required === true ||
-          displayStatus === 'REVIEW REQUIRED';
-        var badge = document.getElementById('dash-readiness-badge');
-        badge.className = 'badge ' + (displayStatus === 'READY'
-          ? 'badge-active'
-          : (reviewRequired ? 'badge-warning' : 'badge-status'));
-        badge.textContent = dashboardReadinessLabel(readiness);
-        badge.title = displayStatus +
-          (readiness.revision ? ' · revision ' + readiness.revision : '');
-
         renderDashboardSummaries(data);
         renderDashboardAttention(data);
       }
 
       function navigateDashboard(actionPage, period) {
         var targetPeriod = period || state.dashboardPeriod;
-        if (actionPage === 'rent') {
-          document.getElementById('rp-period').value = targetPeriod;
-          showPage('rent');
-        } else if (actionPage === 'fees') {
-          document.getElementById('fr-period').value = targetPeriod;
-          showPage('fees');
-        } else if (actionPage === 'leases') {
-          showPage('leases');
+        if (actionPage === 'leases') {
+          showPage('tenants');
+          showPropertiesView('leases');
         } else if (actionPage === 'tenants') {
           showPage('tenants');
         } else if (actionPage === 'outstanding') {
           document.getElementById('or-period').value = targetPeriod;
           showPage('outstanding');
-        } else if (actionPage === 'notifications') {
+        } else if (actionPage === 'notifications' || actionPage === 'reminders') {
           showPage('notifications');
         } else {
           showPage('dashboard');
@@ -1792,41 +1551,64 @@
 
       function renderTenantTable(tenants) {
         var tbody = document.getElementById('tenant-table-body');
+        var all = tenants || [];
+        var occupancyFilter = document.getElementById('tenant-occupancy-filter').value;
+        var visible = all.filter(function (t) {
+          return !occupancyFilter || (t.occupancy || 'OCCUPIED') === occupancyFilter;
+        });
+
+        var occupied = 0;
+        var vacant = 0;
+        all.forEach(function (t) {
+          if ((t.occupancy || 'OCCUPIED') === 'VACANT') vacant++;
+          else occupied++;
+        });
+        document.getElementById('tenant-occupancy-summary').textContent =
+          all.length + ' tenant record' + (all.length === 1 ? '' : 's') + ' · ' +
+          occupied + ' occupied · ' + vacant + ' vacant' +
+          (occupancyFilter ? ' · showing ' + visible.length : '');
+
         tbody.innerHTML = '';
 
-        if (tenants.length === 0) {
+        if (visible.length === 0) {
           document.getElementById('tenant-table-wrap').style.display = 'none';
           document.getElementById('tenant-empty').style.display = 'block';
+          document.getElementById('tenant-empty').textContent = all.length > 0
+            ? 'No tenants match the selected occupancy.'
+            : 'No tenants found.';
           return;
         }
 
         document.getElementById('tenant-table-wrap').style.display = 'block';
         document.getElementById('tenant-empty').style.display = 'none';
 
-        for (var i = 0; i < tenants.length; i++) {
-          var t = tenants[i];
+        for (var i = 0; i < visible.length; i++) {
+          var t = visible[i];
           var tr = document.createElement('tr');
           var activeBadge = t.active
             ? '<span class="badge badge-active">Active</span>'
             : '<span class="badge badge-inactive">Inactive</span>';
+          var occupancyBadge = (t.occupancy || 'OCCUPIED') === 'VACANT'
+            ? '<span class="badge badge-warning">Vacant unit</span>'
+            : '<span class="badge badge-status">Occupied</span>';
           var smsBadge = t.sms_opt_out
             ? '<span class="badge badge-inactive">Opted out</span>'
             : (t.sms_consent
               ? '<span class="badge badge-active">Authorized</span>'
               : '<span class="badge badge-status">Not authorized</span>');
+          var propertyText = escapeHtml(t.property_label || t.property || '—') +
+            (t.unit ? '<br><small>' + escapeHtml(t.unit) + '</small>' : '') +
+            (t.address_1 ? '<br><small>' + escapeHtml(t.address_1) + '</small>' : '');
 
           tr.innerHTML =
             '<td><input type="checkbox" class="tenant-select" value="' + escapeHtml(t.tenant_id) + '"></td>' +
             '<td class="clickable" onclick="showTenantDetail(\'' + t.tenant_id + '\')">' + escapeHtml(t.name) +
               (t.tenant_id ? '<br><small style="color:var(--text-muted)">' + escapeHtml(t.tenant_id) + '</small>' : '') +
             '</td>' +
-            '<td><small>' + escapeHtml(t.tenant_id) + '</small></td>' +
-            '<td>' + escapeHtml(t.property) +
-              (t.unit ? '<br><small>' + escapeHtml(t.unit) + '</small>' : '') +
-            '</td>' +
+            '<td>' + propertyText + '</td>' +
             '<td><small>' + escapeHtml(t.email) + '<br>' + escapeHtml(t.phone_e164) + '</small></td>' +
             '<td>' + (t.leaseCount || 0) + '</td>' +
-            '<td>' + activeBadge + '</td>' +
+            '<td>' + activeBadge + ' ' + occupancyBadge + '</td>' +
             '<td>' + smsBadge + '</td>' +
             '<td><button class="btn btn-sm" onclick="showTenantDetail(\'' + t.tenant_id + '\')">View</button></td>';
 
@@ -1901,17 +1683,14 @@
       function populateTenantSelectors() {
         var tenantSel = document.getElementById('lf-tenant');
         var leaseFilter = document.getElementById('lease-tenant-filter');
-        var holdSel = document.getElementById('fh-tenant');
 
         // Preserve an in-progress edit and the active lease filter across
         // selector refreshes (for example after a tenant is created).
         var selectedTenant = tenantSel.value;
         var selectedFilter = leaseFilter.value;
-        var selectedHold = holdSel.value;
 
         tenantSel.innerHTML = '<option value="">Select tenant…</option>';
         leaseFilter.innerHTML = '<option value="">All tenants</option>';
-        holdSel.innerHTML = '<option value="">Select tenant…</option>';
 
         var tenants = state.allTenants || [];
         for (var i = 0; i < tenants.length; i++) {
@@ -1924,11 +1703,6 @@
           opt2.value = tenants[i].tenant_id;
           opt2.textContent = tenants[i].name + ' (' + tenants[i].tenant_id + ')';
           leaseFilter.appendChild(opt2);
-
-          var opt3 = document.createElement('option');
-          opt3.value = tenants[i].tenant_id;
-          opt3.textContent = tenants[i].name + ' (' + tenants[i].tenant_id + ')';
-          holdSel.appendChild(opt3);
         }
 
         if (selectedTenant && optionExists(tenantSel, selectedTenant)) {
@@ -1936,9 +1710,6 @@
         }
         if (selectedFilter && optionExists(leaseFilter, selectedFilter)) {
           leaseFilter.value = selectedFilter;
-        }
-        if (selectedHold && optionExists(holdSel, selectedHold)) {
-          holdSel.value = selectedHold;
         }
       }
 
@@ -2970,7 +2741,7 @@
       }
 
       // ============================================================
-      // Rent & Payments (INC-03)
+      // Shared date and money helpers
       // ============================================================
       function padDatePart(value) {
         return (value < 10 ? '0' : '') + value;
@@ -2987,924 +2758,34 @@
           '-' + padDatePart(d.getDate());
       }
 
-      /** Convert a dollars input value to integer cents, or null. */
-      function dollarsToCents(value) {
-        if (value === '' || value === null || value === undefined) return null;
-        var dollars = Number(value);
-        if (!isFinite(dollars) || dollars <= 0) return null;
-        var cents = Math.round(dollars * 100);
-        return cents > 0 ? cents : null;
-      }
-
       function centsToDollars(cents) {
         return (Number(cents || 0) / 100).toFixed(2);
       }
 
-      function formatMoney(cents) {
-        var value = Number(cents || 0);
-        var sign = value < 0 ? '-' : '';
-        var abs = Math.abs(value);
-        var dollars = Math.floor(abs / 100);
-        var remainder = abs % 100;
-        return sign + '$' + dollars + '.' + (remainder < 10 ? '0' : '') + remainder;
-      }
-
-      function showRentMessage(kind, text) {
-        var target = document.getElementById('rp-msg');
-        if (!target) return;
-        var css = kind === 'error' ? 'error-state' : 'success-msg';
-        target.innerHTML = '<div class="' + css + '">' + escapeHtml(text) + '</div>';
-      }
-
-      function loadRentPage() {
-        var periodInput = document.getElementById('rp-period');
-        if (!periodInput.value) {
-          periodInput.value = state.rentPeriod || currentMonthString();
-        }
-        state.rentPeriod = periodInput.value;
-        var period = state.rentPeriod;
-        var statusFilter = document.getElementById('rp-status-filter').value;
-
-        document.getElementById('rp-loading').style.display = 'block';
-        document.getElementById('rp-error').style.display = 'none';
-        document.getElementById('rp-msg').innerHTML = '';
-        document.getElementById('rp-discrepancy').innerHTML = '';
-        document.getElementById('rp-balance-wrap').style.display = 'none';
-        document.getElementById('rp-payment-wrap').style.display = 'none';
-
-        serverCall('getOutstandingBalances', [{
-          period: period,
-          activeOnly: true,
-          outstandingOnly: true,
-        }], {
-          success: function (result) {
-            document.getElementById('rp-loading').style.display = 'none';
-            if (!result || result.success === false) {
-              document.getElementById('rp-error').style.display = 'block';
-              document.getElementById('rp-error').textContent =
-                'Error loading balances: ' + ((result && result.errors) || []).join(' ');
-              return;
-            }
-            state.outstanding = result;
-            renderRentSummary(result);
-            renderBalanceTable(result.balances || []);
-          },
-          failure: function (err) {
-            document.getElementById('rp-loading').style.display = 'none';
-            document.getElementById('rp-error').style.display = 'block';
-            document.getElementById('rp-error').textContent = 'Error loading balances: ' + err;
-          }
-        });
-
-        var paymentFilter = { period: period, limit: 250 };
-        if (statusFilter) paymentFilter.status = statusFilter;
-        serverCall('listPayments', [paymentFilter], {
-          success: function (result) {
-            state.rentPayments = (result && result.payments) ? result.payments : [];
-            renderPaymentTable(state.rentPayments);
-          },
-          failure: function (err) {
-            document.getElementById('rp-error').style.display = 'block';
-            document.getElementById('rp-error').textContent = 'Error loading payments: ' + err;
-          }
-        });
-
-        serverCall('detectUnpaidRentDiscrepancies', [period], {
-          success: function (result) {
-            renderDiscrepancy(result);
-          },
-          failure: function (err) {
-            renderDiscrepancy({ success: false, errors: [String(err)] });
-          }
-        });
-      }
-
-      function renderRentSummary(outstanding) {
-        var totals = outstanding.totals || {};
-        var review = outstanding.review_status || 'OPEN';
-        var tiles = [
-          { label: 'Current rent unpaid', value: formatMoney(totals.current_rent_unpaid_cents) },
-          { label: 'Approved fees', value: formatMoney(totals.approved_fee_cents) },
-          { label: 'Older balance', value: formatMoney(totals.prior_balance_cents) },
-          { label: 'Unapplied credit', value: formatMoney(totals.unapplied_credit_cents), cls: 'credit' },
-          { label: 'Unreconciled', value: formatMoney(totals.unreconciled_payment_cents), cls: 'pending' },
-          { label: 'Total due', value: formatMoney(totals.total_due_cents) },
-          { label: 'Review status', value: review }
-        ];
-        var html = '';
-        for (var i = 0; i < tiles.length; i++) {
-          html += '<div class="summary-tile ' + (tiles[i].cls || '') + '">' +
-            '<div class="summary-label">' + escapeHtml(tiles[i].label) + '</div>' +
-            '<div class="summary-value">' + escapeHtml(tiles[i].value) + '</div>' +
-            '</div>';
-        }
-        document.getElementById('rp-summary').innerHTML = html;
-      }
-
-      function renderBalanceTable(balances) {
-        var tbody = document.getElementById('rp-balance-body');
-        tbody.innerHTML = '';
-        if (!balances || balances.length === 0) {
-          document.getElementById('rp-balance-wrap').style.display = 'none';
-          document.getElementById('rp-balance-empty').style.display = 'block';
-          return;
-        }
-        document.getElementById('rp-balance-empty').style.display = 'none';
-        document.getElementById('rp-balance-wrap').style.display = 'block';
-        for (var i = 0; i < balances.length; i++) {
-          var row = balances[i];
-          var tr = document.createElement('tr');
-          tr.innerHTML =
-            '<td class="clickable" onclick="showTenantAccountRow(\'' + escapeHtml(row.tenant_id) + '\')">' +
-              escapeHtml(row.name) +
-              '<br><small>' + escapeHtml(row.tenant_id) + '</small></td>' +
-            '<td class="money">' + escapeHtml(formatMoney(row.current_rent_unpaid_cents)) + '</td>' +
-            '<td class="money">' + escapeHtml(formatMoney(row.approved_fee_cents)) + '</td>' +
-            '<td class="money">' + escapeHtml(formatMoney(row.prior_balance_cents)) + '</td>' +
-            '<td class="money">' + escapeHtml(formatMoney(row.unapplied_credit_cents)) + '</td>' +
-            '<td class="money">' + escapeHtml(formatMoney(row.unreconciled_payment_cents)) + '</td>' +
-            '<td class="money"><strong>' + escapeHtml(formatMoney(row.total_due_cents)) + '</strong></td>';
-          tbody.appendChild(tr);
-        }
-      }
-
-      function showTenantAccountRow(tenantId) {
-        document.getElementById('account-title').textContent = 'Tenant Account ' + tenantId;
-        document.getElementById('account-content').innerHTML = '<div class="loading">Loading account…</div>';
-        showModal('account-modal');
-
-        serverCall('getTenantAccount', [tenantId, state.rentPeriod], {
-          success: function (account) {
-            if (!account || account.success === false) {
-              document.getElementById('account-content').innerHTML =
-                '<div class="error-state">Account unavailable.</div>';
-              return;
-            }
-            document.getElementById('account-title').textContent =
-              account.tenant.name + ' · ' + account.period;
-
-            var html = '<div class="detail-grid">' +
-              '<div class="detail-item"><div class="detail-label">Current rent unpaid</div><div class="detail-value money">' + formatMoney(account.current_rent_unpaid_cents) + '</div></div>' +
-              '<div class="detail-item"><div class="detail-label">Approved fees</div><div class="detail-value money">' + formatMoney(account.approved_fee_cents) + '</div></div>' +
-              '<div class="detail-item"><div class="detail-label">Older balance</div><div class="detail-value money">' + formatMoney(account.prior_balance_cents) + '</div></div>' +
-              '<div class="detail-item"><div class="detail-label">Unapplied credit</div><div class="detail-value money">' + formatMoney(account.unapplied_credit_cents) + '</div></div>' +
-              '<div class="detail-item"><div class="detail-label">Unreconciled payment</div><div class="detail-value money">' + formatMoney(account.unreconciled_payment_cents) + '</div></div>' +
-              '<div class="detail-item"><div class="detail-label">Total due</div><div class="detail-value money"><strong>' + formatMoney(account.total_due_cents) + '</strong></div></div>' +
-              '<div class="detail-item"><div class="detail-label">Review status</div><div class="detail-value">' + escapeHtml(account.review_status || 'OPEN') + '</div></div>' +
-              '</div>';
-
-            if (account.charges && account.charges.length > 0) {
-              html += '<h4 style="margin:1rem 0 .5rem">Charges</h4><div class="table-wrap"><table>' +
-                '<thead><tr><th>Charge</th><th>Period</th><th>Category</th><th>Amount</th><th>Paid</th><th>Unpaid</th></tr></thead><tbody>';
-              for (var c = 0; c < account.charges.length; c++) {
-                var charge = account.charges[c];
-                html += '<tr><td>' + escapeHtml(charge.charge_id) + '</td>' +
-                  '<td>' + escapeHtml(charge.rent_period) + '</td>' +
-                  '<td>' + escapeHtml(charge.category) + '</td>' +
-                  '<td class="money">' + formatMoney(charge.amount_cents) + '</td>' +
-                  '<td class="money">' + formatMoney(charge.allocated_cents) + '</td>' +
-                  '<td class="money">' + formatMoney(charge.unpaid_cents) + '</td></tr>';
-              }
-              html += '</tbody></table></div>';
-            }
-
-            if (account.payments && account.payments.length > 0) {
-              html += '<h4 style="margin:1rem 0 .5rem">Payments</h4><div class="table-wrap"><table>' +
-                '<thead><tr><th>Payment</th><th>Date</th><th>Amount</th><th>Allocated</th><th>Unapplied</th><th>Status</th></tr></thead><tbody>';
-              for (var p = 0; p < account.payments.length; p++) {
-                var payment = account.payments[p];
-                html += '<tr><td>' + escapeHtml(payment.payment_id) + '</td>' +
-                  '<td>' + escapeHtml(payment.received_date) + '</td>' +
-                  '<td class="money">' + formatMoney(payment.amount_cents) + '</td>' +
-                  '<td class="money">' + formatMoney(payment.allocated_cents) + '</td>' +
-                  '<td class="money">' + formatMoney(payment.unapplied_cents) + '</td>' +
-                  '<td>' + escapeHtml(payment.status) + '</td></tr>';
-              }
-              html += '</tbody></table></div>';
-            }
-
-            document.getElementById('account-content').innerHTML = html;
-          },
-          failure: function (err) {
-            document.getElementById('account-content').innerHTML =
-              '<div class="error-state">' + escapeHtml(err) + '</div>';
-          }
-        });
-      }
-
-      function renderPaymentTable(payments) {
-        var tbody = document.getElementById('rp-payment-body');
-        tbody.innerHTML = '';
-        if (!payments || payments.length === 0) {
-          document.getElementById('rp-payment-wrap').style.display = 'none';
-          document.getElementById('rp-payment-empty').style.display = 'block';
-          return;
-        }
-        document.getElementById('rp-payment-empty').style.display = 'none';
-        document.getElementById('rp-payment-wrap').style.display = 'block';
-
-        for (var i = 0; i < payments.length; i++) {
-          var p = payments[i];
-          var statusClass = p.status === 'RECONCILED' ? 'badge-active'
-            : (p.status === 'REVERSED' ? 'badge-inactive' : 'badge-status');
-          var actions = '';
-          if (p.status === 'UNRECONCILED') {
-            actions += '<button class="btn btn-sm" onclick="reconcilePaymentFromUi(\'' +
-              escapeHtml(p.payment_id) + '\')">Reconcile</button> ';
-          }
-          if (p.status !== 'REVERSED') {
-            actions += '<button class="btn btn-sm" onclick="reversePaymentFromUi(\'' +
-              escapeHtml(p.payment_id) + '\')">Reverse</button> ' +
-              '<button class="btn btn-sm" onclick="openPaymentForm(\'' +
-              escapeHtml(p.payment_id) + '\')">Replace</button>';
-          }
-          if (!actions) actions = '<small>—</small>';
-
-          var periods = (p.periods || []).join(', ');
-          var tr = document.createElement('tr');
-          tr.innerHTML =
-            '<td><small>' + escapeHtml(p.payment_id) + '</small><br>' +
-              escapeHtml(p.reference || '') + '</td>' +
-            '<td>' + escapeHtml(p.tenant_name || p.tenant_id) + '</td>' +
-            '<td>' + escapeHtml(p.received_date || '') + '</td>' +
-            '<td class="money">' + escapeHtml(formatMoney(p.amount_cents)) + '</td>' +
-            '<td class="money">' + escapeHtml(formatMoney(p.allocated_cents)) + '</td>' +
-            '<td class="money">' + escapeHtml(formatMoney(p.unapplied_cents)) + '</td>' +
-            '<td><span class="badge ' + statusClass + '">' + escapeHtml(p.status) + '</span></td>' +
-            '<td><small>' + escapeHtml(periods) + '</small></td>' +
-            '<td>' + actions + '</td>';
-          tbody.appendChild(tr);
-        }
-      }
-
-      function renderDiscrepancy(result) {
-        var target = document.getElementById('rp-discrepancy');
-        if (!target) return;
-        if (!result) { target.innerHTML = ''; return; }
-        if (result.success === false) {
-          target.innerHTML = '<div class="error-state">Discrepancy check failed: ' +
-            escapeHtml((result.errors || []).join(' ')) + '</div>';
-          return;
-        }
-        if (result.tabPresent === false) {
-          target.innerHTML = '<div class="warn-text">The read-only Unpaid Rent tab is not present; projection not compared.</div>';
-          return;
-        }
-        if (result.discrepancyFree) {
-          target.innerHTML = '<div class="success-msg">Unpaid Rent projection matches the read-only tab (' +
-            result.rowsCompared + ' rows compared).</div>';
-        } else {
-          target.innerHTML = '<div class="error-state">Projection mismatch: ' +
-            (result.mismatches || []).length + ' field difference(s), ' +
-            (result.missingInTab || []).length + ' missing from tab, ' +
-            (result.missingInProjection || []).length + ' missing from projection.</div>';
-        }
-      }
-
-      function generateChargesForPeriod() {
-        var period = document.getElementById('rp-period').value || state.rentPeriod || currentMonthString();
-        if (!confirm('Generate any missing rent charges for ' + period + '?')) return;
-        serverCall('generateRentCharges', [period], {
-          success: function (result) {
-            if (!result || result.success === false) {
-              showRentMessage('error', ((result && result.errors) || ['Charge generation failed.']).join(' '));
-              return;
-            }
-            showRentMessage('success', 'Created ' + result.created + ' charge(s); skipped ' +
-              result.skipped + ' existing or ineligible lease(s).');
-            loadRentPage();
-          },
-          failure: function (err) { showRentMessage('error', 'Charge generation failed: ' + err); }
-        });
-      }
-
-      function generateNextMonthCharges() {
-        if (!confirm('Generate charges for the month after the property-local today?')) return;
-        serverCall('generateNextMonthCharges', [], {
-          success: function (result) {
-            if (!result || result.success === false) {
-              showRentMessage('error', ((result && result.errors) || ['Charge generation failed.']).join(' '));
-              return;
-            }
-            showRentMessage('success', 'Created ' + result.created + ' charge(s) for ' +
-              result.nextPeriod + '.');
-            document.getElementById('rp-period').value = result.nextPeriod;
-            loadRentPage();
-          },
-          failure: function (err) { showRentMessage('error', 'Charge generation failed: ' + err); }
-        });
-      }
-
-      function populatePaymentTenantSelector() {
-        var select = document.getElementById('pf-tenant');
-        var selected = select.value;
-        select.innerHTML = '<option value="">Select tenant…</option>';
-        var tenants = state.allTenants || [];
-        for (var i = 0; i < tenants.length; i++) {
-          var option = document.createElement('option');
-          option.value = tenants[i].tenant_id;
-          option.textContent = tenants[i].name + ' (' + tenants[i].tenant_id + ')';
-          select.appendChild(option);
-        }
-        if (selected && optionExists(select, selected)) {select.value = selected;}
-      }
-
-      function openPaymentForm(paymentId, presetTenantId) {
-        state.replacingPaymentId = paymentId || null;
-        state.paymentCharges = [];
-        state.paymentAllocationRows = [];
-        document.getElementById('pf-alloc-body').innerHTML = '';
-        document.getElementById('pf-charge-summary').textContent = '';
-        document.getElementById('pf-errors').textContent = '';
-        document.getElementById('pf-msg').innerHTML = '';
-        document.getElementById('pf-save-btn').disabled = false;
-        document.getElementById('pf-reason-group').style.display = paymentId ? '' : 'none';
-        document.getElementById('payment-modal-title').textContent =
-          paymentId ? 'Replace Payment ' + paymentId : 'Record Payment';
-
-        ensureTenantSelectors(function () {
-          populatePaymentTenantSelector();
-          if (paymentId) {
-            serverCall('getPayment', [paymentId], {
-              success: function (payment) {
-                if (!payment) {
-                  alert('Payment not found.');
-                  return;
-                }
-                document.getElementById('pf-tenant').value = payment.tenant_id;
-                document.getElementById('pf-amount').value = centsToDollars(payment.amount_cents);
-                document.getElementById('pf-date').value = payment.received_date || todayDateString();
-                document.getElementById('pf-reference').value = payment.reference || '';
-                document.getElementById('pf-note').value = payment.note || '';
-                document.getElementById('pf-reason').value = '';
-                showModal('payment-modal');
-                fetchPaymentCharges(payment.tenant_id, payment.payment_id, function (charges) {
-                  var allocations = payment.allocations || [];
-                  for (var i = 0; i < allocations.length; i++) {
-                    if (allocations[i].status === 'ACTIVE') {
-                      addAllocationRow(allocations[i].charge_id, allocations[i].amount_cents);
-                    }
-                  }
-                });
-              },
-              failure: function (err) { alert('Error loading payment: ' + err); }
-            });
-          } else {
-            document.getElementById('pf-tenant').value = presetTenantId || '';
-            document.getElementById('pf-amount').value = '';
-            document.getElementById('pf-date').value = todayDateString();
-            document.getElementById('pf-reference').value = '';
-            document.getElementById('pf-note').value = '';
-            document.getElementById('pf-reason').value = '';
-            showModal('payment-modal');
-            if (presetTenantId) { loadPaymentCharges(); }
-          }
-        });
-      }
-
-      function closePaymentForm() {
-        closeModal('payment-modal');
-        state.replacingPaymentId = null;
-        state.paymentAllocationRows = [];
-      }
-
-      function fetchPaymentCharges(tenantId, excludePaymentId, callback) {
-        if (!tenantId) {
-          state.paymentCharges = [];
-          document.getElementById('pf-alloc-body').innerHTML = '';
-          state.paymentAllocationRows = [];
-          document.getElementById('pf-charge-summary').textContent = 'Select a tenant to load charges.';
-          if (callback) callback([]);
-          return;
-        }
-        var filters = {tenantId: tenantId, status: 'POSTED', outstandingOnly: true};
-        if (excludePaymentId) filters.excludePaymentId = excludePaymentId;
-        serverCall('listCharges', [filters], {
-          success: function (result) {
-            state.paymentCharges = (result && result.charges) ? result.charges : [];
-            document.getElementById('pf-alloc-body').innerHTML = '';
-            state.paymentAllocationRows = [];
-            var summary = state.paymentCharges.length === 0
-              ? 'No outstanding charges for this tenant.'
-              : state.paymentCharges.length + ' outstanding charge(s) available.';
-            document.getElementById('pf-charge-summary').textContent = summary;
-            if (callback) callback(state.paymentCharges);
-          },
-          failure: function (err) {
-            document.getElementById('pf-charge-summary').textContent = 'Could not load charges: ' + err;
-            if (callback) callback([]);
-          }
-        });
-      }
-
-      function loadPaymentCharges() {
-        var tenantId = document.getElementById('pf-tenant').value;
-        fetchPaymentCharges(tenantId, state.replacingPaymentId, function (charges) {
-          if (charges.length > 0 && state.paymentAllocationRows.length === 0) {
-            addAllocationRow();
-          }
-        });
-      }
-
-      function addAllocationRow(chargeId, amountCents) {
-        if (!state.paymentCharges || state.paymentCharges.length === 0) return;
-        var body = document.getElementById('pf-alloc-body');
-        var row = document.createElement('div');
-        row.className = 'alloc-row';
-
-        var select = document.createElement('select');
-        var found = false;
-        for (var i = 0; i < state.paymentCharges.length; i++) {
-          var charge = state.paymentCharges[i];
-          var option = document.createElement('option');
-          option.value = charge.charge_id;
-          option.textContent = charge.category + ' ' + charge.rent_period + ' · ' +
-            charge.charge_id + ' · remaining ' + formatMoney(charge.remaining_cents);
-          select.appendChild(option);
-          if (charge.charge_id === chargeId) found = true;
-        }
-        if (chargeId && !found) {
-          var extra = document.createElement('option');
-          extra.value = chargeId;
-          extra.textContent = chargeId + ' (current allocation)';
-          select.appendChild(extra);
-        }
-        select.value = chargeId || (state.paymentCharges[0] && state.paymentCharges[0].charge_id) || '';
-
-        var input = document.createElement('input');
-        input.type = 'number';
-        input.min = '0.01';
-        input.step = '0.01';
-        input.placeholder = 'Amount (USD)';
-        input.value = amountCents ? centsToDollars(amountCents) : '';
-
-        var remove = document.createElement('button');
-        remove.className = 'btn btn-sm';
-        remove.textContent = 'Remove';
-
-        row.appendChild(select);
-        row.appendChild(input);
-        row.appendChild(remove);
-        body.appendChild(row);
-
-        var entry = {element: row, select: select, input: input};
-        remove.addEventListener('click', function () {
-          removeAllocationRow(entry);
-        });
-        state.paymentAllocationRows.push(entry);
-      }
-
-      function removeAllocationRow(entry) {
-        var index = -1;
-        for (var i = 0; i < state.paymentAllocationRows.length; i++) {
-          if (state.paymentAllocationRows[i] === entry) {index = i; break;}
-        }
-        if (index === -1) return;
-        state.paymentAllocationRows.splice(index, 1);
-        var body = document.getElementById('pf-alloc-body');
-        body.innerHTML = '';
-        for (var r = 0; r < state.paymentAllocationRows.length; r++) {
-          body.appendChild(state.paymentAllocationRows[r].element);
-        }
-      }
-
-      function collectPaymentAllocations() {
-        var allocations = [];
-        var errors = [];
-        for (var i = 0; i < state.paymentAllocationRows.length; i++) {
-          var entry = state.paymentAllocationRows[i];
-          var chargeId = entry.select.value;
-          var cents = dollarsToCents(entry.input.value);
-          if (!chargeId) {
-            errors.push('Allocation ' + (i + 1) + ': choose a charge.');
-            continue;
-          }
-          if (cents === null) {
-            errors.push('Allocation ' + (i + 1) + ': enter a positive amount.');
-            continue;
-          }
-          allocations.push({charge_id: chargeId, amount_cents: cents});
-        }
-        if (allocations.length === 0) {errors.push('At least one charge allocation is required.');}
-        return {allocations: allocations, errors: errors};
-      }
-
-      function savePaymentForm() {
-        var errorsTarget = document.getElementById('pf-errors');
-        errorsTarget.textContent = '';
-        var tenantId = document.getElementById('pf-tenant').value;
-        var amountCents = dollarsToCents(document.getElementById('pf-amount').value);
-        var receivedDate = document.getElementById('pf-date').value;
-        var reference = document.getElementById('pf-reference').value.trim();
-
-        if (!tenantId) {errorsTarget.textContent = 'Tenant is required.'; return;}
-        if (amountCents === null) {errorsTarget.textContent = 'Amount must be a positive dollar amount.'; return;}
-        if (!receivedDate) {errorsTarget.textContent = 'Received date is required.'; return;}
-        if (!reference) {errorsTarget.textContent = 'Reference is required.'; return;}
-
-        var collected = collectPaymentAllocations();
-        if (collected.errors.length > 0) {
-          errorsTarget.textContent = collected.errors.join(' ');
-          return;
-        }
-        var allocatedTotal = 0;
-        for (var i = 0; i < collected.allocations.length; i++) {
-          allocatedTotal += collected.allocations[i].amount_cents;
-        }
-        if (allocatedTotal > amountCents) {
-          errorsTarget.textContent = 'Allocations exceed the payment amount.';
-          return;
-        }
-
-        var reason = document.getElementById('pf-reason').value.trim();
-        if (state.replacingPaymentId && !reason) {
-          errorsTarget.textContent = 'A correction reason is required to replace a payment.';
-          return;
-        }
-
-        var payload = {
-          tenant_id: tenantId,
-          amount_cents: amountCents,
-          received_date: receivedDate,
-          reference: reference,
-          note: document.getElementById('pf-note').value.trim(),
-          allocations: collected.allocations,
-        };
-
-        var saveBtn = document.getElementById('pf-save-btn');
-        saveBtn.disabled = true;
-        document.getElementById('pf-msg').innerHTML = '<div class="loading">Saving…</div>';
-
-        var method = state.replacingPaymentId ? 'replacePayment' : 'recordPayment';
-        var wasReplacing = Boolean(state.replacingPaymentId);
-        var args = state.replacingPaymentId
-          ? [state.replacingPaymentId, payload, reason]
-          : [payload];
-
-        serverCall(method, args, {
-          success: function (result) {
-            saveBtn.disabled = false;
-            if (!result || result.success === false) {
-              document.getElementById('pf-msg').innerHTML = '';
-              errorsTarget.textContent = ((result && result.errors) || ['Save failed.']).join(' ');
-              return;
-            }
-            closePaymentForm();
-            showRentMessage('success', (wasReplacing ? 'Payment replaced' : 'Payment recorded') +
-              ': ' + result.payment_id + ' (' + result.status + ')');
-            loadRentPage();
-          },
-          failure: function (err) {
-            saveBtn.disabled = false;
-            document.getElementById('pf-msg').innerHTML = '';
-            errorsTarget.textContent = String(err);
-          }
-        });
-      }
-
-      function reconcilePaymentFromUi(paymentId) {
-        if (!confirm('Mark ' + paymentId + ' as reconciled after verifying the funds cleared?')) return;
-        serverCall('reconcilePayment', [paymentId], {
-          success: function (result) {
-            if (!result || result.success === false) {
-              showRentMessage('error', ((result && result.errors) || ['Reconciliation failed.']).join(' '));
-              return;
-            }
-            showRentMessage('success', paymentId + ' reconciled.');
-            loadRentPage();
-          },
-          failure: function (err) { showRentMessage('error', 'Reconciliation failed: ' + err); }
-        });
-      }
-
-      function reversePaymentFromUi(paymentId) {
-        var reason = prompt('Reason for reversing ' + paymentId + ' (required):');
-        if (reason === null || !reason.trim()) return;
-        serverCall('reversePayment', [paymentId, reason.trim()], {
-          success: function (result) {
-            if (!result || result.success === false) {
-              showRentMessage('error', ((result && result.errors) || ['Reversal failed.']).join(' '));
-              return;
-            }
-            showRentMessage('success', paymentId + ' reversed; history retained.');
-            loadRentPage();
-          },
-          failure: function (err) { showRentMessage('error', 'Reversal failed: ' + err); }
-        });
-      }
-
       // ============================================================
-      // Fees & Reconciliation (INC-04)
+      // Settings
       // ============================================================
-      function feesPeriodValue() {
-        var input = document.getElementById('fr-period');
-        if (!input.value) input.value = state.feesPeriod || currentMonthString();
-        state.feesPeriod = input.value;
-        return state.feesPeriod;
+      function openSettings() {
+        showModal('settings-modal');
+        loadSettingsInfo();
       }
 
-      function showFeesMessage(kind, text) {
-        var target = document.getElementById('fr-msg');
-        if (!target) return;
-        var css = kind === 'error' ? 'error-state' : 'success-msg';
-        target.innerHTML = '<div class="' + css + '">' + escapeHtml(text) + '</div>';
-      }
+      function loadSettingsInfo() {
+        var health = state.health || {};
+        document.getElementById('settings-version').textContent = health.version || '—';
+        document.getElementById('settings-env').textContent = health.environment || '—';
+        document.getElementById('settings-status').textContent = health.status || '—';
+        document.getElementById('settings-mode').textContent =
+          health.deliveryMode || (health.dryRun ? 'Dry run' : 'Live');
+        document.getElementById('settings-email').textContent =
+          health.emailEnabled ? 'Enabled' : 'Disabled';
+        document.getElementById('settings-sms').textContent =
+          health.smsEnabled ? 'Enabled' : 'Disabled';
 
-      function loadFeesPage() {
-        var period = feesPeriodValue();
-        document.getElementById('fr-msg').innerHTML = '';
-        document.getElementById('fr-recon-status').innerHTML = '<div class="loading">Loading…</div>';
-        document.getElementById('fr-candidate-wrap').style.display = 'none';
-        document.getElementById('fr-candidate-empty').style.display = 'none';
-        document.getElementById('fr-policy-wrap').style.display = 'none';
-        document.getElementById('fr-hold-wrap').style.display = 'none';
-        document.getElementById('fr-hold-empty').style.display = 'none';
-
-        serverCall('getReconciliationStatus', [period], {
-          success: function (result) { renderFeeReconStatus(result); },
-          failure: function (err) { renderFeeReconStatus({success: false, errors: [String(err)]}); }
-        });
-
-        serverCall('listLateFeeCandidates', [{period: period}], {
-          success: function (result) { renderFeeCandidates(result); },
-          failure: function (err) { showFeesMessage('error', 'Failed to load candidates: ' + err); }
-        });
-
-        serverCall('listFeePolicies', [], {
-          success: function (policies) { renderFeePolicies(policies || []); },
-          failure: function () {}
-        });
-
-        serverCall('listHolds', [{period: period}], {
-          success: function (result) { renderHolds(result && result.holds ? result.holds : []); },
-          failure: function () {}
-        });
-      }
-
-      function renderFeeReconStatus(result) {
-        var target = document.getElementById('fr-recon-status');
-        if (!target) return;
-        if (!result || result.success === false) {
-          target.innerHTML = '<div class="error-state">' +
-            escapeHtml(((result && result.errors) || ['Unavailable']).join(' ')) + '</div>';
-          return;
-        }
-        var badge = result.status === 'READY' ? 'badge-active' : 'badge-status';
-        var html = '<div class="detail-grid" style="margin-bottom:.5rem">' +
-          '<div class="detail-item"><div class="detail-label">Status</div><div class="detail-value"><span class="badge ' + badge + '">' +
-            escapeHtml(result.status) + '</span></div></div>' +
-          '<div class="detail-item"><div class="detail-label">Ready</div><div class="detail-value">' +
-            (result.ready ? 'Yes' : 'No') + '</div></div>' +
-          '</div>';
-
-        if (result.blockers && result.blockers.length > 0) {
-          html += '<div class="error-state">Blockers preventing READY:<ul>' +
-            result.blockers.map(function (b) { return '<li>' + escapeHtml(b.detail) + '</li>'; }).join('') +
-            '</ul></div>';
-        }
-        if (result.excludedAccounts && result.excludedAccounts.length > 0) {
-          html += '<div class="warn-text">Excluded accounts: ' +
-            result.excludedAccounts.map(function (a) {
-              return escapeHtml(a.tenant_id) + ' (' + escapeHtml(a.reason) + ')';
-            }).join('; ') + '</div>';
-        }
-        target.innerHTML = html;
-      }
-
-      function renderFeeCandidates(result) {
-        var body = document.getElementById('fr-candidate-body');
-        body.innerHTML = '';
-        var candidates = (result && result.candidates) ? result.candidates : [];
-        if (candidates.length === 0) {
-          document.getElementById('fr-candidate-wrap').style.display = 'none';
-          document.getElementById('fr-candidate-empty').style.display = 'block';
-          return;
-        }
-        document.getElementById('fr-candidate-empty').style.display = 'none';
-        document.getElementById('fr-candidate-wrap').style.display = 'block';
-
-        for (var i = 0; i < candidates.length; i++) {
-          var c = candidates[i];
-          var statusClass = c.status === 'POSTED' ? 'badge-active'
-            : (c.status === 'WAIVED' ? 'badge-inactive' : 'badge-status');
-          var actions = '';
-          if (c.status === 'PROPOSED') {
-            actions += '<button class="btn btn-sm" onclick="approveFeeFromUi(\'' + escapeHtml(c.charge_id) + '\')">Approve</button> ' +
-              '<button class="btn btn-sm" onclick="adjustFeeFromUi(\'' + escapeHtml(c.charge_id) + '\')">Adjust</button> ' +
-              '<button class="btn btn-sm btn-danger" onclick="waiveFeeFromUi(\'' + escapeHtml(c.charge_id) + '\')">Waive</button>';
-          } else {
-            actions = '<small>—</small>';
-          }
-          var tr = document.createElement('tr');
-          tr.innerHTML =
-            '<td><small>' + escapeHtml(c.charge_id) + '</small></td>' +
-            '<td>' + escapeHtml(c.tenant_name || c.tenant_id) + '</td>' +
-            '<td class="money">' + escapeHtml(formatMoney(c.unpaid_rent_at_deadline_cents)) + '</td>' +
-            '<td class="money"><strong>' + escapeHtml(formatMoney(c.amount_cents)) + '</strong></td>' +
-            '<td><small>' + escapeHtml(c.policy_id) + '</small></td>' +
-            '<td><span class="badge ' + statusClass + '">' + escapeHtml(c.status) + '</span></td>' +
-            '<td>' + actions + '</td>';
-          body.appendChild(tr);
-        }
-      }
-
-      function renderFeePolicies(policies) {
-        var body = document.getElementById('fr-policy-body');
-        body.innerHTML = '';
-        if (!policies || policies.length === 0) {
-          document.getElementById('fr-policy-wrap').style.display = 'none';
-          return;
-        }
-        document.getElementById('fr-policy-wrap').style.display = 'block';
-        for (var i = 0; i < policies.length; i++) {
-          var p = policies[i];
-          var tr = document.createElement('tr');
-          tr.innerHTML =
-            '<td><small>' + escapeHtml(p.policy_id) + '</small></td>' +
-            '<td>' + escapeHtml(p.type) + '</td>' +
-            '<td>' + escapeHtml(p.amount_or_rate) + '</td>' +
-            '<td>' + escapeHtml(p.effective_from) + '</td>' +
-            '<td>' + (p.active ? '<span class="badge badge-active">Active</span>' : '<span class="badge badge-inactive">Inactive</span>') + '</td>';
-          body.appendChild(tr);
-        }
-      }
-
-      function renderHolds(holds) {
-        var body = document.getElementById('fr-hold-body');
-        body.innerHTML = '';
-        if (!holds || holds.length === 0) {
-          document.getElementById('fr-hold-wrap').style.display = 'none';
-          document.getElementById('fr-hold-empty').style.display = 'block';
-          return;
-        }
-        document.getElementById('fr-hold-empty').style.display = 'none';
-        document.getElementById('fr-hold-wrap').style.display = 'block';
-        for (var i = 0; i < holds.length; i++) {
-          var h = holds[i];
-          var actions = h.active
-            ? '<button class="btn btn-sm" onclick="clearHoldFromUi(\'' + escapeHtml(h.hold_id) + '\')">Clear</button>'
-            : '<small>—</small>';
-          // A period-scoped hold names the month; a lease-scoped hold names
-          // the lease that covers it. An unrecognized stored scope is shown
-          // as-is with a warning marker rather than hidden.
-          var scopeLabel = escapeHtml(h.rent_period_or_lease_id);
-          if (h.scope_kind === 'PERIOD') {
-            scopeLabel += ' <small>period</small>';
-          } else if (h.scope_kind === 'LEASE') {
-            scopeLabel += ' <small>lease</small>';
-          } else if (h.scope_warning) {
-            scopeLabel += ' <span class="badge badge-inactive">unrecognized</span>';
-          }
-          var tr = document.createElement('tr');
-          tr.innerHTML =
-            '<td><small>' + escapeHtml(h.hold_id) + '</small></td>' +
-            '<td>' + escapeHtml(h.tenant_name || h.tenant_id) + '</td>' +
-            '<td>' + scopeLabel + '</td>' +
-            '<td><small>' + escapeHtml(h.reason) + '</small></td>' +
-            '<td>' + (h.active ? '<span class="badge badge-active">Active</span>' : '<span class="badge badge-inactive">Cleared</span>') + '</td>' +
-            '<td>' + actions + '</td>';
-          body.appendChild(tr);
-        }
-      }
-
-      function generateFeeCandidatesFromUi() {
-        var period = feesPeriodValue();
-        var asOf = document.getElementById('fr-asof').value || todayDateString();
-        if (!confirm('Generate late-fee candidates for ' + period + ' as of ' + asOf + '?')) return;
-        serverCall('generateLateFeeCandidates', [period, {asOfDate: asOf}], {
-          success: function (result) {
-            if (!result || result.success === false) {
-              showFeesMessage('error', ((result && result.errors) || ['Generation failed.']).join(' '));
-              return;
-            }
-            showFeesMessage('success', 'Generated ' + result.created + ' candidate(s); skipped ' +
-              (result.excluded || []).length + ' ineligible/unverified lease(s).');
-            loadFeesPage();
-          },
-          failure: function (err) { showFeesMessage('error', 'Generation failed: ' + err); }
-        });
-      }
-
-      function approveFeeFromUi(chargeId) {
-        if (!confirm('Approve and post late fee ' + chargeId + '?')) return;
-        serverCall('approveLateFee', [chargeId], {
-          success: function (result) {
-            if (!result || result.success === false) {
-              showFeesMessage('error', ((result && result.errors) || ['Approval failed.']).join(' '));
-              return;
-            }
-            showFeesMessage('success', chargeId + ' approved and posted.');
-            loadFeesPage();
-          },
-          failure: function (err) { showFeesMessage('error', 'Approval failed: ' + err); }
-        });
-      }
-
-      function waiveFeeFromUi(chargeId) {
-        var reason = prompt('Reason for waiving ' + chargeId + ' (required):');
-        if (reason === null || !reason.trim()) return;
-        serverCall('waiveLateFee', [chargeId, reason.trim()], {
-          success: function (result) {
-            if (!result || result.success === false) {
-              showFeesMessage('error', ((result && result.errors) || ['Waiver failed.']).join(' '));
-              return;
-            }
-            showFeesMessage('success', chargeId + ' waived.');
-            loadFeesPage();
-          },
-          failure: function (err) { showFeesMessage('error', 'Waiver failed: ' + err); }
-        });
-      }
-
-      function adjustFeeFromUi(chargeId) {
-        var amount = prompt('New fee amount in USD for ' + chargeId + ' (e.g. 75.00):');
-        if (amount === null) return;
-        var cents = dollarsToCents(amount);
-        if (cents === null) { showFeesMessage('error', 'Enter a positive dollar amount.'); return; }
-        var reason = prompt('Reason for adjusting ' + chargeId + ' (required):');
-        if (reason === null || !reason.trim()) return;
-        serverCall('adjustLateFee', [chargeId, cents, reason.trim()], {
-          success: function (result) {
-            if (!result || result.success === false) {
-              showFeesMessage('error', ((result && result.errors) || ['Adjustment failed.']).join(' '));
-              return;
-            }
-            showFeesMessage('success', chargeId + ' adjusted.');
-            loadFeesPage();
-          },
-          failure: function (err) { showFeesMessage('error', 'Adjustment failed: ' + err); }
-        });
-      }
-
-      function markPeriodReadyFromUi() {
-        var period = feesPeriodValue();
-        if (!confirm('Mark ' + period + ' READY after reviewing payments, holds and fees?')) return;
-        serverCall('markPeriodReady', [period], {
-          success: function (result) {
-            if (!result || result.success === false) {
-              showFeesMessage('error', 'Cannot mark READY: ' +
-                (((result && result.errors) || ['blocked']).join(' ')));
-              loadFeesPage();
-              return;
-            }
-            showFeesMessage('success', period + ' marked READY.');
-            loadFeesPage();
-          },
-          failure: function (err) { showFeesMessage('error', 'Mark READY failed: ' + err); }
-        });
-      }
-
-      function placeHoldFromUi() {
-        var tenantId = document.getElementById('fh-tenant').value;
-        var scope = document.getElementById('fh-scope').value.trim();
-        var reason = document.getElementById('fh-reason').value.trim();
-        if (!tenantId) { showFeesMessage('error', 'Tenant is required.'); return; }
-        if (!scope) { showFeesMessage('error', 'Scope (period or lease) is required.'); return; }
-        if (!reason) { showFeesMessage('error', 'A reason is required.'); return; }
-        serverCall('placeHold', [{tenant_id: tenantId, rent_period_or_lease_id: scope, reason: reason}], {
-          success: function (result) {
-            if (!result || result.success === false) {
-              showFeesMessage('error', ((result && result.errors) || ['Place hold failed.']).join(' '));
-              return;
-            }
-            document.getElementById('fh-scope').value = '';
-            document.getElementById('fh-reason').value = '';
-            showFeesMessage('success', 'Hold placed: ' + result.hold_id);
-            loadFeesPage();
-          },
-          failure: function (err) { showFeesMessage('error', 'Place hold failed: ' + err); }
-        });
-      }
-
-      function clearHoldFromUi(holdId) {
-        var reason = prompt('Reason for clearing ' + holdId + ' (required):');
-        if (reason === null || !reason.trim()) return;
-        serverCall('clearHold', [holdId, reason.trim()], {
-          success: function (result) {
-            if (!result || result.success === false) {
-              showFeesMessage('error', ((result && result.errors) || ['Clear hold failed.']).join(' '));
-              return;
-            }
-            showFeesMessage('success', holdId + ' cleared.');
-            loadFeesPage();
-          },
-          failure: function (err) { showFeesMessage('error', 'Clear hold failed: ' + err); }
-        });
-      }
-
-      // ============================================================
-      // System Page
-      // ============================================================
-      function loadSystemInfo() {
-        document.getElementById('sys-version').textContent = state.health.version;
-        document.getElementById('sys-env').textContent = state.health.environment;
-        document.getElementById('sys-status').textContent = state.health.status;
-        document.getElementById('sys-mode').textContent =
-          state.health.deliveryMode || (state.health.dryRun ? 'Dry run' : 'Live');
-        document.getElementById('sys-email').textContent = state.health.emailEnabled ? 'Enabled' : 'Disabled';
-        document.getElementById('sys-sms').textContent = state.health.smsEnabled ? 'Enabled' : 'Disabled';
-
-        // Load audit log
+        var auditLoading = document.getElementById('audit-loading');
+        auditLoading.style.display = 'block';
+        auditLoading.textContent = 'Loading activity…';
+        document.getElementById('audit-table-contents').style.display = 'none';
         serverCall('getAuditLog', [{ limit: 25 }], {
           success: function (entries) {
             document.getElementById('audit-loading').style.display = 'none';
@@ -3926,11 +2807,12 @@
               tbody.appendChild(tr);
             }
           },
-          failure: function (err) {
-            document.getElementById('audit-loading').textContent = 'Failed to load audit log.';
+          failure: function () {
+            document.getElementById('audit-loading').textContent = 'Failed to load recent activity.';
           }
         });
       }
+
 
       // ============================================================
       // Notifications (INC-06 dry run; simplified preview flow)
@@ -3998,8 +2880,7 @@
             state.notificationSchedule = result;
             state.notificationDate = result.today || state.notificationDate;
             selectNotificationType();
-            var msg = 'Preview dates follow the reminder schedule. Property time zone: ' +
-              escapeHtml(result.property_time_zone || '—') + '.';
+            var msg = 'Preview dates follow the reminder schedule.';
             if ((result.missed || []).length > 0) {
               msg += ' ' + result.missed.length +
                 ' missed schedule date(s) reported; nothing is backfilled.';
@@ -4061,20 +2942,6 @@
             showNotificationError('Error recording preview evidence: ' + err);
           },
         });
-      }
-
-      function notificationStatusLabel(decision) {
-        if (decision.decision === 'SEND_IN_DRY_RUN') return 'Ready';
-        if (decision.decision === 'HOLD') return 'Held';
-        if (decision.decision === 'ERROR') return 'Error';
-        return 'Excluded';
-      }
-
-      function notificationStatusClass(decision) {
-        if (decision.decision === 'SEND_IN_DRY_RUN') return 'badge-active';
-        if (decision.decision === 'HOLD') return 'badge-warning';
-        if (decision.decision === 'ERROR') return 'badge-inactive';
-        return 'badge-status';
       }
 
       function notificationPlainReason(decision) {
@@ -4144,36 +3011,78 @@
         var body = document.getElementById('nt-recipient-body');
         var wrap = document.getElementById('nt-recipient-wrap');
         var empty = document.getElementById('nt-empty');
+        var exclusions = document.getElementById('nt-exclusions');
+        var exclusionList = document.getElementById('nt-exclusion-list');
         body.innerHTML = '';
+        exclusionList.innerHTML = '';
         if (!decisions || decisions.length === 0) {
           wrap.style.display = 'none';
+          exclusions.style.display = 'none';
           empty.style.display = 'block';
           empty.textContent = 'No recipients to show for this reminder.';
           document.getElementById('nt-count').textContent = '';
           return;
         }
-        wrap.style.display = 'block';
-        empty.style.display = 'none';
 
-        var ready = 0;
+        var eligible = [];
+        var excluded = [];
         decisions.forEach(function (decision) {
-          if (decision.decision === 'SEND_IN_DRY_RUN') ready++;
-          var name = decision.tenant_name || decision.tenant_id || '';
-          var leaseNote = type === 'LEASE_RENEWAL' && decision.lease_id
-            ? ' · ' + escapeHtml(decision.lease_id) : '';
-          var propertyNote = decision.property_unit
-            ? '<br><small>' + escapeHtml(decision.property_unit) + '</small>' : '';
-          var tr = document.createElement('tr');
-          tr.innerHTML =
-            '<td>' + escapeHtml(name) + leaseNote + propertyNote + '</td>' +
-            '<td>' + escapeHtml(decision.channel === 'SMS' ? 'SMS' : 'Email') +
-              '<br><span class="badge ' + notificationStatusClass(decision) + '">' +
-              escapeHtml(notificationStatusLabel(decision)) + '</span></td>' +
-            '<td>' + escapeHtml(notificationPlainReason(decision)) + '</td>';
-          body.appendChild(tr);
+          if (decision.decision === 'SEND_IN_DRY_RUN') eligible.push(decision);
+          else excluded.push(decision);
         });
+
+        if (eligible.length === 0) {
+          wrap.style.display = 'none';
+          empty.style.display = 'block';
+          empty.textContent = 'No one is eligible for this reminder right now.';
+        } else {
+          wrap.style.display = 'block';
+          empty.style.display = 'none';
+          eligible.forEach(function (decision) {
+            var name = decision.tenant_name || decision.tenant_id || '';
+            var leaseNote = type === 'LEASE_RENEWAL' && decision.lease_id
+              ? ' · ' + escapeHtml(decision.lease_id) : '';
+            var propertyNote = decision.property_unit
+              ? '<br><small>' + escapeHtml(decision.property_unit) + '</small>' : '';
+            var tr = document.createElement('tr');
+            tr.innerHTML =
+              '<td>' + escapeHtml(name) + leaseNote + propertyNote + '</td>' +
+              '<td>' + escapeHtml(decision.channel === 'SMS' ? 'SMS' : 'Email') + '</td>' +
+              '<td>' + escapeHtml(notificationPlainReason(decision)) + '</td>';
+            body.appendChild(tr);
+          });
+        }
+
+        // Exclusions are summarised in a collapsed list so the eligible
+        // recipients stay the main thing on the page.
+        var seen = {};
+        var exclusionHtml = '';
+        var exclusionCount = 0;
+        excluded.forEach(function (decision) {
+          var name = decision.tenant_name || decision.tenant_id || '';
+          var channel = decision.channel === 'SMS' ? 'SMS' : 'Email';
+          var reason = notificationPlainReason(decision);
+          var key = name + '|' + channel + '|' + reason;
+          if (seen[key]) return;
+          seen[key] = true;
+          exclusionCount++;
+          exclusionHtml += '<li><strong>' + escapeHtml(name) + '</strong> · ' +
+            escapeHtml(channel) + ' — ' + escapeHtml(reason) + '</li>';
+        });
+        if (exclusionCount > 0) {
+          exclusions.style.display = 'block';
+          document.getElementById('nt-exclusion-summary').textContent =
+            'Why ' + exclusionCount + ' tenant/channel combination' +
+            (exclusionCount === 1 ? ' is' : 's are') + ' not included';
+          exclusionList.innerHTML = exclusionHtml;
+        } else {
+          exclusions.style.display = 'none';
+        }
+
+        var excludedEntities = notificationExcludedTenantCount(decisions, type);
         document.getElementById('nt-count').textContent =
-          decisions.length + ' recipient row(s) · ' + ready + ' ready to preview';
+          eligible.length + ' ready to preview' +
+          (excludedEntities > 0 ? ' · ' + excludedEntities + ' tenant(s) excluded' : '');
       }
 
       function renderNotificationMessagePreview() {
@@ -4510,7 +3419,7 @@
               '<td><code>' + escapeHtml(item.event_key) + '</code></td>' +
               '<td>' + escapeHtml(item.notice_type) + '</td>' +
               '<td>' + escapeHtml(item.recipient_masked || '—') + '</td>' +
-              '<td>' + escapeHtml(formatMoney(item.amount_snapshot_cents)) + '</td>' +
+              '<td>' + escapeHtml(formatDashboardMoney(item.amount_snapshot_cents)) + '</td>' +
               '<td>' + escapeHtml(item.status) + '</td>' +
               '<td>' + escapeHtml(item.error_code || '—') + '</td>';
             body.appendChild(tr);
@@ -4540,7 +3449,7 @@
                 '<td><code>' + escapeHtml(item.event_key) + '</code></td>' +
                 '<td>' + escapeHtml(item.notice_type) + '</td>' +
                 '<td>' + escapeHtml(item.recipient_masked || '—') + '</td>' +
-                '<td>' + escapeHtml(formatMoney(item.amount_snapshot_cents)) + '</td>' +
+                '<td>' + escapeHtml(formatDashboardMoney(item.amount_snapshot_cents)) + '</td>' +
                 '<td><code>' + escapeHtml(item.payload_digest || '') + '</code></td>';
               body.appendChild(tr);
             });
