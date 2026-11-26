@@ -18,44 +18,42 @@ function createWorkbookBackup_() {
   var ss = getWorkbook_();
   var sheets = ss.getSheets();
 
-  // Create the backup workbook
+  // Create the backup workbook. A new spreadsheet always arrives with one
+  // built-in sheet (normally "Sheet1"), so rename that sheet to a token that
+  // cannot collide with any source worksheet before copying. This lets a
+  // source worksheet named "Sheet1" keep its original name.
   var backupName = ss.getName() + ' — Backup ' + formatBackupTimestamp_();
   var backupSs = SpreadsheetApp.create(backupName);
+  var defaultSheets = backupSs.getSheets();
+  var temporarySheet = defaultSheets.length > 0 ? defaultSheets[0] : null;
+  if (temporarySheet) {
+    temporarySheet.setName(backupTemporarySheetName_(sheets));
+  }
 
-  // Copy each sheet to the backup workbook
+  // Copy each sheet to the backup workbook. copyTo() returns the new Sheet;
+  // rename that object directly rather than guessing its auto-generated name.
   for (var i = 0; i < sheets.length; i++) {
     var sourceSheet = sheets[i];
     var sheetName = sourceSheet.getName();
-
-    // Skip copying — use copyTo to duplicate sheet
+    var copiedSheet;
     try {
-      sourceSheet.copyTo(backupSs);
-      // Rename the copied sheet from "Copy of ..." to original name
-      var targetSheet = backupSs.getSheetByName('Copy of ' + sheetName);
-      if (targetSheet) {
-        targetSheet.setName(sheetName);
-      }
-    } catch (_e) {
-      // If copy fails, create an empty sheet with the name
-      try {
-        var fallbackSheet = backupSs.insertSheet(sheetName);
-        // Copy values
-        var dataRange = sourceSheet.getDataRange();
-        if (dataRange.getNumRows() > 0) {
-          var values = dataRange.getValues();
-          fallbackSheet.getRange(1, 1, values.length, values[0].length).setValues(values);
-        }
-      } catch (_f) {
-        // Last resort: at least create the sheet
-        backupSs.insertSheet(sheetName);
-      }
+      copiedSheet = sourceSheet.copyTo(backupSs);
+    } catch (e) {
+      throw new Error('Backup failed: could not copy sheet "' + sheetName + '": ' + e.message);
+    }
+    if (!copiedSheet || typeof copiedSheet.setName !== 'function') {
+      throw new Error('Backup failed: copy of sheet "' + sheetName + '" was not returned');
+    }
+    try {
+      copiedSheet.setName(sheetName);
+    } catch (e2) {
+      throw new Error('Backup failed: could not restore name of sheet "' + sheetName + '": ' + e2.message);
     }
   }
 
-  // Remove the default "Sheet1" that comes with a new workbook
-  var defaultSheet = backupSs.getSheetByName('Sheet1');
-  if (defaultSheet) {
-    backupSs.deleteSheet(defaultSheet);
+  // Every source sheet copied successfully; only now drop the placeholder.
+  if (temporarySheet) {
+    backupSs.deleteSheet(temporarySheet);
   }
 
   return {
@@ -66,6 +64,25 @@ function createWorkbookBackup_() {
     sourceFileId: ss.getId(),
     sourceFileName: ss.getName(),
   };
+}
+
+/**
+ * Choose a worksheet name for the backup workbook's built-in default sheet
+ * that cannot collide with any worksheet being copied into the backup.
+ */
+function backupTemporarySheetName_(sourceSheets) {
+  var taken = {};
+  for (var i = 0; i < sourceSheets.length; i++) {
+    taken[sourceSheets[i].getName()] = true;
+  }
+  var base = '__backup_temporary_sheet__';
+  var candidate = base;
+  var suffix = 1;
+  while (taken[candidate]) {
+    candidate = base + '_' + suffix;
+    suffix++;
+  }
+  return candidate;
 }
 
 /**

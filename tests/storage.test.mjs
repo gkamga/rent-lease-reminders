@@ -12,6 +12,7 @@ const root = join(__dirname, '..');
 class MockSheet {
   constructor(name, headers) {
     this.name = name;
+    this.ss = null;
     this.headers = headers || [];
     this.rows = [];
     this.lastRow_ = 1;
@@ -19,6 +20,17 @@ class MockSheet {
   }
 
   getName() { return this.name; }
+
+  setName(name) {
+    if (this.ss && this.ss.sheets[name] && this.ss.sheets[name] !== this) {
+      throw new Error('A sheet with the name "' + name + '" already exists.');
+    }
+    if (this.ss) {
+      delete this.ss.sheets[this.name];
+      this.ss.sheets[name] = this;
+    }
+    this.name = name;
+  }
   getLastRow() { return this.lastRow_; }
   getLastColumn() { return this.lastCol_; }
 
@@ -50,7 +62,10 @@ class MockSheet {
     this.lastCol_ = Math.max(this.lastCol_, col + (data[0] ? data[0].length : 0) - 1);
   }
 
-  copyTo(targetSs) { targetSs.addSheet(this.name + '_copy', this); }
+  copyTo(targetSs) {
+    if (this.copyError) { throw new Error(this.copyError); }
+    return targetSs.addSheet('Copy of ' + this.name, this);
+  }
   deleteSheet() {}
 }
 
@@ -103,14 +118,18 @@ class MockSpreadsheet {
   getSheetByName(name) { return this.sheets[name] || null; }
 
   insertSheet(name) {
+    if (this.sheets[name]) { throw new Error('A sheet with the name "' + name + '" already exists.'); }
     const sheet = new MockSheet(name);
+    sheet.ss = this;
     this.sheets[name] = sheet;
     this.sheetList.push(sheet);
     return sheet;
   }
 
   addSheet(name, copyFrom) {
+    if (this.sheets[name]) { throw new Error('A sheet with the name "' + name + '" already exists.'); }
     const sheet = new MockSheet(name, copyFrom ? copyFrom.headers.slice() : []);
+    sheet.ss = this;
     if (copyFrom) {
       for (const row of copyFrom.rows) {sheet.rows.push([...row]);}
       sheet.lastRow_ = copyFrom.lastRow_;
@@ -175,6 +194,7 @@ function loadCsvRows(tabName) {
 function createRuntime(currentSs, options = {}) {
   const lockState = { held: false };
   const openedIds = [];
+  const createdSpreadsheets = [];
   const activeSpreadsheet = 'activeSpreadsheet' in options ? options.activeSpreadsheet : currentSs;
   const sheetId = 'sheetId' in options ? options.sheetId : null;
 
@@ -189,10 +209,9 @@ function createRuntime(currentSs, options = {}) {
       getActiveSpreadsheet: () => activeSpreadsheet,
       create: (name) => {
         const ss = new MockSpreadsheet(name);
-        // Add default Sheet1
-        const sh = new MockSheet('Sheet1');
-        ss.sheets['Sheet1'] = sh;
-        ss.sheetList.push(sh);
+        // A new spreadsheet arrives with one built-in sheet, like real Sheets.
+        ss.insertSheet('Sheet1');
+        createdSpreadsheets.push(ss);
         return ss;
       },
       openById: (id) => {
@@ -229,7 +248,7 @@ function createRuntime(currentSs, options = {}) {
   for (const file of files) {
     vm.runInContext(readFileSync(join(root, file), 'utf8'), context, { filename: file });
   }
-  return { context, lockState, mockSpreadsheet: currentSs, openedIds };
+  return { context, lockState, mockSpreadsheet: currentSs, openedIds, createdSpreadsheets };
 }
 
 function populateSheet(context, ss, tabName, rows) {
@@ -421,6 +440,64 @@ test('backup preserves protected Unpaid Rent sheet', () => {
   // Original Unpaid Rent should still be in original spreadsheet
   assert.ok(ss.getSheetByName('Unpaid Rent'));
   assert.equal(backup.sheetCount, 2);
+});
+
+test('backup preserves a source worksheet named Sheet1', () => {
+  const ss = new MockSpreadsheet('Rent Lease Test');
+  const sheet1 = ss.insertSheet('Sheet1');
+  sheet1.setValuesAt(1, 1, [['label', 'amount'], ['rent', '1000']]);
+  const tenants = ss.insertSheet('Tenants');
+  tenants.setValuesAt(1, 1, [['tenant_id'], ['T-001']]);
+
+  const { context, createdSpreadsheets } = createRuntime(ss);
+  const backup = context.createWorkbookBackup_();
+
+  assert.equal(backup.sheetCount, 2);
+  const backupSs = createdSpreadsheets[0];
+  assert.deepEqual(backupSs.getSheets().map((s) => s.getName()).sort(), ['Sheet1', 'Tenants']);
+  assert.deepEqual(backupSs.getSheetByName('Sheet1').rows, sheet1.rows);
+  assert.deepEqual(backupSs.getSheetByName('Tenants').rows, tenants.rows);
+});
+
+test('backup preserves multiple worksheets with exact names and data', () => {
+  const ss = new MockSpreadsheet('Rent Lease Test');
+  const tabs = ['Tenants', 'Leases', 'Charges', 'Payments'];
+  for (const tab of tabs) {
+    const sheet = ss.insertSheet(tab);
+    sheet.setValuesAt(1, 1, [['col_' + tab], [tab + '_value']]);
+  }
+
+  const { context, createdSpreadsheets } = createRuntime(ss);
+  const backup = context.createWorkbookBackup_();
+
+  assert.equal(backup.sheetCount, tabs.length);
+  const backupSs = createdSpreadsheets[0];
+  assert.deepEqual(backupSs.getSheets().map((s) => s.getName()).sort(), tabs.slice().sort());
+  for (const tab of tabs) {
+    assert.deepEqual(backupSs.getSheetByName(tab).rows, ss.getSheetByName(tab).rows);
+  }
+  assert.equal(backupSs.getSheetByName('__backup_temporary_sheet__'), null);
+});
+
+test('backup fails closed when a sheet copy fails', () => {
+  const ss = new MockSpreadsheet('Rent Lease Test');
+  const tenants = ss.insertSheet('Tenants');
+  tenants.setValuesAt(1, 1, [['tenant_id'], ['T-001']]);
+  const leases = ss.insertSheet('Leases');
+  leases.setValuesAt(1, 1, [['lease_id'], ['L-001']]);
+  leases.copyError = 'Service Spreadsheets failed while copying sheet.';
+
+  const { context, createdSpreadsheets } = createRuntime(ss);
+  assert.throws(
+    () => context.createWorkbookBackup_(),
+    /Backup failed: could not copy sheet "Leases": Service Spreadsheets failed/,
+  );
+
+  // The temporary sheet is not removed on failure, and no empty replacement
+  // sheet is created to stand in for the sheet that failed to copy.
+  const backupSs = createdSpreadsheets[0];
+  assert.ok(backupSs.getSheetByName('__backup_temporary_sheet__'));
+  assert.equal(backupSs.getSheetByName('Leases'), null);
 });
 
 test('restore never grants SMS consent and keeps a sticky opt-out', () => {
