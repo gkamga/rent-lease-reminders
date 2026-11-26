@@ -493,6 +493,32 @@ test('countVacantUnits_ counts vacant tenants and property records with no tenan
   ), 0);
 });
 
+test('countVacantUnits_ collapses duplicate unit rows and follows the latest row', () => {
+  const properties = [{ property_id: 'PROP-1' }];
+  // Two rows for the same unit, both marked Vacant: one unit, not two.
+  assert.equal(PURE.countVacantUnits_([
+    { tenant_id: 'T-1', property_id: 'PROP-1', unit: 'Unit-1', occupancy: 'VACANT', updated_at: '2026-11-01T00:00:00Z' },
+    { tenant_id: 'T-2', property_id: 'PROP-1', unit: 'Unit-1', occupancy: 'VACANT', updated_at: '2026-11-02T00:00:00Z' },
+  ], properties), 1);
+
+  // The previous tenant moved out and a newer tenant now occupies the unit.
+  assert.equal(PURE.countVacantUnits_([
+    { tenant_id: 'T-1', property_id: 'PROP-1', unit: 'Unit-1', occupancy: 'VACANT', updated_at: '2026-11-01T00:00:00Z' },
+    { tenant_id: 'T-2', property_id: 'PROP-1', unit: 'Unit-1', occupancy: 'OCCUPIED', updated_at: '2026-11-05T00:00:00Z' },
+  ], properties), 0);
+
+  // A newer vacated row wins over an older occupied row for the same unit.
+  assert.equal(PURE.countVacantUnits_([
+    { tenant_id: 'T-1', property_id: 'PROP-1', unit: 'Unit-1', occupancy: 'OCCUPIED', updated_at: '2026-11-01T00:00:00Z' },
+    { tenant_id: 'T-2', property_id: 'PROP-1', unit: 'Unit-1', occupancy: 'VACANT', updated_at: '2026-11-05T00:00:00Z' },
+  ], properties), 1);
+
+  // A duplicated property record is still one unit.
+  assert.equal(PURE.countVacantUnits_([], [
+    { property_id: 'PROP-9' }, { property_id: 'PROP-9' },
+  ]), 1);
+});
+
 test('countExpiringLeasesWithinMonths_ counts unrenewed active leases only', () => {
   const leases = [
     { lease_id: 'L-1', status: 'ACTIVE', end_date: '2027-01-20', renewal_status: 'PENDING', superseded_by_lease_id: '' },
@@ -524,5 +550,56 @@ test('getDashboard_ exposes exactly the four primary metrics', () => {
   assert.equal(m.late_tenants, 1);
   assert.equal(m.vacant_units, 1); // T-002 is marked Vacant.
   assert.equal(m.expiring_leases, 2); // L-001 and L-002 end 2027-01-20.
+  assert.equal(dash.outstanding_rent_status.status, 'CURRENT');
+  assert.equal(dash.outstanding_rent_status.needs_update, false);
+});
+
+test('dashboard flags stale balances without dropping them or adding a fifth metric', () => {
+  const { context } = serviceRuntime(ss => {
+    baseSeed(ss);
+    seedSheet(ss, 'OutstandingRent', ['outstanding_id', 'tenant_id', 'lease_id', 'rent_period', 'amount_cents', 'as_of_date', 'entered_by', 'updated_at'], [
+      { outstanding_id: 'OST-00001', tenant_id: 'T-001', lease_id: 'L-001', rent_period: '2026-12', amount_cents: '40000', as_of_date: '2026-12-02', entered_by: OWNER, updated_at: '2026-12-02T09:00:00Z' },
+      { outstanding_id: 'OST-00002', tenant_id: 'T-002', lease_id: 'L-002', rent_period: '2026-12', amount_cents: '30000', as_of_date: '2026-11-20', entered_by: OWNER, updated_at: '2026-11-20T09:00:00Z' },
+    ]);
+  });
+
+  const dash = context.getDashboard_('2026-12', { today: '2026-12-06' });
+  assert.deepEqual(Object.keys(dash.primaryMetrics).sort(),
+    ['expiring_leases', 'late_tenants', 'total_outstanding_rent_cents', 'vacant_units'],
+    'the freshness indication is not a fifth metric');
+  // Both latest recorded amounts remain visible; the stale one is not silently
+  // relabelled as a confirmed current balance.
+  assert.equal(dash.primaryMetrics.total_outstanding_rent_cents, 70000);
+  assert.equal(dash.primaryMetrics.late_tenants, 2);
+  assert.equal(dash.outstanding_rent_status.status, 'NEEDS_UPDATE');
+  assert.equal(dash.outstanding_rent_status.needs_update, true);
+  assert.equal(dash.outstanding_rent_status.stale_count, 1);
+  assert.equal(dash.outstanding_rent_status.invalid_count, 0);
+  assert.match(dash.outstanding_rent_status.message, /need updating/i);
+  assert.match(dash.outstanding_rent_status.message, /not confirmed as current/i);
+});
+
+test('dashboard flags an invalid amount and a missing balance, and never guesses', () => {
+  const invalid = serviceRuntime(ss => {
+    baseSeed(ss);
+    seedSheet(ss, 'OutstandingRent', ['outstanding_id', 'tenant_id', 'lease_id', 'rent_period', 'amount_cents', 'as_of_date', 'entered_by', 'updated_at'], [
+      { outstanding_id: 'OST-00001', tenant_id: 'T-001', lease_id: 'L-001', rent_period: '2026-12', amount_cents: '1,500', as_of_date: '2026-12-02', entered_by: OWNER, updated_at: '2026-12-02T09:00:00Z' },
+    ]);
+  });
+  const invalidDash = invalid.context.getDashboard_('2026-12', { today: '2026-12-06' });
+  assert.equal(invalidDash.primaryMetrics.total_outstanding_rent_cents, 0,
+    'a corrupt amount is never truncated into a total');
+  assert.equal(invalidDash.outstanding_rent_status.invalid_count, 1);
+  assert.equal(invalidDash.outstanding_rent_status.needs_update, true);
+
+  // No OutstandingRent tab at all: T-001 is active, occupied and covered by a
+  // lease, so its missing balance is reported instead of a silent zero.
+  const missing = serviceRuntime(ss => { baseSeed(ss); });
+  const missingDash = missing.context.getDashboard_('2026-12', { today: '2026-12-06' });
+  assert.equal(missingDash.primaryMetrics.total_outstanding_rent_cents, 0);
+  assert.equal(missingDash.outstanding_rent_status.missing_count, 1,
+    'T-002 is Vacant, so only T-001 needs a balance');
+  assert.equal(missingDash.outstanding_rent_status.needs_update, true);
+  assert.match(missingDash.outstanding_rent_status.message, /no balance recorded/i);
 });
 

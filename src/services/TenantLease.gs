@@ -97,6 +97,8 @@ function listTenants_(filters) {
         first_name: t.first_name || '',
         last_name: t.last_name || '',
         property: t.property || (prop ? prop.property_label : ''),
+        property_label: prop ? prop.property_label : (t.property || ''),
+        address_1: prop ? prop.address_1 : '',
         property_id: t.property_id,
         unit: t.unit || '',
         email: t.email || '',

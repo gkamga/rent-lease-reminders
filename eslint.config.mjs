@@ -744,6 +744,7 @@ export default [
         countExpiringLeasesWithinMonths_: 'readonly',
         countVacantUnits_: 'readonly',
         buildPrimaryMetrics_: 'readonly',
+        buildOutstandingRentStatus_: 'readonly',
         // Apps Script built-ins
         SpreadsheetApp: 'readonly',
         LockService: 'readonly',

@@ -72,6 +72,11 @@ function dashboardFixture(overrides = {}) {
       vacant_units: 1,
       expiring_leases: 1,
     },
+    outstanding_rent_status: {
+      status: 'CURRENT', needs_update: false,
+      recorded_count: 2, current_count: 2, paid_count: 0,
+      stale_count: 0, invalid_count: 0, missing_count: 0, message: '',
+    },
     tenants: [
       {
         tenant_id: 'T-001', name: 'Alpha Tenant', property: 'Test Property', unit: 'Unit-1',
@@ -846,13 +851,37 @@ test('INC-05: the dashboard total is the accountant snapshot, independent of cha
     'starting balances are never presented as current rent');
 });
 
+test('INC-05: stale balances show a simple needs-updating note without a fifth metric', () => {
+  const fixture = dashboardFixture({
+    outstanding_rent_status: {
+      status: 'NEEDS_UPDATE', needs_update: true,
+      recorded_count: 2, current_count: 1, paid_count: 0,
+      stale_count: 1, invalid_count: 0, missing_count: 0,
+      message: 'Balances for 2026-12 need updating: 1 stale balance. ' +
+        'Those amounts are not confirmed as current.',
+    },
+  });
+  const { context, document } = loadUi({ responses: { getDashboard: fixture } });
+  context.loadDashboard();
+
+  const kpis = document.getElementById('dash-kpis').innerHTML;
+  assert.equal((kpis.match(/summary-tile/g) || []).length, 4,
+    'the needs-updating indication is not a fifth metric');
+  assert.ok(kpis.includes('1 balance(s) need updating'));
+  assert.ok(kpis.includes('Balances for 2026-12 need updating'));
+  assert.ok(kpis.includes('Update balances'));
+  assert.equal(kpis.includes('Confirmed unpaid rent, excluding late fees'), false,
+    'stale amounts are never labelled as confirmed current balances');
+});
+
 // ---------------------------------------------------------------------------
 // Simplified MVP 1.1: accountant outstanding-rent entry
 // ---------------------------------------------------------------------------
 
 function outstandingTenant() {
   return {
-    tenant_id: 'T-001', name: 'Alpha Tenant', property: 'Test Property', unit: 'Unit-1',
+    tenant_id: 'T-001', name: 'Alpha Tenant', property: 'Test Property',
+    property_label: 'Test Property', address_1: '100 Demo Street', unit: 'Unit-1',
     city: 'Warner Robins', state: 'GA', zip: '31088', occupancy: 'OCCUPIED',
     activeLease: { lease_id: 'L-001' },
   };
@@ -881,13 +910,14 @@ test('outstanding rent page lists tenants with property and unit and saves a bal
   const tenantOption = select.options.find(option => option.value === 'T-001');
   assert.ok(tenantOption, 'the tenant is selectable');
   assert.ok(tenantOption.textContent.includes('Alpha Tenant'));
-  assert.ok(tenantOption.textContent.includes('Test Property'));
+  assert.ok(tenantOption.textContent.includes('100 Demo Street'),
+    'the selector shows the full street address');
   assert.ok(tenantOption.textContent.includes('Unit-1'));
 
   document.getElementById('or-tenant').value = 'T-001';
   context.onOutstandingTenantChange();
   const tenantContext = document.getElementById('or-tenant-context').textContent;
-  assert.ok(tenantContext.includes('Test Property'));
+  assert.ok(tenantContext.includes('100 Demo Street'));
   assert.ok(tenantContext.includes('Unit-1'));
   assert.equal(document.getElementById('or-as-of').value.length, 10);
 

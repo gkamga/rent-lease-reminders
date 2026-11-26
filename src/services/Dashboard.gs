@@ -360,24 +360,69 @@ function countExpiringLeasesWithinMonths_(leases, tenants, today, months) {
 }
 
 /**
- * Rentable units that are currently vacant. Occupancy is stored per tenant
- * (unit) row, but a property with no current tenant may have no tenant row at
- * all. Count every tenant row marked Vacant plus every property record that has
- * no tenant association, so a tenant-less property is not silently dropped.
+ * Rentable units that are currently vacant.
+ *
+ * The Properties tab is the authoritative list of rentable units ("one unit per
+ * property record", PRD §5). A unit's occupancy comes from its tenant row
+ * (property_id + unit), but a unit may have no tenant row at all. Count:
+ *   1. one unit per distinct property_id + unit whose latest tenant row is
+ *      marked Vacant (a previous tenant who moved out), and
+ *   2. one unit for every property record with no tenant row at all
+ *      (a unit that never had a tenant record).
+ *
+ * Duplicate tenant rows for the same unit (an old vacated row and a current
+ * occupant, or repeated entries) are collapsed to the latest row so one unit is
+ * never counted twice. A property that already contributes a tenant row is not
+ * also counted as tenant-less.
  */
 function countVacantUnits_(tenants, properties) {
-  var propertiesWithTenant = {};
-  var vacant = 0;
+  function latestRowWins(candidate, candidateIndex, current, currentIndex) {
+    var candidateMs = Date.parse(String((candidate && candidate.updated_at) || ''));
+    var currentMs = Date.parse(String((current && current.updated_at) || ''));
+    var candidateValid = !isNaN(candidateMs);
+    var currentValid = !isNaN(currentMs);
+    if (candidateValid && currentValid && candidateMs !== currentMs) {
+      return candidateMs > currentMs;
+    }
+    if (candidateValid !== currentValid) {return candidateValid;}
+    // Equal or unparseable timestamps: the later row is the tie-break, which
+    // keeps the result deterministic without relying on row position as identity.
+    return candidateIndex > currentIndex;
+  }
+
+  var latestByUnit = {};
+  var unitKeys = [];
   for (var i = 0; i < (tenants || []).length; i++) {
     var tenant = tenants[i];
-    var propertyId = String((tenant && tenant.property_id) || '').trim();
-    if (propertyId) {propertiesWithTenant[propertyId] = true;}
-    if (tenantIsVacant_(tenant)) {vacant++;}
+    if (!tenant) {continue;}
+    var propertyId = String(tenant.property_id || '').trim();
+    var unit = String(tenant.unit || '').trim().toUpperCase();
+    if (!propertyId && !unit) {continue;}
+    var key = propertyId + '|' + unit;
+    var existing = latestByUnit[key];
+    if (!existing) {
+      latestByUnit[key] = {row: tenant, index: i};
+      unitKeys.push(key);
+    } else if (latestRowWins(tenant, i, existing.row, existing.index)) {
+      latestByUnit[key] = {row: tenant, index: i};
+    }
   }
+
+  var vacant = 0;
+  var propertiesWithUnits = {};
+  for (var k = 0; k < unitKeys.length; k++) {
+    var entry = latestByUnit[unitKeys[k]];
+    var linkedPropertyId = String((entry.row && entry.row.property_id) || '').trim();
+    if (linkedPropertyId) {propertiesWithUnits[linkedPropertyId] = true;}
+    if (tenantIsVacant_(entry.row)) {vacant++;}
+  }
+
+  var seenProperties = {};
   for (var p = 0; p < (properties || []).length; p++) {
     var property = properties[p];
     var id = String((property && property.property_id) || '').trim();
-    if (!id || propertiesWithTenant[id]) {continue;}
+    if (!id || seenProperties[id] || propertiesWithUnits[id]) {continue;}
+    seenProperties[id] = true;
     vacant++;
   }
   return vacant;
@@ -388,6 +433,9 @@ function countVacantUnits_(tenants, properties) {
  * and late-tenant count come from the accountant-confirmed snapshots and
  * exclude late fees (fees are added only when computing an overdue notice).
  * Vacancy and the two-month lease window come from occupancy and lease data.
+ *
+ * An unparseable snapshot amount is never treated as $0 or a truncated number;
+ * it is excluded here and surfaced by buildOutstandingRentStatus_ instead.
  */
 function buildPrimaryMetrics_(data, period, today) {
   var tenants = data.Tenants || [];
@@ -399,8 +447,8 @@ function buildPrimaryMetrics_(data, period, today) {
   var lateTenants = 0;
   for (var i = 0; i < tenants.length; i++) {
     var snap = outstanding[tenants[i].tenant_id];
-    var amount = snap ? (parseInt(snap.amount_cents, 10) || 0) : 0;
-    if (amount <= 0) {continue;}
+    var amount = snap ? parseOutstandingAmountCents_(snap.amount_cents) : null;
+    if (amount === null || amount <= 0) {continue;}
     lateTenants++;
     rentTotal += amount;
   }
@@ -410,6 +458,84 @@ function buildPrimaryMetrics_(data, period, today) {
     late_tenants: lateTenants,
     vacant_units: countVacantUnits_(tenants, properties),
     expiring_leases: countExpiringLeasesWithinMonths_(leases, tenants, today, 2),
+  };
+}
+
+/**
+ * Freshness of the outstanding-rent snapshots behind the dashboard metrics.
+ * This is deliberately NOT a fifth metric; it explains whether the four
+ * snapshot-derived numbers are confirmed current values or need review.
+ *
+ * A missing snapshot for an active, occupied tenant with an eligible lease is
+ * reported too: the overdue workflow holds that tenant, so the dashboard must
+ * not let a zero silently stand for "paid".
+ */
+function buildOutstandingRentStatus_(data, period, runDate) {
+  var tenants = data.Tenants || [];
+  var leases = data.Leases || [];
+  var latest = latestOutstandingRentByTenant_(data.OutstandingRent || [], period);
+
+  var eligibleTenantIds = {};
+  var eligible = eligibleLeasesForPeriod_(leases, tenants, period);
+  for (var e = 0; e < eligible.length; e++) {
+    eligibleTenantIds[eligible[e].tenant_id] = true;
+  }
+
+  var counts = {
+    recorded: 0, current: 0, paid: 0, stale: 0, invalid: 0, missing: 0,
+  };
+  for (var i = 0; i < tenants.length; i++) {
+    var tenant = tenants[i];
+    var tenantId = String(tenant.tenant_id || '');
+    var snap = latest[tenantId];
+    if (!snap) {
+      var active = tenant.active === true ||
+        String(tenant.active || '').trim().toLowerCase() === 'true';
+      var occupied = normalizeOccupancy_(tenant.occupancy) !== 'VACANT';
+      if (active && occupied && eligibleTenantIds[tenantId]) {counts.missing++;}
+      continue;
+    }
+    counts.recorded++;
+    var assessment = outstandingSnapshotAssessment_(snap, period, runDate);
+    if (assessment.status === OUTSTANDING_STATUS_CURRENT_) {counts.current++;}
+    else if (assessment.status === OUTSTANDING_STATUS_PAID_) {counts.paid++;}
+    else if (assessment.status === OUTSTANDING_STATUS_STALE_) {counts.stale++;}
+    else if (assessment.status === OUTSTANDING_STATUS_INVALID_) {counts.invalid++;}
+  }
+
+  var needsUpdate = counts.stale + counts.invalid + counts.missing > 0;
+  var status = needsUpdate ? 'NEEDS_UPDATE'
+    : (counts.recorded === 0 ? 'NO_BALANCES' : 'CURRENT');
+
+  var message = '';
+  if (status === 'NO_BALANCES') {
+    message = 'No outstanding balances have been recorded for ' + period + ' yet.';
+  } else if (needsUpdate) {
+    var reasons = [];
+    if (counts.missing > 0) {
+      reasons.push(counts.missing + ' tenant' + (counts.missing === 1 ? '' : 's') +
+        ' with no balance recorded');
+    }
+    if (counts.stale > 0) {
+      reasons.push(counts.stale + ' stale balance' + (counts.stale === 1 ? '' : 's'));
+    }
+    if (counts.invalid > 0) {
+      reasons.push(counts.invalid + ' invalid balance' + (counts.invalid === 1 ? '' : 's'));
+    }
+    message = 'Balances for ' + period + ' need updating: ' + reasons.join('; ') +
+      '. Those amounts are not confirmed as current.';
+  }
+
+  return {
+    status: status,
+    needs_update: needsUpdate,
+    recorded_count: counts.recorded,
+    current_count: counts.current,
+    paid_count: counts.paid,
+    stale_count: counts.stale,
+    invalid_count: counts.invalid,
+    missing_count: counts.missing,
+    message: message,
   };
 }
 
@@ -1014,6 +1140,7 @@ function getDashboard_(period, options) {
       data.Leases || [], data.RunLog || [], today
     ),
     primaryMetrics: buildPrimaryMetrics_(data, targetPeriod, today),
+    outstanding_rent_status: buildOutstandingRentStatus_(data, targetPeriod, today),
     kpis: {
       rent_charged_cents: balanceTotals.rent_charged_cents,
       reconciled_payments_applied_cents: balanceTotals.reconciled_applied_cents,

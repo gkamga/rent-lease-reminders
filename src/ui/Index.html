@@ -231,6 +231,21 @@
       .summary-tile.pending .summary-value { color: var(--warning); }
       .summary-tile.alert .summary-value { color: var(--danger); }
       .summary-tile.good .summary-value { color: var(--success); }
+      .dashboard-note {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: .5rem;
+        flex-wrap: wrap;
+        grid-column: 1 / -1;
+        margin-top: .75rem;
+        padding: .55rem .7rem;
+        border: 1px solid var(--border);
+        border-left: 4px solid var(--warning);
+        border-radius: var(--radius);
+        background: var(--warning-bg);
+        font-size: .82rem;
+      }
       .money { white-space: nowrap; font-variant-numeric: tabular-nums; }
       .section-title { margin: 1.25rem 0 .5rem; font-size: 1rem; }
 
@@ -517,7 +532,7 @@
           <div class="card-header">
             <div>
               <h2>Outstanding Rent</h2>
-              <div class="scope-note">Enter the rent still unpaid for a tenant this month. Amounts exclude late fees; enter $0 when paid in full. Saving again replaces the previous entry for that tenant and month.</div>
+              <div class="scope-note">Enter the rent still unpaid for a tenant this month, excluding late fees; enter $0 when paid in full. An approved late fee is added only when an overdue notice is prepared, never to this balance. Saving again replaces the previous entry for that tenant and month.</div>
             </div>
           </div>
           <div class="search-bar">
@@ -539,7 +554,7 @@
                 <div id="or-tenant-context" class="scope-note"></div>
               </div>
               <div class="form-group">
-                <label for="or-amount">Outstanding rent, USD *</label>
+                <label for="or-amount">Outstanding rent, excluding late fees (USD) *</label>
                 <input id="or-amount" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0.00">
               </div>
               <div class="form-group">
@@ -1624,16 +1639,36 @@
         var late = parseInt(m.late_tenants, 10) || 0;
         var vacant = parseInt(m.vacant_units, 10) || 0;
         var expiring = parseInt(m.expiring_leases, 10) || 0;
+        var status = data.outstanding_rent_status || {};
+        var needsUpdate = status.needs_update === true;
+        var statusCount = (parseInt(status.stale_count, 10) || 0) +
+          (parseInt(status.invalid_count, 10) || 0) +
+          (parseInt(status.missing_count, 10) || 0);
 
         var html = '';
         html += dashboardTile('Total outstanding rent', formatDashboardMoney(total),
-          total > 0 ? 'alert' : 'good', 'Confirmed unpaid rent, excluding late fees');
+          total > 0 ? 'alert' : 'good',
+          needsUpdate
+            ? 'Latest recorded; ' + statusCount + ' balance(s) need updating'
+            : 'Confirmed unpaid rent, excluding late fees');
         html += dashboardTile('Late tenants', String(late),
-          late > 0 ? 'alert' : 'good', 'With a positive confirmed balance');
+          late > 0 ? 'alert' : 'good',
+          needsUpdate ? 'Positive recorded balances; some need updating'
+            : 'With a positive confirmed balance');
         html += dashboardTile('Vacant units', String(vacant),
-          vacant > 0 ? 'pending' : 'good', 'Rentable units marked vacant');
+          vacant > 0 ? 'pending' : 'good', 'Marked vacant or with no current tenant');
         html += dashboardTile('Leases expiring', String(expiring),
           expiring > 0 ? 'pending' : 'good', 'Within two calendar months');
+
+        // A simple indication, not a fifth metric: the four numbers above stay.
+        if (status.status === 'NEEDS_UPDATE' || status.status === 'NO_BALANCES') {
+          var note = status.message || 'Outstanding balances need updating.';
+          html += '<div class="dashboard-note">' +
+            '<span>' + escapeHtml(note) + '</span>' +
+            '<button class="btn btn-sm" onclick="navigateDashboard(\'outstanding\', \'' +
+              escapeHtml(data.period || '') + '\')">Update balances</button>' +
+            '</div>';
+        }
 
         document.getElementById('dash-kpis').innerHTML = html;
       }
@@ -1704,6 +1739,9 @@
           showPage('leases');
         } else if (actionPage === 'tenants') {
           showPage('tenants');
+        } else if (actionPage === 'outstanding') {
+          document.getElementById('or-period').value = targetPeriod;
+          showPage('outstanding');
         } else if (actionPage === 'notifications') {
           showPage('notifications');
         } else {
@@ -1937,7 +1975,11 @@
       function outstandingPropertyLabel(tenant) {
         if (!tenant) return '';
         var parts = [];
-        if (tenant.property) parts.push(tenant.property);
+        // Prefer the full street address from the Properties tab so the
+        // accountant can confirm the exact building; fall back to the stored
+        // property label when the workbook has no address.
+        var street = tenant.address_1 || tenant.property || tenant.property_label || '';
+        if (street) parts.push(street);
         if (tenant.unit) parts.push(tenant.unit);
         var place = [tenant.city, tenant.state].filter(Boolean).join(', ');
         if (tenant.zip) place = place ? place + ' ' + tenant.zip : tenant.zip;
