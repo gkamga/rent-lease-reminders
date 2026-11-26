@@ -33,6 +33,7 @@ def flag(s): return str(s).lower()=='true'
 T=table('Tenants'); L=table('Leases'); C=table('Charges'); Pm=table('Payments'); A=table('Allocations'); E=table('ExpectedBalances');
 N=table('ExpectedNotifications'); Runs=table('ExpectedRuns'); Rec=table('Reconciliation'); S=table('Settings'); U=table('Unpaid Rent')
 Log=table('SendLog'); Policies=table('FeePolicies'); Landlords=table('Landlords'); Props=table('Properties');
+O=table('OutstandingRent');
 by_tid={t['tenant_id']:t for t in T}; by_lid={l['lease_id']:l for l in L}; by_cid={c['charge_id']:c for c in C}; by_pid={p['payment_id']:p for p in Pm}
 
 assert len(T)==50 and len(L)==51 and len(Props)==12 and len(Landlords)==1
@@ -138,10 +139,30 @@ assert reminder('2027-06-30')=='2027-04-30'
 assert {r['notice_type'] for r in Runs}=={'UPCOMING_RENT','OVERDUE_RENT','LEASE_RENEWAL'}
 assert any(n['tenant_id']=='T-007' and n['channel']=='SMS' and n['reason_code']=='ALREADY_SUBMITTED' for n in N)
 
+# Simplified MVP 1.1: accountant-confirmed outstanding-rent snapshots and
+# unit occupancy. Each snapshot is the latest (only) entry for tenant+month,
+# excludes late fees, and must match the independently derived ledger rent.
+assert all(t['occupancy'] in ('OCCUPIED','VACANT') for t in T)
+assert len(O)==47
+assert len({o['outstanding_id'] for o in O})==len(O)
+assert all(o['outstanding_id'].startswith('OST-') and len(o['outstanding_id'])==9
+           and o['outstanding_id'][4:].isdigit() for o in O)
+assert len({(o['tenant_id'],o['rent_period']) for o in O})==len(O)
+assert all(o['tenant_id'] in by_tid for o in O)
+assert all(o['lease_id'] in by_lid and by_lid[o['lease_id']]['tenant_id']==o['tenant_id'] for o in O)
+assert all(o['rent_period']=='2026-12' for o in O)
+for o in O:
+    assert int(o['amount_cents'])>=0
+    b=lookup[(o['tenant_id'],'2026-12')]
+    assert int(o['amount_cents'])==int(b['unpaid_rent_cents']), (o['tenant_id'],'outstanding_excludes_fees')
+    date.fromisoformat(o['as_of_date'])
+
+
 result={
   'status':'PASS','tenant_count':len(T),'city_counts':dict(Counter(t['city'] for t in T)),
   'active_tenants':sum(flag(t['active']) for t in T), 'leases':len(L),'charges':len(C),
   'payments':len(Pm),'allocations':len(A),'expected_notifications':len(N),
+  'outstanding_rent_snapshots':len(O),'vacant_units':sum(1 for t in T if t['occupancy']=='VACANT'),
   'run_expectations':[{k:r[k] for k in ('run_date','notice_type','eligible_tenants','total_sendable')} for r in Runs],
   'safety_checks':'No live sends enabled; only reserved .test domains and 555-01xx numbers',
 }

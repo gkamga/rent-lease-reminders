@@ -600,3 +600,17 @@ function getReconciliationStatus(period) {
 function getDashboard(period) {
   return getDashboard_(period);
 }
+
+// =========================================================================
+// Simplified MVP 1.1: accountant-confirmed outstanding rent
+// =========================================================================
+
+/** Save (create or correct) the accountant-confirmed outstanding rent. */
+function saveOutstandingRent(data) {
+  return saveOutstandingRent_(data);
+}
+
+/** List latest outstanding-rent snapshots for a rent period. */
+function listOutstandingRent(filters) {
+  return listOutstandingRent_(filters);
+}

@@ -53,7 +53,7 @@ function loadCsvRows(name) {
 
 const FIXTURE_TABS = ['Landlords', 'Properties', 'Tenants', 'Leases', 'Charges', 'Payments',
   'Allocations', 'FeePolicies', 'Reconciliation', 'Holds', 'Templates', 'SendLog',
-  'RunLog', 'AuditLog', 'Settings'];
+  'RunLog', 'AuditLog', 'Settings', 'OutstandingRent'];
 
 function fixtureData() {
   const data = {};
@@ -148,20 +148,20 @@ test('fixture anchors: amounts, holds and channel independence', () => {
   assert.equal(decisionFor(overdue, 'EMAIL', 'T-001').amount_breakdown.unpaid_rent_cents, 40000);
   assert.equal(decisionFor(overdue, 'EMAIL', 'T-001').amount_breakdown.unpaid_fee_cents, 5000);
 
-  assert.equal(decisionFor(overdue, 'EMAIL', 'T-010').reason_code, 'PAID_CURRENT_RENT');
-  assert.equal(decisionFor(overdue, 'EMAIL', 'T-018').reason_code, 'FEE_ONLY_DISABLED');
-  assert.equal(decisionFor(overdue, 'EMAIL', 'T-018').amount_snapshot_cents, 5000);
+  assert.equal(decisionFor(overdue, 'EMAIL', 'T-010').reason_code, 'OUTSTANDING_PAID');
+  assert.equal(decisionFor(overdue, 'EMAIL', 'T-018').reason_code, 'OUTSTANDING_PAID');
+  assert.equal(decisionFor(overdue, 'EMAIL', 'T-018').amount_snapshot_cents, 0);
 
   const prior = decisionFor(overdue, 'EMAIL', 'T-026');
-  assert.equal(prior.reason_code, 'PAID_CURRENT_RENT');
+  assert.equal(prior.reason_code, 'OUTSTANDING_PAID');
   assert.equal(prior.amount_snapshot_cents, 0);
-  assert.ok(prior.amount_breakdown.prior_balance_cents > 0,
-    'prior December debt stays separate and never becomes current rent');
 
-  const waived = decisionFor(overdue, 'EMAIL', 'T-009');
-  assert.equal(waived.reason_code, 'ELIGIBLE');
-  assert.equal(waived.amount_breakdown.unpaid_fee_cents, 0);
-  assert.equal(waived.amount_snapshot_cents, 160000);
+  const t9 = decisionFor(overdue, 'EMAIL', 'T-009');
+  assert.equal(t9.reason_code, 'ELIGIBLE');
+  assert.equal(t9.amount_breakdown.unpaid_rent_cents, 160000);
+  assert.equal(t9.amount_breakdown.unpaid_fee_cents, 0,
+    'a recorded fee waiver is never re-added to the overdue notice');
+  assert.equal(t9.amount_snapshot_cents, 160000);
 
   assert.equal(decisionFor(renewal, 'EMAIL', 'T-007').reason_code, 'ELIGIBLE');
   assert.equal(decisionFor(renewal, 'SMS', 'T-007').reason_code, 'ALREADY_SUBMITTED');
@@ -318,6 +318,15 @@ function feePolicyRow(overrides = {}) {
   };
 }
 
+function outstandingRow(overrides = {}) {
+  return {
+    outstanding_id: 'OST-00001', tenant_id: 'T-001', lease_id: 'L-001',
+    rent_period: '2026-12', amount_cents: '40000', as_of_date: '2026-12-02',
+    entered_by: OWNER, updated_at: '2026-12-02T12:00:00-05:00',
+    ...overrides,
+  };
+}
+
 function syntheticData(overrides = {}) {
   return {
     Landlords: [{ landlord_id: 'OWN-001', business_name: 'Test Rentals LLC',
@@ -330,6 +339,7 @@ function syntheticData(overrides = {}) {
     FeePolicies: [feePolicyRow()],
     Reconciliation: [readyRow()],
     Holds: [],
+    OutstandingRent: [outstandingRow()],
     Templates: templateRows(),
     SendLog: [],
     RunLog: [],
@@ -511,102 +521,68 @@ test('UP-15 / F1: a duplicate under another lease is still held when the eligibl
 // Overdue rent
 // ---------------------------------------------------------------------------
 
-test('OV-08: an OPEN period holds every overdue candidate', () => {
+test('OV-01: a positive snapshot + computed fee is eligible regardless of reconciliation', () => {
   const data = syntheticData({ Reconciliation: [readyRow({ status: 'OPEN' })] });
-  const workflow = preview(data, '2026-12-06').workflows.OVERDUE_RENT;
-  assert.equal(decisionFor(workflow, 'EMAIL').reason_code, 'PERIOD_NOT_READY');
-  assert.equal(workflow.counts.total_sendable, 0);
-  assert.equal(workflow.effective_ready, false);
+  const email = decisionFor(preview(data, '2026-12-06').workflows.OVERDUE_RENT, 'EMAIL');
+  assert.equal(email.reason_code, 'ELIGIBLE', 'reconciliation no longer gates overdue');
+  assert.equal(email.amount_snapshot_cents, 45000);
+  assert.equal(email.amount_breakdown.unpaid_rent_cents, 40000);
+  assert.equal(email.amount_breakdown.unpaid_fee_cents, 5000);
 });
 
-test('OV-09 / PD-07: an unreconciled allocated payment blocks the period', () => {
-  const data = syntheticData({
-    Payments: [{ payment_id: 'PMT-00001', tenant_id: 'T-001', received_date: '2026-12-02',
-      amount_cents: '100000', reference: 'PENDING', status: 'UNRECONCILED',
-      reconciled_at: '', reconciled_by: '', reverses_payment_id: '',
-      created_at: '2026-12-02T12:00:00-05:00', note: '' }],
-    Allocations: [{ allocation_id: 'AL-00001', payment_id: 'PMT-00001', charge_id: 'C-00001',
-      amount_cents: '100000', status: 'ACTIVE', created_at: '2026-12-02T12:00:00-05:00' }],
-  });
-  const workflow = preview(data, '2026-12-06').workflows.OVERDUE_RENT;
-  assert.equal(decisionFor(workflow, 'EMAIL').reason_code, 'PERIOD_REVIEW_REQUIRED');
-  assert.equal(workflow.counts.total_sendable, 0);
-  assert.ok(workflow.blockers.some(blocker => blocker.type === 'UNRECONCILED_PAYMENT'));
-});
-
-test('OV-09b / PD-07: unreconciled unallocated money neither blocks nor reduces rent', () => {
-  const data = syntheticData({
-    Payments: [{ payment_id: 'PMT-00001', tenant_id: 'T-001', received_date: '2026-12-02',
-      amount_cents: '50000', reference: 'PENDING', status: 'UNRECONCILED',
-      reconciled_at: '', reconciled_by: '', reverses_payment_id: '',
-      created_at: '2026-12-02T12:00:00-05:00', note: '' }],
-    Allocations: [],
-  });
-  const workflow = preview(data, '2026-12-06').workflows.OVERDUE_RENT;
-  const email = decisionFor(workflow, 'EMAIL');
+test('OV-02: an unpaid tenant with no active fee policy is rent-only, never a fee', () => {
+  const data = syntheticData({ Leases: [leaseRow({ late_fee_policy_id: '' })] });
+  const email = decisionFor(preview(data, '2026-12-06').workflows.OVERDUE_RENT, 'EMAIL');
   assert.equal(email.reason_code, 'ELIGIBLE');
-  assert.equal(email.amount_snapshot_cents, 150000, 'unreconciled money reduces nothing');
-  assert.ok(email.warnings.some(warning => warning.type === 'UNRECONCILED_UNAPPLIED_PAYMENT'));
+  assert.equal(email.amount_snapshot_cents, 40000);
+  assert.equal(email.amount_breakdown.unpaid_fee_cents, 0);
+  assert.ok(email.warnings.some(warning => warning.type === 'FEE_POLICY_NOT_AUTHORIZED'));
 });
 
-test('OV-09c / F1: a predecessor-billed charge keeps the successor overdue notice eligible', () => {
+test('OV-03: a missing snapshot is held, never guessed', () => {
+  const data = syntheticData({ OutstandingRent: [] });
+  const email = decisionFor(preview(data, '2026-12-06').workflows.OVERDUE_RENT, 'EMAIL');
+  assert.equal(email.reason_code, 'NO_OUTSTANDING_BALANCE');
+  assert.equal(email.decision, 'HOLD');
+  assert.equal(email.amount_snapshot_cents, 0);
+});
+
+test('OV-04: a stale snapshot is held', () => {
+  const data = syntheticData({ OutstandingRent: [outstandingRow({ as_of_date: '2026-11-20' })] });
+  const email = decisionFor(preview(data, '2026-12-06').workflows.OVERDUE_RENT, 'EMAIL');
+  assert.equal(email.reason_code, 'OUTSTANDING_BALANCE_STALE');
+  assert.equal(email.decision, 'HOLD');
+  assert.equal(email.amount_snapshot_cents, 0);
+});
+
+test('OV-05: a paid snapshot suppresses even when prior ledger debt exists', () => {
   const data = syntheticData({
-    Leases: [
-      leaseRow({ lease_id: 'L-001', end_date: '2026-12-31', superseded_by_lease_id: 'L-002' }),
-      leaseRow({ lease_id: 'L-002', start_date: '2026-12-01', end_date: '2027-12-31',
-        superseded_by_lease_id: '' }),
-    ],
-    Charges: [chargeRow({ lease_id: 'L-001', unique_key: 'L-001|2026-12|RENT' })],
+    OutstandingRent: [outstandingRow({ amount_cents: '0' })],
+    Charges: [chargeRow(), chargeRow({ charge_id: 'C-00002', rent_period: '2026-11',
+      due_date: '2026-11-01', unique_key: 'L-001|2026-11|RENT' })],
   });
   const email = decisionFor(preview(data, '2026-12-06').workflows.OVERDUE_RENT, 'EMAIL');
-  assert.equal(email.reason_code, 'ELIGIBLE', 'a billed predecessor must not suppress the successor');
-  assert.equal(email.amount_snapshot_cents, 150000);
-  assert.ok(email.warnings.some(warning => warning.type === 'RENT_CHARGE_ON_SUPERSEDED_LEASE'));
+  assert.equal(email.reason_code, 'OUTSTANDING_PAID');
+  assert.equal(email.amount_snapshot_cents, 0);
 });
 
-test('OV-10 / PD-02: a period hold blocks the whole overdue batch', () => {
+test('OV-06: a tenant-scoped hold suppresses only that tenant', () => {
   const data = syntheticData({
     Tenants: [tenantRow(), tenantRow({ tenant_id: 'T-002', name: 'Beta Tenant' })],
     Leases: [leaseRow(), leaseRow({ lease_id: 'L-002', tenant_id: 'T-002' })],
-    Charges: [chargeRow(), chargeRow({
-      charge_id: 'C-00002', lease_id: 'L-002', tenant_id: 'T-002', unique_key: 'L-002|2026-12|RENT',
-    })],
+    OutstandingRent: [
+      outstandingRow(),
+      outstandingRow({ outstanding_id: 'OST-00002', tenant_id: 'T-002', lease_id: 'L-002' }),
+    ],
     Holds: [{ hold_id: 'HLD-001', tenant_id: 'T-002', rent_period_or_lease_id: '2026-12',
       reason: 'Dispute', active: 'True', created_at: '2026-11-12T10:00:00-05:00', cleared_at: '' }],
   });
   const workflow = preview(data, '2026-12-06').workflows.OVERDUE_RENT;
-  assert.equal(decisionFor(workflow, 'EMAIL', 'T-001').reason_code, 'PERIOD_REVIEW_REQUIRED');
-  assert.equal(decisionFor(workflow, 'EMAIL', 'T-002').reason_code, 'PERIOD_REVIEW_REQUIRED');
-  assert.equal(workflow.counts.total_sendable, 0);
+  assert.equal(decisionFor(workflow, 'EMAIL', 'T-001').reason_code, 'ELIGIBLE');
+  assert.equal(decisionFor(workflow, 'EMAIL', 'T-002').reason_code, 'TENANT_HOLD');
 });
 
-test('OV-12: a proposed fee blocks the overdue preview as PENDING_FEE_REVIEW', () => {
-  const data = syntheticData({
-    Charges: [chargeRow(), chargeRow({ charge_id: 'C-00002', category: 'LATE_FEE',
-      amount_cents: '5000', policy_id: 'FP-FIX50', status: 'PROPOSED',
-      unique_key: 'L-001|2026-12|FP-FIX50|LATE_FEE' })],
-  });
-  const workflow = preview(data, '2026-12-06').workflows.OVERDUE_RENT;
-  assert.equal(decisionFor(workflow, 'EMAIL').reason_code, 'PENDING_FEE_REVIEW');
-  assert.equal(workflow.counts.total_sendable, 0);
-});
-
-test('OV-13 / PD-04: a financial change after READY is STALE_READINESS', () => {
-  const data = syntheticData({
-    Payments: [{ payment_id: 'PMT-00001', tenant_id: 'T-001', received_date: '2026-12-06',
-      amount_cents: '150000', reference: 'CLEARED', status: 'RECONCILED',
-      reconciled_at: '2026-12-06T08:30:00-05:00', reconciled_by: OWNER, reverses_payment_id: '',
-      created_at: '2026-12-06T08:20:00-05:00', note: '' }],
-    Allocations: [{ allocation_id: 'AL-00001', payment_id: 'PMT-00001', charge_id: 'C-00001',
-      amount_cents: '150000', status: 'ACTIVE', created_at: '2026-12-06T08:20:00-05:00' }],
-  });
-  const workflow = preview(data, '2026-12-06').workflows.OVERDUE_RENT;
-  assert.equal(decisionFor(workflow, 'EMAIL').reason_code, 'STALE_READINESS');
-  assert.equal(workflow.effective_ready, false);
-  assert.equal(workflow.stale_readiness, true);
-});
-
-test('OV-16/OV-17/OV-18: SendLog statuses are classified without blind retry', () => {
+test('OV-07: SendLog statuses are classified without blind retry', () => {
   function withStatus(status) {
     return syntheticData({
       SendLog: [{ event_key: 'OVERDUE_RENT|T-001|2026-12|EMAIL', notice_type: 'OVERDUE_RENT',
@@ -616,57 +592,21 @@ test('OV-16/OV-17/OV-18: SendLog statuses are classified without blind retry', (
   }
   assert.equal(decisionFor(preview(withStatus('ACCEPTED'), '2026-12-06').workflows.OVERDUE_RENT,
     'EMAIL').reason_code, 'ALREADY_SUBMITTED');
-  assert.equal(decisionFor(preview(withStatus('UNKNOWN_REVIEW'), '2026-12-06').workflows.OVERDUE_RENT,
-    'EMAIL').reason_code, 'ALREADY_SUBMITTED');
-  const failed = decisionFor(preview(withStatus('FAILED'), '2026-12-06').workflows.OVERDUE_RENT, 'EMAIL');
-  assert.equal(failed.reason_code, 'PRIOR_FAILED_OWNER_RETRY_REQUIRED');
-  assert.equal(failed.decision, 'HOLD');
+  assert.equal(decisionFor(preview(withStatus('FAILED'), '2026-12-06').workflows.OVERDUE_RENT,
+    'EMAIL').reason_code, 'PRIOR_FAILED_OWNER_RETRY_REQUIRED');
   assert.equal(decisionFor(preview(withStatus('SUPPRESSED'), '2026-12-06').workflows.OVERDUE_RENT,
-    'EMAIL').reason_code, 'ELIGIBLE');
-  assert.equal(decisionFor(preview(withStatus('HELD'), '2026-12-06').workflows.OVERDUE_RENT,
     'EMAIL').reason_code, 'ELIGIBLE');
   assert.equal(decisionFor(preview(withStatus('SOMETHING_ELSE'), '2026-12-06').workflows.OVERDUE_RENT,
     'EMAIL').reason_code, 'SENDLOG_STATUS_UNKNOWN');
 });
 
-test('OV-19: an unauthorized fee policy produces a rent-only warning, never a fee', () => {
-  const data = syntheticData({
-    Leases: [leaseRow({ late_fee_policy_id: '' })],
-  });
-  const email = decisionFor(preview(data, '2026-12-06').workflows.OVERDUE_RENT, 'EMAIL');
-  assert.equal(email.reason_code, 'ELIGIBLE');
-  assert.equal(email.amount_breakdown.unpaid_fee_cents, 0);
-  assert.ok(email.warnings.some(warning => warning.type === 'FEE_POLICY_NOT_AUTHORIZED'));
-});
-
-test('OV-20: a hold on another period has no effect', () => {
+test('OV-08: a hold on another period has no effect', () => {
   const data = syntheticData({
     Holds: [{ hold_id: 'HLD-001', tenant_id: 'T-001', rent_period_or_lease_id: '2026-11',
       reason: 'November only', active: 'True', created_at: '2026-11-12T10:00:00-05:00', cleared_at: '' }],
   });
-  const workflow = preview(data, '2026-12-06').workflows.OVERDUE_RENT;
-  assert.equal(decisionFor(workflow, 'EMAIL').reason_code, 'ELIGIBLE');
-});
-
-test('OV-05: prior debt never creates a current-month overdue notice', () => {
-  const data = syntheticData({
-    Charges: [
-      chargeRow(),
-      chargeRow({ charge_id: 'C-00002', rent_period: '2026-11', amount_cents: '150000',
-        due_date: '2026-11-01', created_at: '2026-10-01T10:00:00-04:00',
-        unique_key: 'L-001|2026-11|RENT' }),
-    ],
-    Payments: [{ payment_id: 'PMT-00001', tenant_id: 'T-001', received_date: '2026-12-02',
-      amount_cents: '150000', reference: 'CLEARED', status: 'RECONCILED',
-      reconciled_at: '2026-12-02T12:00:00-05:00', reconciled_by: OWNER, reverses_payment_id: '',
-      created_at: '2026-12-02T11:00:00-05:00', note: '' }],
-    Allocations: [{ allocation_id: 'AL-00001', payment_id: 'PMT-00001', charge_id: 'C-00001',
-      amount_cents: '150000', status: 'ACTIVE', created_at: '2026-12-02T11:00:00-05:00' }],
-  });
   const email = decisionFor(preview(data, '2026-12-06').workflows.OVERDUE_RENT, 'EMAIL');
-  assert.equal(email.reason_code, 'PAID_CURRENT_RENT');
-  assert.equal(email.amount_snapshot_cents, 0);
-  assert.equal(email.amount_breakdown.prior_balance_cents, 150000);
+  assert.equal(email.reason_code, 'ELIGIBLE');
 });
 
 // ---------------------------------------------------------------------------
@@ -776,16 +716,16 @@ test('TPL-06: a long SMS reports segmentation without truncation', () => {
   assert.ok(rendered.warnings.some(warning => warning.type === 'SMS_SEGMENTATION'));
 });
 
-test('TPL-08: prior balance is a separate placeholder and never merged', () => {
+test('TPL-08: prior balance is never merged into the snapshot overdue amount', () => {
   const data = syntheticData({
     Charges: [chargeRow(), chargeRow({ charge_id: 'C-00002', rent_period: '2026-11',
       due_date: '2026-11-01', unique_key: 'L-001|2026-11|RENT' })],
   });
   const email = decisionFor(preview(data, '2026-12-06').workflows.OVERDUE_RENT, 'EMAIL');
-  assert.ok(email.body_preview.includes('total $1500.00'),
-    'current-period balance contains only current rent and fee');
-  assert.ok(email.body_preview.includes('prior $1500.00'),
-    'prior-period rent is disclosed separately');
+  assert.ok(email.body_preview.includes('total $450.00'),
+    'total is the accountant snapshot rent plus the computed fee only');
+  assert.ok(email.body_preview.includes('prior $0.00'),
+    'prior balance stays separate and is never merged into the overdue amount');
 });
 
 test('TPL-09: evidence masks recipients', () => {

@@ -380,6 +380,7 @@
         <li><a href="#" data-page="dashboard" class="active" aria-current="page" onclick="showPage('dashboard')">Dashboard</a></li>
         <li><a href="#" data-page="tenants" onclick="showPage('tenants')">Tenants</a></li>
         <li><a href="#" data-page="leases" onclick="showPage('leases')">Leases</a></li>
+        <li><a href="#" data-page="outstanding" onclick="showPage('outstanding')">Outstanding Rent</a></li>
         <li><a href="#" data-page="rent" onclick="showPage('rent')">Rent &amp; Payments</a></li>
         <li><a href="#" data-page="fees" onclick="showPage('fees')">Fees &amp; Recon</a></li>
         <li><a href="#" data-page="notifications" onclick="showPage('notifications')">Notifications</a></li>
@@ -506,6 +507,68 @@
               </thead>
               <tbody id="lease-table-body"></tbody>
             </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- ======== Outstanding Rent Page (Simplified MVP 1.1) ======== -->
+      <div id="page-outstanding" class="page">
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2>Outstanding Rent</h2>
+              <div class="scope-note">Enter the rent still unpaid for a tenant this month. Amounts exclude late fees; enter $0 when paid in full. Saving again replaces the previous entry for that tenant and month.</div>
+            </div>
+          </div>
+          <div class="search-bar">
+            <input type="month" id="or-period" aria-label="Rent month" onchange="loadOutstandingPage()">
+            <button class="btn" onclick="loadOutstandingPage()">Load month</button>
+          </div>
+          <div id="or-msg" aria-live="polite"></div>
+          <div id="or-loading" class="loading">Loading outstanding rent…</div>
+          <div id="or-error" class="error-state" style="display:none"></div>
+
+          <div id="or-content" style="display:none">
+            <h3 class="section-title">Record or correct a balance</h3>
+            <div class="form-grid">
+              <div class="form-group full">
+                <label for="or-tenant">Tenant *</label>
+                <select id="or-tenant" onchange="onOutstandingTenantChange()"></select>
+              </div>
+              <div class="form-group full">
+                <div id="or-tenant-context" class="scope-note"></div>
+              </div>
+              <div class="form-group">
+                <label for="or-amount">Outstanding rent, USD *</label>
+                <input id="or-amount" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0.00">
+              </div>
+              <div class="form-group">
+                <label for="or-as-of">As-of date *</label>
+                <input id="or-as-of" type="date">
+              </div>
+            </div>
+            <div id="or-form-errors" class="error-text" style="margin-top:.5rem"></div>
+            <div class="form-actions" style="justify-content:flex-start">
+              <button class="btn btn-primary" id="or-save-btn" onclick="saveOutstandingForm()">Save balance</button>
+              <button class="btn" onclick="resetOutstandingForm()">Clear form</button>
+            </div>
+
+            <h3 class="section-title">Confirmed balances for this month</h3>
+            <div class="table-wrap" id="or-table-wrap" style="display:none">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Tenant</th>
+                    <th>Property / Unit</th>
+                    <th>Outstanding rent</th>
+                    <th>As of</th>
+                    <th>Updated</th>
+                  </tr>
+                </thead>
+                <tbody id="or-table-body"></tbody>
+              </table>
+            </div>
+            <div id="or-empty" class="empty-state" style="display:none">No balances recorded for this month yet.</div>
           </div>
         </div>
       </div>
@@ -998,6 +1061,13 @@
             </select>
           </div>
           <div class="form-group">
+            <label for="tf-occupancy">Occupancy</label>
+            <select id="tf-occupancy">
+              <option value="OCCUPIED">Occupied</option>
+              <option value="VACANT">Vacant</option>
+            </select>
+          </div>
+          <div class="form-group">
             <label for="tf-channel">Preferred Channel</label>
             <select id="tf-channel">
               <option value="">—</option>
@@ -1252,6 +1322,9 @@
         // client only filters and formats it.
         dashboard: null,
         dashboardPeriod: '',
+        // Simplified MVP 1.1 accountant-confirmed outstanding rent.
+        outstandingPeriod: '',
+        outstandingSnapshots: [],
         // INC-06 notification dry-run state.
         notifications: null,
         notificationDate: '',
@@ -1279,6 +1352,7 @@
         if (name === 'dashboard') loadDashboard();
         else if (name === 'tenants') loadTenants();
         else if (name === 'leases') loadLeases();
+        else if (name === 'outstanding') loadOutstandingPage();
         else if (name === 'rent') loadRentPage();
         else if (name === 'fees') loadFeesPage();
         else if (name === 'notifications') { loadNotificationScheduleStatus(); loadEmailDelivery(); loadSmsDelivery(); }
@@ -1400,7 +1474,7 @@
         var display = (readiness && (readiness.display_status || readiness.status)) || 'OPEN';
         if (display === 'READY') return 'Month ready';
         if (display === 'REVIEW REQUIRED') return 'Review needed';
-        return 'Not ready for reminders';
+        return 'Month review open';
       }
 
       function dashboardActionLabel(page) {
@@ -1432,7 +1506,7 @@
           return count + ' dispute hold' + plural + ' suppressing reminders for affected tenants.';
         }
         if (key === 'MONTH_REVIEW_REQUIRED') {
-          return 'This month needs to be reviewed again before reminders can be sent.';
+          return 'The ledger for this month changed after review; review it again if you use reconciliation.';
         }
         if (key === 'MONTH_NOT_READY') {
           return 'This month is not ready for reminders yet.';
@@ -1545,43 +1619,21 @@
       }
 
       function renderDashboardSummaries(data) {
-        var k = data.kpis || {};
-        var o = data.outstanding || {};
-        var r = data.reminders || {};
-
-        var starting = parseInt(o.starting_balance_cents, 10) || 0;
-        var current = parseInt(o.current_period_cents, 10) || 0;
-        var prior = parseInt(o.prior_rent_fee_cents, 10) || 0;
-        var total = o.total_known_unpaid_cents !== undefined
-          ? (parseInt(o.total_known_unpaid_cents, 10) || 0)
-          : (parseInt(k.total_due_cents, 10) || 0);
-        var outstandingParts = [];
-        if (starting > 0) {
-          outstandingParts.push('Starting balances ' + formatDashboardMoney(starting));
-        }
-        outstandingParts.push('This month ' + formatDashboardMoney(current));
-        if (prior > 0) outstandingParts.push('Earlier rent ' + formatDashboardMoney(prior));
+        var m = data.primaryMetrics || {};
+        var total = parseInt(m.total_outstanding_rent_cents, 10) || 0;
+        var late = parseInt(m.late_tenants, 10) || 0;
+        var vacant = parseInt(m.vacant_units, 10) || 0;
+        var expiring = parseInt(m.expiring_leases, 10) || 0;
 
         var html = '';
-        html += dashboardTile('Outstanding rent', formatDashboardMoney(total),
-          total > 0 ? 'alert' : 'good', outstandingParts.join(' · '));
-        html += dashboardTile('Active tenants', String(k.active_tenant_count || 0), '',
-          'of ' + (k.tenant_count || 0) + ' total');
-
-        var within60 = parseInt(k.expiring_lease_count_60, 10) || 0;
-        var within90 = parseInt(k.expiring_lease_count_90, 10) || 0;
-        html += dashboardTile('Leases expiring', String(within90),
-          within90 > 0 ? 'pending' : 'good',
-          'Within 90 days' + (within60 > 0 ? ' · ' + within60 + ' within 60 days' : ''));
-
-        var reminderValue = r.next_date ? formatDashboardDate(r.next_date) : 'None soon';
-        var reminderSub = r.next_date
-          ? notificationTypeLabel(r.notice_types) + ' · ' +
-            (r.evidence_status === 'RECORDED' ? 'Preview recorded' : 'Not previewed yet')
-          : 'No scheduled reminder in the next 12 months';
-        reminderSub += ' · ' + dashboardDeliveryLabel();
-        html += dashboardTile('Next reminder', reminderValue,
-          r.next_date ? 'pending' : 'good', reminderSub);
+        html += dashboardTile('Total outstanding rent', formatDashboardMoney(total),
+          total > 0 ? 'alert' : 'good', 'Confirmed unpaid rent, excluding late fees');
+        html += dashboardTile('Late tenants', String(late),
+          late > 0 ? 'alert' : 'good', 'With a positive confirmed balance');
+        html += dashboardTile('Vacant units', String(vacant),
+          vacant > 0 ? 'pending' : 'good', 'Rentable units marked vacant');
+        html += dashboardTile('Leases expiring', String(expiring),
+          expiring > 0 ? 'pending' : 'good', 'Within two calendar months');
 
         document.getElementById('dash-kpis').innerHTML = html;
       }
@@ -1872,6 +1924,227 @@
       }
 
       // ============================================================
+      // Outstanding Rent (Simplified MVP 1.1)
+      // ============================================================
+      function outstandingTenantById(tenantId) {
+        var tenants = state.allTenants || [];
+        for (var i = 0; i < tenants.length; i++) {
+          if (tenants[i].tenant_id === tenantId) return tenants[i];
+        }
+        return null;
+      }
+
+      function outstandingPropertyLabel(tenant) {
+        if (!tenant) return '';
+        var parts = [];
+        if (tenant.property) parts.push(tenant.property);
+        if (tenant.unit) parts.push(tenant.unit);
+        var place = [tenant.city, tenant.state].filter(Boolean).join(', ');
+        if (tenant.zip) place = place ? place + ' ' + tenant.zip : tenant.zip;
+        if (place) parts.push(place);
+        return parts.join(' · ');
+      }
+
+      function populateOutstandingTenantSelect() {
+        var sel = document.getElementById('or-tenant');
+        var selected = sel.value;
+        sel.innerHTML = '<option value="">Select tenant…</option>';
+        var tenants = state.allTenants || [];
+        for (var i = 0; i < tenants.length; i++) {
+          var t = tenants[i];
+          var opt = document.createElement('option');
+          opt.value = t.tenant_id;
+          opt.textContent = t.name + ' — ' + outstandingPropertyLabel(t);
+          sel.appendChild(opt);
+        }
+        if (selected) {
+          for (var j = 0; j < sel.options.length; j++) {
+            if (sel.options[j].value === selected) {sel.value = selected; break;}
+          }
+        }
+      }
+
+      function ensureOutstandingTenants(callback) {
+        if (state.allTenants && state.allTenants.length > 0) {
+          populateOutstandingTenantSelect();
+          callback();
+          return;
+        }
+        loadAllTenants(function () {
+          populateOutstandingTenantSelect();
+          callback();
+        });
+      }
+
+      /** Parse a non-negative dollar amount (with up to two decimals) to cents. */
+      function parseDollarsToCents(text) {
+        var raw = String(text === null || text === undefined ? '' : text).trim();
+        if (!/^\d+(\.\d{1,2})?$/.test(raw)) return null;
+        var dollars = Number(raw);
+        if (!isFinite(dollars) || dollars < 0) return null;
+        return Math.round(dollars * 100);
+      }
+
+      function findOutstandingSnapshot(tenantId) {
+        var snapshots = state.outstandingSnapshots || [];
+        for (var i = 0; i < snapshots.length; i++) {
+          if (snapshots[i].tenant_id === tenantId) return snapshots[i];
+        }
+        return null;
+      }
+
+      function loadOutstandingPage(preserveMessage) {
+        var periodInput = document.getElementById('or-period');
+        if (!periodInput.value) {
+          periodInput.value = state.outstandingPeriod || state.dashboardPeriod || currentMonthString();
+        }
+        state.outstandingPeriod = periodInput.value;
+        var period = state.outstandingPeriod;
+
+        document.getElementById('or-loading').style.display = 'block';
+        document.getElementById('or-error').style.display = 'none';
+        document.getElementById('or-content').style.display = 'none';
+        if (!preserveMessage) document.getElementById('or-msg').innerHTML = '';
+
+        ensureOutstandingTenants(function () {
+          serverCall('listOutstandingRent', [{ period: period }], {
+            success: function (result) {
+              document.getElementById('or-loading').style.display = 'none';
+              if (!result || result.success === false) {
+                var target = document.getElementById('or-error');
+                target.style.display = 'block';
+                target.textContent = 'Error loading outstanding rent: ' +
+                  (((result && result.errors) || ['unknown error']).join(' '));
+                return;
+              }
+              state.outstandingSnapshots = result.snapshots || [];
+              document.getElementById('or-content').style.display = 'block';
+              renderOutstandingTable();
+              onOutstandingTenantChange();
+            },
+            failure: function (err) {
+              document.getElementById('or-loading').style.display = 'none';
+              var target = document.getElementById('or-error');
+              target.style.display = 'block';
+              target.textContent = 'Error loading outstanding rent: ' + err;
+            }
+          });
+        });
+      }
+
+      function renderOutstandingTable() {
+        var tbody = document.getElementById('or-table-body');
+        tbody.innerHTML = '';
+        var snapshots = state.outstandingSnapshots || [];
+        document.getElementById('or-table-wrap').style.display = snapshots.length ? 'block' : 'none';
+        document.getElementById('or-empty').style.display = snapshots.length ? 'none' : 'block';
+        for (var i = 0; i < snapshots.length; i++) {
+          var s = snapshots[i];
+          var tenant = outstandingTenantById(s.tenant_id);
+          var amountText = (s.amount_cents === null || s.amount_cents === undefined)
+            ? 'Invalid entry' : formatDashboardMoney(s.amount_cents);
+          var tr = document.createElement('tr');
+          tr.innerHTML =
+            '<td>' + escapeHtml(tenant ? tenant.name : s.tenant_id) +
+              '<br><small>' + escapeHtml(s.tenant_id) + '</small></td>' +
+            '<td>' + escapeHtml(outstandingPropertyLabel(tenant)) + '</td>' +
+            '<td>' + escapeHtml(amountText) + '</td>' +
+            '<td>' + escapeHtml(formatDashboardDate(s.as_of_date)) + '</td>' +
+            '<td><small>' + escapeHtml(s.updated_at || '') + '</small></td>';
+          tbody.appendChild(tr);
+        }
+      }
+
+      function onOutstandingTenantChange() {
+        var tenantId = document.getElementById('or-tenant').value;
+        var tenant = outstandingTenantById(tenantId);
+        var context = document.getElementById('or-tenant-context');
+        document.getElementById('or-form-errors').textContent = '';
+        if (!tenant) {
+          document.getElementById('or-amount').value = '';
+          if (!document.getElementById('or-as-of').value) {
+            document.getElementById('or-as-of').value = todayDateString();
+          }
+          context.textContent = 'Select a tenant to see the property and unit.';
+          return;
+        }
+        var label = outstandingPropertyLabel(tenant);
+        if (tenant.occupancy === 'VACANT') label += ' · marked Vacant';
+        var existing = findOutstandingSnapshot(tenantId);
+        if (existing) {
+          document.getElementById('or-amount').value = centsToDollars(existing.amount_cents);
+          document.getElementById('or-as-of').value = existing.as_of_date || todayDateString();
+          label += ' · Current entry: ' + formatDashboardMoney(existing.amount_cents) +
+            ' as of ' + formatDashboardDate(existing.as_of_date) + '. Saving replaces it.';
+        } else {
+          document.getElementById('or-amount').value = '';
+          document.getElementById('or-as-of').value = todayDateString();
+        }
+        context.textContent = label;
+      }
+
+      function resetOutstandingForm() {
+        document.getElementById('or-tenant').value = '';
+        document.getElementById('or-amount').value = '';
+        document.getElementById('or-as-of').value = todayDateString();
+        document.getElementById('or-tenant-context').textContent =
+          'Select a tenant to see the property and unit.';
+        document.getElementById('or-form-errors').textContent = '';
+        document.getElementById('or-msg').innerHTML = '';
+      }
+
+      function saveOutstandingForm() {
+        var tenantId = document.getElementById('or-tenant').value;
+        var amountText = document.getElementById('or-amount').value;
+        var asOf = document.getElementById('or-as-of').value;
+        var errorsEl = document.getElementById('or-form-errors');
+        var msgEl = document.getElementById('or-msg');
+        errorsEl.textContent = '';
+        msgEl.innerHTML = '';
+
+        if (!tenantId) {
+          errorsEl.textContent = 'Select a tenant.';
+          return;
+        }
+        var amount = parseDollarsToCents(amountText);
+        if (amount === null) {
+          errorsEl.textContent = 'Enter the outstanding rent in dollars (0 or more), e.g. 500.00.';
+          return;
+        }
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(String(asOf || ''))) {
+          errorsEl.textContent = 'Enter the as-of date.';
+          return;
+        }
+        var tenant = outstandingTenantById(tenantId);
+        var data = {
+          tenant_id: tenantId,
+          lease_id: tenant && tenant.activeLease ? tenant.activeLease.lease_id : '',
+          rent_period: state.outstandingPeriod || document.getElementById('or-period').value,
+          amount_cents: amount,
+          as_of_date: asOf,
+        };
+
+        document.getElementById('or-save-btn').disabled = true;
+        serverCall('saveOutstandingRent', [data], {
+          success: function (result) {
+            document.getElementById('or-save-btn').disabled = false;
+            if (!result || result.success === false) {
+              errorsEl.textContent = ((result && result.errors) || ['Save failed.']).join(' ');
+              return;
+            }
+            msgEl.innerHTML = '<div class="success-msg">Saved ' +
+              escapeHtml(formatDashboardMoney(result.amount_cents)) + ' for ' +
+              escapeHtml(result.tenant_id) + ' as of ' + escapeHtml(result.as_of_date) + '.</div>';
+            loadOutstandingPage(true);
+          },
+          failure: function (err) {
+            document.getElementById('or-save-btn').disabled = false;
+            errorsEl.textContent = err;
+          }
+        });
+      }
+
+      // ============================================================
       // Tenant Form (Create/Edit)
       // ============================================================
       function openTenantForm(tenantId) {
@@ -1895,6 +2168,7 @@
               document.getElementById('tf-zip').value = t.zip || '';
               document.getElementById('tf-active').value = t.active ? 'True' : 'False';
               document.getElementById('tf-channel').value = t.preferred_channel || '';
+              document.getElementById('tf-occupancy').value = t.occupancy || 'OCCUPIED';
               document.getElementById('tf-email-allowed').checked = t.email_allowed;
 
               // Set property dropdown
@@ -1922,6 +2196,7 @@
           document.getElementById('tf-zip').value = '';
           document.getElementById('tf-active').value = 'True';
           document.getElementById('tf-channel').value = '';
+          document.getElementById('tf-occupancy').value = 'OCCUPIED';
           document.getElementById('tf-email-allowed').checked = true;
           document.getElementById('tf-property').value = '';
           showModal('tenant-modal');
@@ -1955,6 +2230,7 @@
           active: document.getElementById('tf-active').value,
           email_allowed: document.getElementById('tf-email-allowed').checked ? 'True' : 'False',
           preferred_channel: document.getElementById('tf-channel').value,
+          occupancy: document.getElementById('tf-occupancy').value,
           property: '',  // will be set server-side
         };
 
@@ -3775,9 +4051,13 @@
           if (/missing/i.test(detail)) return 'Missing contact information';
           return 'Email is not available';
         }
-        if (code === 'PAID_CURRENT_RENT' || code === 'NO_OUTSTANDING_BALANCE') {
+        if (code === 'PAID_CURRENT_RENT' || code === 'OUTSTANDING_PAID') {
           return 'No outstanding balance';
         }
+        if (code === 'NO_OUTSTANDING_BALANCE') return 'No balance entered for this month';
+        if (code === 'OUTSTANDING_BALANCE_STALE') return 'Balance entry is out of date';
+        if (code === 'OUTSTANDING_BALANCE_INVALID') return 'Balance entry is invalid';
+        if (code === 'UNIT_VACANT') return 'Unit is marked vacant';
         if (code === 'FEE_ONLY_DISABLED') return 'Fee-only reminders are turned off';
         if (code === 'NO_CURRENT_RENT_CHARGE') return 'No current rent charge';
         if (code === 'NO_NEXT_RENT_CHARGE') return 'No upcoming rent charge';

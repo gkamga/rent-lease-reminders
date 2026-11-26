@@ -22,7 +22,7 @@ def run_script(script, *args, cwd, optimized=False):
 class FixturesTest(unittest.TestCase):
     def test_baseline_integrity(self):
         inventory = json.loads((FIXTURES / "fixture-integrity.json").read_text())["files"]
-        self.assertEqual(len(inventory), 23)
+        self.assertEqual(len(inventory), 24)
         for path, digest in inventory.items():
             with self.subTest(path=path):
                 self.assertEqual(hashlib.sha256((ROOT / path).read_bytes()).hexdigest(), digest)
@@ -60,7 +60,7 @@ class FixturesTest(unittest.TestCase):
             shutil.copy2(FIXTURES / script.name, script)
             result = subprocess.run([sys.executable, str(script)], cwd=folder, text=True, capture_output=True)
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual(len(list((script.parent / "csv").glob("*.csv"))), 19)
+            self.assertEqual(len(list((script.parent / "csv").glob("*.csv"))), 20)
             validation = run_script("validate_synthetic_data.py", "--data-dir", script.parent, cwd=Path(folder))
             self.assertEqual(validation.returncode, 0, validation.stderr)
 

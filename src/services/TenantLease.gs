@@ -109,6 +109,7 @@ function listTenants_(filters) {
         sms_consent: t.sms_consent === 'True' || t.sms_consent === true,
         sms_opt_out: t.sms_opt_out === 'True' || t.sms_opt_out === true,
         preferred_channel: t.preferred_channel || '',
+        occupancy: normalizeOccupancy_(t.occupancy) || 'OCCUPIED',
         updated_at: normalizeTimestampValue_(t.updated_at),
         leaseCount: tenantLeases.length,
         activeLease: activeLease ? {
@@ -324,6 +325,13 @@ function saveTenant_(data) {
       ? existing.sms_consent : 'False';
     row.sms_opt_out = existing && existing.sms_opt_out !== undefined && existing.sms_opt_out !== null
       ? existing.sms_opt_out : 'False';
+    // Occupancy defaults to OCCUPIED. An unset value on edit preserves the
+    // stored state; a new tenant starts OCCUPIED. Invalid values were rejected
+    // by validateTenantData_.
+    if (!normalizeOccupancy_(row.occupancy)) {
+      row.occupancy = existing && normalizeOccupancy_(existing.occupancy)
+        ? normalizeOccupancy_(existing.occupancy) : 'OCCUPIED';
+    }
 
     // Audit before/after snapshot
     var before = isNew ? null : existing;
@@ -336,6 +344,20 @@ function saveTenant_(data) {
       tenants.push(after);
     } else {
       tenants[existingIndex] = after;
+    }
+
+    // Fail closed on header drift (for example a workbook that predates the
+    // occupancy column). setRows_ writes cells in schema order, so writing
+    // against an old header would silently misalign every tenant row.
+    var headerCheck = verifyTabHeaders_('Tenants');
+    if (headerCheck.exists && headerCheck.mismatches) {
+      return {
+        success: false, tenant_id: tenantId, errors: [
+          'Tenants tab headers do not match the current schema; add the occupancy ' +
+          'column between preferred_channel and updated_at before saving.',
+        ],
+        warnings: warnings,
+      };
     }
 
     setRows_('Tenants', tenants);
@@ -1080,6 +1102,7 @@ function decorateTenant_(tenant, allData) {
     sms_consent: tenant.sms_consent === 'True' || tenant.sms_consent === true,
     sms_opt_out: tenant.sms_opt_out === 'True' || tenant.sms_opt_out === true,
     preferred_channel: tenant.preferred_channel || '',
+    occupancy: normalizeOccupancy_(tenant.occupancy) || 'OCCUPIED',
     updated_at: normalizeTimestampValue_(tenant.updated_at),
     leases: tenantLeases.map(function (l) { return {
       lease_id: l.lease_id,

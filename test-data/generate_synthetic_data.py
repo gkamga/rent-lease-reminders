@@ -33,7 +33,7 @@ DATA: dict[str, list[dict]] = defaultdict(list)
 HEADERS = {
     "Landlords": ["landlord_id","display_name","business_name","contact_name","email","phone_e164","login_email","city","state","zip","time_zone","account_status","is_synthetic"],
     "Properties": ["property_id","property_label","address_1","city","state","zip","time_zone","owner_id","location_is_fictional"],
-    "Tenants": ["tenant_id","name","first_name","last_name","property","property_id","unit","email","phone_e164","city","state","zip","active","email_allowed","sms_consent","sms_opt_out","preferred_channel","updated_at"],
+    "Tenants": ["tenant_id","name","first_name","last_name","property","property_id","unit","email","phone_e164","city","state","zip","active","email_allowed","sms_consent","sms_opt_out","preferred_channel","occupancy","updated_at"],
     "Leases": ["lease_id","tenant_id","start_date","end_date","rent_cents","due_day","status","renewal_status","superseded_by_lease_id","late_fee_policy_id","updated_at"],
     "Charges": ["charge_id","lease_id","tenant_id","rent_period","category","amount_cents","due_date","policy_id","status","created_at","created_by","unique_key","note"],
     "Payments": ["payment_id","tenant_id","received_date","amount_cents","reference","status","reconciled_at","reconciled_by","reverses_payment_id","created_at","note"],
@@ -50,6 +50,7 @@ HEADERS = {
     "ExpectedBalances": ["tenant_id","lease_id","rent_period","rent_charged_cents","rent_allocated_cents","unpaid_rent_cents","fee_charged_cents","fee_allocated_cents","fee_credits_cents","unpaid_fee_cents","older_balance_cents","total_due_cents","rent_payment_case"],
     "ExpectedNotifications": ["run_date","notice_type","tenant_id","lease_id","channel","should_send","reason_code","rent_period_or_lease_end","amount_snapshot_cents","event_key"],
     "ExpectedRuns": ["run_date","notice_type","eligible_tenants","email_sendable","sms_sendable","total_sendable","expected_suppressed_channel_rows","requires_ready"],
+    "OutstandingRent": ["outstanding_id","tenant_id","lease_id","rent_period","amount_cents","as_of_date","entered_by","updated_at"],
 }
 
 
@@ -152,6 +153,7 @@ for i, city in enumerate(cities, 1):
         email=email, phone_e164=phone, city=city, state="GA", zip=prop["zip"],
         active=active, email_allowed=email_allowed, sms_consent=sms_consent, sms_opt_out=sms_opt_out,
         preferred_channel="BOTH" if email_allowed and sms_consent else "EMAIL" if email_allowed else "SMS",
+        occupancy="OCCUPIED",
         updated_at="2026-11-19T18:00:00-05:00")
     tenants_by_id[tid] = t
     rent_cents = 150000 if i==1 else rents[(i*7 + (i//4)) % len(rents)]*100
@@ -358,7 +360,7 @@ for key,value in {
 for notice,channel,subject,body in [
     ("UPCOMING_RENT","EMAIL","Upcoming rent reminder: {{rent_period}}","Hello {{tenant_name}}, your {{rent_period}} rent of {{monthly_rent}} is due {{due_date}}. Questions? Contact Piedmont Demo Rentals. This is a TEST TEMPLATE."),
     ("UPCOMING_RENT","SMS","","TEST: Hello {{tenant_name}}, {{rent_period}} rent of {{monthly_rent}} is due {{due_date}}. Questions? Contact your landlord. Reply STOP to opt out."),
-    ("OVERDUE_RENT","EMAIL","Outstanding balance: {{rent_period}}","Hello {{tenant_name}}, our reconciled records as of {{as_of_date}} show unpaid {{rent_period}} rent {{unpaid_rent}} and approved fee {{unpaid_fee}}. Total current period due: {{period_balance}}. Contact us if you have questions. TEST TEMPLATE; not a legal notice."),
+    ("OVERDUE_RENT","EMAIL","Outstanding balance: {{rent_period}}","Hello {{tenant_name}}, our confirmed records as of {{as_of_date}} show unpaid {{rent_period}} rent {{unpaid_rent}} and approved fee {{unpaid_fee}}. Total current period due: {{period_balance}}. Contact us if you have questions. TEST TEMPLATE; not a legal notice."),
     ("OVERDUE_RENT","SMS","","TEST: {{tenant_name}}, our records show {{period_balance}} due for {{rent_period}} (rent {{unpaid_rent}}, fee {{unpaid_fee}}). Contact landlord if inaccurate. Reply STOP to opt out."),
     ("LEASE_RENEWAL","EMAIL","Lease term ending {{lease_end_date}}","Hello {{tenant_name}}, your lease ends {{lease_end_date}}. Please contact us to discuss your renewal intentions. No renewal terms are offered or confirmed by this reminder. TEST TEMPLATE."),
     ("LEASE_RENEWAL","SMS","","TEST: {{tenant_name}}, your lease ends {{lease_end_date}}. Please contact landlord about renewal options. This is not a renewal offer. Reply STOP to opt out."),
@@ -430,6 +432,60 @@ for i in range(1,51):
                 unpaid_rent_cents=r,unpaid_fee_cents=fee,prior_balance_cents=older+opening,total_due_cents=r+fee+opening+older,
                 review_status="READY",last_calculated_at=UPDATED)
 
+# ACCOUNTANT-CONFIRMED OUTSTANDING RENT (Simplified MVP 1.1).
+# One latest snapshot per tenant for the overdue target month, sourced from the
+# reconciled unpaid rent so the synthetic baseline stays traceable. The late fee
+# is computed from the lease's approved policy at send time, never posted.
+def resolve_fee_cents(policy, base_cents):
+    if policy["type"] == "FIXED":
+        return int(policy["amount_or_rate"])
+    if policy["type"] == "PERCENT":
+        return int(float(policy["amount_or_rate"]) * base_cents + 0.5)
+    return 0
+
+def overdue_fee_for(lease):
+    pid = lease.get("late_fee_policy_id", "") or ""
+    if not pid:
+        return 0
+    # A recorded POSTED fee (net of posted adjustments) or waiver is
+    # authoritative; otherwise compute the lease's active policy.
+    net, found = late_fee_ledger_net(lease["lease_id"])
+    if found:
+        return net
+    for p in DATA["FeePolicies"]:
+        if p["policy_id"] == pid and p["active"] in ("True", True):
+            return resolve_fee_cents(p, int(lease["rent_cents"] or 0))
+    return 0
+
+def late_fee_ledger_net(lease_id):
+    posted = 0
+    credit = 0
+    found = False
+    for c in DATA["Charges"]:
+        if c["lease_id"] != lease_id or c["rent_period"] != "2026-12":
+            continue
+        status = c["status"].upper()
+        if c["category"] == "LATE_FEE":
+            if status == "WAIVED":
+                found = True
+            elif status == "POSTED":
+                found = True
+                posted += int(c["amount_cents"] or 0)
+        elif c["category"] == "ADJUSTMENT" and status == "POSTED":
+            credit += int(c["amount_cents"] or 0)
+    return max(0, posted + credit), found
+
+outstanding_by_tid = {}
+for row in DATA["ExpectedBalances"]:
+    if row["rent_period"] != "2026-12":
+        continue
+    tid = row["tenant_id"]
+    add("OutstandingRent", outstanding_id=f"OST-{len(DATA['OutstandingRent'])+1:05d}",
+        tenant_id=tid, lease_id=row["lease_id"], rent_period="2026-12",
+        amount_cents=row["unpaid_rent_cents"], as_of_date="2026-12-06",
+        entered_by=ADMIN, updated_at=UPDATED)
+    outstanding_by_tid[tid] = int(row["unpaid_rent_cents"])
+
 # Generated expected notification decisions: all 50 tenants x 3 workflows x 2 channels.
 # Every row has an explicit status, including suppressed/ineligible decisions.
 sent_keys={r["event_key"] for r in DATA["SendLog"] if r["status"] in ("ACCEPTED","DELIVERED","SUBMITTING","UNKNOWN_REVIEW","RESERVED")}
@@ -453,11 +509,11 @@ for run_date,nt in schedules:
             elif lease["renewal_status"] in ("RENEWED","DECLINED","TERMINATED","SIGNED") or lease["superseded_by_lease_id"]:
                 eligible_base=False; base_reason="RENEWAL_CLOSED"
         elif nt=="OVERDUE_RENT":
-            if not balance:
-                eligible_base=False; base_reason="NO_CURRENT_RENT_CHARGE"
-            elif balance["unpaid_rent_cents"]<=0:
-                eligible_base=False
-                base_reason="FEE_ONLY_DISABLED" if balance["unpaid_fee_cents"]>0 else "PAID_CURRENT_RENT"
+            snap = outstanding_by_tid.get(tid)
+            if snap is None:
+                eligible_base=False; base_reason="NO_OUTSTANDING_BALANCE"
+            elif snap <= 0:
+                eligible_base=False; base_reason="OUTSTANDING_PAID"
             elif any(h["active"] and h["tenant_id"]==tid and h["rent_period_or_lease_id"]=="2026-12" for h in DATA["Holds"]):
                 eligible_base=False; base_reason="TENANT_HOLD"
         # upcoming rent: all active eligible leases with Dec 2026 invoice, even prepay
@@ -473,7 +529,13 @@ for run_date,nt in schedules:
             key=(f"LEASE_RENEWAL|{lease['lease_id']}|{ref}|{channel}" if nt=="LEASE_RENEWAL" else f"{nt}|{tid}|{ref}|{channel}")
             if send and key in sent_keys:
                 send=False; reason="ALREADY_SUBMITTED"
-            amount_snapshot=balance["unpaid_rent_cents"]+balance["unpaid_fee_cents"] if nt=="OVERDUE_RENT" and balance else (lease["rent_cents"] if nt=="UPCOMING_RENT" else 0)
+            if nt=="OVERDUE_RENT":
+                _snap = outstanding_by_tid.get(tid, 0)
+                amount_snapshot = (_snap + overdue_fee_for(lease)) if _snap > 0 else 0
+            elif nt=="UPCOMING_RENT":
+                amount_snapshot = lease["rent_cents"]
+            else:
+                amount_snapshot = 0
             add("ExpectedNotifications",run_date=run_date,notice_type=nt,tenant_id=tid,lease_id=lease["lease_id"],
                 channel=channel,should_send=send,reason_code=reason,rent_period_or_lease_end=ref,
                 amount_snapshot_cents=amount_snapshot,event_key=key)
@@ -482,12 +544,12 @@ for run_date,nt in schedules:
     add("ExpectedRuns",run_date=run_date,notice_type=nt,eligible_tenants=len(due_people),
         email_sendable=accepted_ch["EMAIL"],sms_sendable=accepted_ch["SMS"],
         total_sendable=sum(accepted_ch.values()),expected_suppressed_channel_rows=suppressed,
-        requires_ready=nt=="OVERDUE_RENT")
+        requires_ready=False)
 
 # Ensure every row matches schema and write in canonical import order.
 ORDER=["Landlords","Properties","Tenants","Leases","Charges","Payments","Allocations","FeePolicies",
        "Reconciliation","Holds","Templates","SendLog","RunLog","AuditLog","Settings","Unpaid Rent",
-       "ExpectedBalances","ExpectedNotifications","ExpectedRuns"]
+       "OutstandingRent","ExpectedBalances","ExpectedNotifications","ExpectedRuns"]
 for tab in ORDER:
     path=CSV_DIR/f"{tab.replace(' ','_')}.csv"
     with path.open("w", newline="", encoding="utf-8-sig") as f:
@@ -498,12 +560,12 @@ for tab in ORDER:
 
 scenarios = [
  {"test_id":"AT-01","name":"Calendar month-end dates and leap year","base_run_date":"2026-11-25","mutation":"Test due-date algorithm for Feb 2027, Feb 2028, Apr 2027 and Dec 2026.","assertion":"last_day - 5 days; 2027-02-23, 2028-02-24, 2027-04-25, 2026-12-26"},
- {"test_id":"AT-02","name":"Partial rent and fee arithmetic","base_run_date":"2026-12-06","mutation":"Use T-001: rent charge 150000; reconciled allocation 110000; fee charge 5000.","assertion":"unpaid_rent_cents=40000; unpaid_fee_cents=5000; current_due_cents=45000"},
+ {"test_id":"AT-02","name":"Partial rent and fee arithmetic","base_run_date":"2026-12-06","mutation":"Use T-001: confirmed outstanding rent 40000 (from 150000 charge less 110000 paid); approved fee 5000.","assertion":"unpaid_rent_cents=40000; unpaid_fee_cents=5000; notice amount 45000"},
  {"test_id":"AT-03","name":"Two partial payments","base_run_date":"2026-12-06","mutation":"Inspect existing T-003 35% + 25% payment transactions.","assertion":"remaining rent = 40% of charge, allowing integer-cent rounding; two payment IDs preserved"},
- {"test_id":"AT-04","name":"Unreconciled payment fail-closed","base_run_date":"2026-12-06","mutation":"Clone baseline; append PENDING payment T-001; invalidate Reconciliation 2026-12 to OPEN.","assertion":"No OVERDUE_RENT messages for December; owner alerted"},
- {"test_id":"AT-05","name":"Paid in full suppressed","base_run_date":"2026-12-06","mutation":"Use T-010 (fully paid December rent).","assertion":"Neither channel sends overdue reminder"},
- {"test_id":"AT-06","name":"Period not READY","base_run_date":"2026-12-06","mutation":"Clone baseline; set 2026-12 Reconciliation=OPEN.","assertion":"Zero automated overdue sends even if rent unpaid"},
- {"test_id":"AT-07","name":"Fee waiver and no duplicate posting","base_run_date":"2026-12-06","mutation":"Use existing T-009 fee charge plus reversing adjustment; attempt posting same policy key again.","assertion":"Fee balance zero for T-009; second duplicate policy fee rejected"},
+ {"test_id":"AT-04","name":"Missing balance snapshot fail-closed","base_run_date":"2026-12-06","mutation":"Clone baseline; delete the T-001 outstanding-rent snapshot for 2026-12.","assertion":"Overdue decision is HOLD with NO_OUTSTANDING_BALANCE; no amount is guessed"},
+ {"test_id":"AT-05","name":"Paid in full suppressed","base_run_date":"2026-12-06","mutation":"Use T-010 ($0 confirmed outstanding rent).","assertion":"Neither channel sends an overdue reminder"},
+ {"test_id":"AT-06","name":"Stale balance snapshot","base_run_date":"2026-12-06","mutation":"Clone baseline; set T-001 snapshot as_of_date before 2026-12-01.","assertion":"Overdue decision is HOLD with OUTSTANDING_BALANCE_STALE; no send"},
+ {"test_id":"AT-07","name":"Fee waiver and no duplicate posting","base_run_date":"2026-12-06","mutation":"Use existing T-009 posted fee charge plus reversing adjustment; attempt posting same policy key again.","assertion":"Fee balance zero for T-009; the overdue notice adds no waived fee; second duplicate policy fee rejected"},
  {"test_id":"AT-08","name":"Prior balance separated from current month","base_run_date":"2026-12-06","mutation":"Use T-026 December prepaid but October historical shortfall remains.","assertion":"No overdue claim for December rent; older debt shown separately in UI"},
  {"test_id":"AT-09","name":"Renewal clamp and suppression","base_run_date":"2026-11-20","mutation":"Use T-001 end Jan 20; T-005 end Jan 31; T-006 renewed; T-009 Aug 31; T-010 Jun 30.","assertion":"Correct renewal dates Nov 20, Nov 30, Jun 30, Apr 30; renewed lease excluded"},
  {"test_id":"AT-10","name":"Double trigger and unknown outcome","base_run_date":"2026-11-20","mutation":"Try duplicate already-accepted T-007 renewal SMS and old T-004 unknown result.","assertion":"No duplicate SMS; UNKNOWN_REVIEW does not auto-retry"},
@@ -512,9 +574,9 @@ scenarios = [
  {"test_id":"AT-13","name":"Audit and import totals","base_run_date":"2026-12-06","mutation":"Import all CSVs into isolated workbook and recompute all expected balances.","assertion":"Exact cent-for-cent reconciliation, unique IDs and event keys"},
  {"test_id":"AT-14","name":"Unauthorized application caller","base_run_date":"2026-11-25","mutation":"Mock caller as outside login email.","assertion":"Every protected Apps Script endpoint denies access"},
  {"test_id":"AT-15","name":"Dry-run mode cannot send","base_run_date":"2026-11-25","mutation":"Use seeded Settings LIVE_SEND_ENABLED=false, EMAIL_ENABLED=false, SMS_ENABLED=false.","assertion":"No external provider requests or real emails; preview/logging allowed"},
- {"test_id":"EX-01","name":"Payment after READY invalidates reconciliation","base_run_date":"2026-12-06","mutation":"Record a new reconciled payment against a December charge after the READY marker.","assertion":"December READY invalidated; overdue blocked pending new approval"},
- {"test_id":"EX-02","name":"Fee-only account suppresses overdue rent","base_run_date":"2026-12-06","mutation":"Use T-018: December rent paid fully, fee remains; fee-only notices disabled.","assertion":"No OVERDUE_RENT notice; fee remains on balance dashboard"},
- {"test_id":"EX-03","name":"Tenant period hold","base_run_date":"2026-12-06","mutation":"Add active December hold for T-011 and re-mark READY after reviewed exception.","assertion":"T-011 suppressed; other ready and eligible tenants unaffected"},
+ {"test_id":"EX-01","name":"Balance correction replaces the previous entry","base_run_date":"2026-12-06","mutation":"Record a corrected outstanding-rent snapshot for T-001 with a later as-of date.","assertion":"The latest snapshot replaces the previous one for tenant+period; the next preview uses the corrected amount"},
+ {"test_id":"EX-02","name":"Fee-only account suppresses overdue rent","base_run_date":"2026-12-06","mutation":"Use T-018: confirmed outstanding rent is $0 though a legacy fee charge remains.","assertion":"No OVERDUE_RENT notice; the confirmed balance drives the decision"},
+ {"test_id":"EX-03","name":"Tenant period hold","base_run_date":"2026-12-06","mutation":"Add active December hold for T-011.","assertion":"T-011 suppressed by the hold; other eligible tenants unaffected"},
  {"test_id":"EX-04","name":"Three tenants inactive","base_run_date":"2026-11-25","mutation":"Use T-048,T-049,T-050.","assertion":"Excluded from all three production workflows"},
  {"test_id":"EX-05","name":"Prepaid future rent receives upcoming reminder","base_run_date":"2026-11-25","mutation":"Use T-016 December rent prepaid Nov 15, but upcoming reminder default sends to active tenants.","assertion":"Upcoming reminder may send; no overdue Dec rent notice"},
 ]

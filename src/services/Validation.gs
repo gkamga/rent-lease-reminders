@@ -103,6 +103,28 @@ function isValidChannel_(channel) {
 }
 
 /**
+ * Normalize a unit occupancy value to 'OCCUPIED', 'VACANT' or '' (unset).
+ * Occupancy is unit-level (Simplified MVP 1.1): vacant units are excluded from
+ * rent reminders and counted on the dashboard.
+ */
+function normalizeOccupancy_(value) {
+  var occ = String(value === undefined || value === null ? '' : value).trim().toUpperCase();
+  if (occ === 'OCCUPIED') {return 'OCCUPIED';}
+  if (occ === 'VACANT') {return 'VACANT';}
+  return '';
+}
+
+/** True when a tenant's unit is marked Vacant. */
+function tenantIsVacant_(tenant) {
+  return normalizeOccupancy_(tenant && tenant.occupancy) === 'VACANT';
+}
+
+/** True when the supplied value is a valid occupancy value. */
+function isValidOccupancy_(value) {
+  return normalizeOccupancy_(value) !== '';
+}
+
+/**
  * Check required fields are present and non-empty.
  * @param {Object} data - The data object
  * @param {string[]} required - Array of field names
@@ -173,6 +195,14 @@ function validateTenantData_(data, existingTenants) {
   if (data.preferred_channel && data.preferred_channel !== '') {
     if (!isValidChannel_(data.preferred_channel)) {
       errors.push('Tenant: invalid preferred_channel (must be EMAIL, SMS, BOTH, or blank).');
+    }
+  }
+
+  // Occupancy validation (Simplified MVP 1.1). Unset is allowed and defaults to
+  // OCCUPIED; an explicitly invalid value is rejected rather than guessed.
+  if (data.occupancy !== undefined && data.occupancy !== null && data.occupancy !== '') {
+    if (!isValidOccupancy_(data.occupancy)) {
+      errors.push('Tenant: invalid occupancy (must be OCCUPIED or VACANT).');
     }
   }
 

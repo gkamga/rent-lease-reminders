@@ -333,6 +333,86 @@ function buildDashboardExpiringLeases_(leases, tenants, today) {
   };
 }
 
+/**
+ * Active, unrenewed leases ending within the next N calendar months.
+ * Simplified MVP 1.1 metric: "leases expiring within two calendar months".
+ * A declined renewal is still unrenewed and counts; a signed, renewed,
+ * terminated or superseded lease does not.
+ */
+function countExpiringLeasesWithinMonths_(leases, tenants, today, months) {
+  var upper = addMonthsToDateOnly_(today, parseInt(months, 10) || 2);
+  if (!upper) {return 0;}
+  var count = 0;
+  for (var i = 0; i < (leases || []).length; i++) {
+    var lease = leases[i];
+    if (lease.status !== 'ACTIVE') {continue;}
+    var endDate = normalizeDateOnlyValue_(lease.end_date);
+    if (!endDate || endDate <= today || endDate > upper) {continue;}
+    var renewalStatus = String(lease.renewal_status || '').trim().toUpperCase();
+    var superseded = String(lease.superseded_by_lease_id || '').trim();
+    if (renewalStatus === 'RENEWED' || renewalStatus === 'SIGNED' ||
+        renewalStatus === 'TERMINATED' || superseded) {
+      continue;
+    }
+    count++;
+  }
+  return count;
+}
+
+/**
+ * Rentable units that are currently vacant. Occupancy is stored per tenant
+ * (unit) row, but a property with no current tenant may have no tenant row at
+ * all. Count every tenant row marked Vacant plus every property record that has
+ * no tenant association, so a tenant-less property is not silently dropped.
+ */
+function countVacantUnits_(tenants, properties) {
+  var propertiesWithTenant = {};
+  var vacant = 0;
+  for (var i = 0; i < (tenants || []).length; i++) {
+    var tenant = tenants[i];
+    var propertyId = String((tenant && tenant.property_id) || '').trim();
+    if (propertyId) {propertiesWithTenant[propertyId] = true;}
+    if (tenantIsVacant_(tenant)) {vacant++;}
+  }
+  for (var p = 0; p < (properties || []).length; p++) {
+    var property = properties[p];
+    var id = String((property && property.property_id) || '').trim();
+    if (!id || propertiesWithTenant[id]) {continue;}
+    vacant++;
+  }
+  return vacant;
+}
+
+/**
+ * The exactly-four Simplified MVP 1.1 dashboard metrics. The outstanding total
+ * and late-tenant count come from the accountant-confirmed snapshots and
+ * exclude late fees (fees are added only when computing an overdue notice).
+ * Vacancy and the two-month lease window come from occupancy and lease data.
+ */
+function buildPrimaryMetrics_(data, period, today) {
+  var tenants = data.Tenants || [];
+  var leases = data.Leases || [];
+  var properties = data.Properties || [];
+  var outstanding = latestOutstandingRentByTenant_(data.OutstandingRent || [], period);
+
+  var rentTotal = 0;
+  var lateTenants = 0;
+  for (var i = 0; i < tenants.length; i++) {
+    var snap = outstanding[tenants[i].tenant_id];
+    var amount = snap ? (parseInt(snap.amount_cents, 10) || 0) : 0;
+    if (amount <= 0) {continue;}
+    lateTenants++;
+    rentTotal += amount;
+  }
+
+  return {
+    total_outstanding_rent_cents: rentTotal,
+    late_tenants: lateTenants,
+    vacant_units: countVacantUnits_(tenants, properties),
+    expiring_leases: countExpiringLeasesWithinMonths_(leases, tenants, today, 2),
+  };
+}
+
 /** Latest RunLog row, normalized so a Date-typed cell cannot break the RPC. */
 function latestRunOutcome_(runRows) {
   // Scheduler inspection lives in TriggerInstaller.gs. The dashboard may run in
@@ -541,9 +621,12 @@ function sortDashboardExceptions_(exceptions) {
 
 /**
  * INC-06 operator exceptions. Read-only: it inspects the same snapshot the
- * dashboard already read and never plans a send or mutates a row.
+ * dashboard already read and never plans a send or mutates a row. Period-level
+ * reconciliation readiness is intentionally not consulted: under Simplified
+ * MVP 1.1 an ordinary overdue notice is driven by the accountant-confirmed
+ * snapshot, not the payment ledger.
  */
-function buildNotificationDashboardExceptions_(data, period, today, readiness) {
+function buildNotificationDashboardExceptions_(data, period, today) {
   var exceptions = [];
   var leases = data.Leases || [];
   var runRows = data.RunLog || [];
@@ -569,17 +652,6 @@ function buildNotificationDashboardExceptions_(data, period, today, readiness) {
         { notice_type: type, scheduled_for: today, period: period }
       ));
     }
-  }
-
-  if (dueTypes.indexOf('OVERDUE_RENT') !== -1 && readiness && !readiness.effective_ready) {
-    exceptions.push(dashboardException_(
-      'NOTIFICATION_PERIOD_BLOCKED', 'HIGH',
-      period + ' blocks the overdue notification',
-      'An overdue preview is due today, but effective readiness is false (stored ' +
-        (readiness.stored_status || 'OPEN') + '). No overdue notice can be eligible.',
-      'fees',
-      { period: period }
-    ));
   }
 
   var noticeTypeList = ['UPCOMING_RENT', 'OVERDUE_RENT', 'LEASE_RENEWAL'];
@@ -621,7 +693,7 @@ function buildNotificationDashboardExceptions_(data, period, today, readiness) {
       'NOTIFICATION_DATA_CONFLICT', 'MEDIUM',
       'Duplicate rent charge for ' + key.split('|')[0],
       'Charges ' + rentChargeCounts[key].join(', ') + ' both post rent for ' + key +
-        '; upcoming/overdue decisions are suppressed as DUPLICATE_RENT_CHARGE.',
+        '; upcoming-rent decisions are suppressed as DUPLICATE_RENT_CHARGE.',
       'notifications',
       { lease_id: key.split('|')[0], rent_period: key.split('|')[1], period: period }
     ));
@@ -879,7 +951,7 @@ function getDashboard_(period, options) {
     holdsResult.holds || [], expiring
   );
   exceptions = exceptions.concat(buildNotificationDashboardExceptions_(
-    data, targetPeriod, today, readiness
+    data, targetPeriod, today
   ));
   exceptions = sortDashboardExceptions_(exceptions);
 
@@ -941,6 +1013,7 @@ function getDashboard_(period, options) {
     reminders: buildDashboardReminderSummary_(
       data.Leases || [], data.RunLog || [], today
     ),
+    primaryMetrics: buildPrimaryMetrics_(data, targetPeriod, today),
     kpis: {
       rent_charged_cents: balanceTotals.rent_charged_cents,
       reconciled_payments_applied_cents: balanceTotals.reconciled_applied_cents,

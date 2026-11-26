@@ -12,6 +12,8 @@
   "payments": 184,
   "allocations": 184,
   "expected_notifications": 300,
+  "outstanding_rent_snapshots": 47,
+  "vacant_units": 0,
   "run_expectations": [
     {
       "run_date": "2026-11-20",

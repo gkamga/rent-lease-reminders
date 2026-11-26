@@ -50,17 +50,16 @@ function planFor(data) {
 
 function clone() { return JSON.parse(JSON.stringify(FIXTURE)); }
 
-test('a period that is not READY produces no overdue email plan item', () => {
+test('an OPEN reconciliation no longer blocks the snapshot overdue plan', () => {
   const data = clone();
   data.Reconciliation.find(row => row.rent_period === '2026-12').status = 'OPEN';
   const result = planFor(data);
   assert.equal(result.ok, true, JSON.stringify(result.errors));
-  assert.equal(result.items.some(item => item.tenant_id === 'T-001'), false);
-  assert.ok(result.held.some(item =>
-    item.tenant_id === 'T-001' && item.reason_code === 'PERIOD_NOT_READY'));
+  assert.ok(result.items.some(item => item.tenant_id === 'T-001'),
+    'a tenant with a confirmed snapshot stays eligible despite OPEN reconciliation');
 });
 
-test('a period-level hold blocks the overdue email without changing hold rules', () => {
+test('a tenant-scoped hold blocks the overdue email for that tenant only', () => {
   const data = clone();
   data.Holds.push({
     hold_id: 'HLD-999', tenant_id: 'T-001', rent_period_or_lease_id: '2026-12',
@@ -70,7 +69,7 @@ test('a period-level hold blocks the overdue email without changing hold rules',
   const result = planFor(data);
   assert.equal(result.items.some(item => item.tenant_id === 'T-001'), false);
   assert.ok(result.held.some(item =>
-    item.tenant_id === 'T-001' && item.reason_code === 'PERIOD_REVIEW_REQUIRED'));
+    item.tenant_id === 'T-001' && item.reason_code === 'TENANT_HOLD'));
 });
 
 test('the amount snapshot comes from the accepted decision unchanged', () => {
@@ -88,7 +87,11 @@ test('the amount snapshot comes from the accepted decision unchanged', () => {
 
 test('the planner never writes a SUPPRESSED or HELD SendLog row', () => {
   const data = clone();
-  data.Reconciliation.find(row => row.rent_period === '2026-12').status = 'OPEN';
+  data.Holds.push({
+    hold_id: 'HLD-999', tenant_id: 'T-001', rent_period_or_lease_id: '2026-12',
+    reason: 'Synthetic disagreement', active: 'True',
+    created_at: '2026-11-30T10:00:00-05:00', cleared_at: '',
+  });
   const env = createEmailRuntime({ properties: liveProperties(), tabs: data });
   const beforeRows = env.rowsOf('SendLog').length;
   const beforeWrites = env.shared.writes;
@@ -101,7 +104,7 @@ test('the planner never writes a SUPPRESSED or HELD SendLog row', () => {
     snapshottedAtMs: BASE_MS,
   });
   assert.equal(plan.ok, true);
-  assert.ok(plan.held.some(item => item.reason_code === 'PERIOD_NOT_READY'));
+  assert.ok(plan.held.some(item => item.reason_code === 'TENANT_HOLD'));
   assert.equal(env.rowsOf('SendLog').length, beforeRows);
   assert.equal(env.shared.writes, beforeWrites, 'planning performs no Sheet writes');
 });

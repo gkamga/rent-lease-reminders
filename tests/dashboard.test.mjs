@@ -118,6 +118,7 @@ const SOURCE_FILES = [
   'src/services/LedgerMath.gs',
   'src/services/RentLedger.gs',
   'src/services/LateFee.gs',
+  'src/services/OutstandingRent.gs',
   'src/services/Reconciliation.gs',
   'src/services/Dashboard.gs',
   'src/notifications/Calendar.gs',
@@ -791,6 +792,11 @@ test('the full synthetic fixture round-trips and keeps a 50+ tenant dashboard', 
   const outstanding = context.getOutstandingBalances_({period: '2026-12'});
   assert.equal(dashboard.success, true, JSON.stringify(dashboard.errors));
   assert.equal(dashboard.kpis.tenant_count, 50);
+  assert.equal(dashboard.primaryMetrics.total_outstanding_rent_cents, 2577725,
+    'sum of confirmed rent, excluding late fees');
+  assert.equal(dashboard.primaryMetrics.late_tenants, 32);
+  assert.equal(dashboard.primaryMetrics.vacant_units, 0);
+  assert.equal(dashboard.primaryMetrics.expiring_leases, 5);
   assert.ok(dashboard.kpis.rent_charged_cents > 0);
   assert.ok(dashboard.payments.length > 0);
   assert.equal(dashboard.kpis.current_unpaid_rent_cents,
@@ -800,8 +806,7 @@ test('the full synthetic fixture round-trips and keeps a 50+ tenant dashboard', 
   assert.equal(dashboard.kpis.total_due_cents, outstanding.totals.total_due_cents);
   assert.deepEqual(plain(dashboard.data_quality_warnings), []);
   assert.doesNotThrow(() => JSON.stringify(dashboard));
-  assert.deepEqual(plain(dashboard), plain(dashboard));
-  assert.equal(shared.writes, 0);
+  assert.deepEqual(plain(dashboard), plain(dashboard));  assert.equal(shared.writes, 0);
 });
 
 test('the dashboard reads the workbook once and performs no writes', () => {
