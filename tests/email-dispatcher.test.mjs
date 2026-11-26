@@ -223,12 +223,17 @@ function livePlan(env) {
   return { data, config, preview, plan, item: plan.items[0] };
 }
 
-test('the pre-send guard blocks a changed tenant contact, amount, readiness or hold', () => {
+test('the pre-send guard blocks a changed contact, amount, stale snapshot or hold', () => {
   const env = runtime();
   const { data, config, preview, item } = livePlan(env);
   const guard = (guardData, guardPreview = preview) => env.context.validateEmailEventBeforeSend_(
     item, config, guardData, guardPreview, BASE_MS, BASE_MS
   );
+  const buildPreview = (d) => env.context.buildNotificationPreview_(d, RUN_DATE, {
+    timeZone: TZ, nowIso: new Date(BASE_MS).toISOString(),
+    scriptProperties: liveProperties({ EMAIL_MAX_RECIPIENTS_PER_RUN: '3' }),
+    types: ['OVERDUE_RENT', 'UPCOMING_RENT', 'LEASE_RENEWAL'],
+  });
 
   assert.equal(guard(data).ok, true, JSON.stringify(guard(data)));
 
@@ -242,13 +247,24 @@ test('the pre-send guard blocks a changed tenant contact, amount, readiness or h
     .amount_snapshot_cents = item.amount_cents + 100;
   assert.equal(guard(data, changedAmount).reasonCode, 'EMAIL_AMOUNT_CHANGED');
 
+  // Reconciliation no longer gates an overdue send; an OPEN period stays valid.
   const notReady = JSON.parse(JSON.stringify(data));
   notReady.Reconciliation.find(r => r.rent_period === item.rent_period).status = 'OPEN';
-  assert.equal(guard(notReady).reasonCode, 'EMAIL_PRE_SEND_RECONCILIATION_CHANGED');
+  assert.equal(guard(notReady).ok, true, JSON.stringify(guard(notReady)));
 
-  const staleRevision = JSON.parse(JSON.stringify(data));
-  staleRevision.Reconciliation.find(r => r.rent_period === item.rent_period).ledger_revision = '1';
-  assert.equal(guard(staleRevision).reasonCode, 'EMAIL_PRE_SEND_RECONCILIATION_CHANGED');
+  // The fresh guard preview must instead reject a stale or missing snapshot.
+  const staleSnapshot = JSON.parse(JSON.stringify(data));
+  staleSnapshot.OutstandingRent = staleSnapshot.OutstandingRent.map(r =>
+    r.tenant_id === item.tenant_id && r.rent_period === item.rent_period
+      ? { ...r, as_of_date: '2026-11-20' } : r);
+  assert.equal(guard(staleSnapshot, buildPreview(staleSnapshot)).reasonCode,
+    'OUTSTANDING_BALANCE_STALE');
+
+  const missingSnapshot = JSON.parse(JSON.stringify(data));
+  missingSnapshot.OutstandingRent = missingSnapshot.OutstandingRent.filter(r =>
+    !(r.tenant_id === item.tenant_id && r.rent_period === item.rent_period));
+  assert.equal(guard(missingSnapshot, buildPreview(missingSnapshot)).reasonCode,
+    'NO_OUTSTANDING_BALANCE');
 
   const held = JSON.parse(JSON.stringify(data));
   held.Holds = [{ hold_id: 'HLD-999', tenant_id: item.tenant_id,
@@ -260,8 +276,8 @@ test('the pre-send guard blocks a changed tenant contact, amount, readiness or h
   const changedDecision = noLongerEligible.workflows.OVERDUE_RENT.decisions
     .find(d => d.event_key === item.event_key);
   changedDecision.decision = 'HOLD';
-  changedDecision.reason_code = 'PERIOD_NOT_READY';
-  assert.equal(guard(data, noLongerEligible).reasonCode, 'PERIOD_NOT_READY');
+  changedDecision.reason_code = 'OUTSTANDING_BALANCE_STALE';
+  assert.equal(guard(data, noLongerEligible).reasonCode, 'OUTSTANDING_BALANCE_STALE');
 
   const staleGuard = env.context.validateEmailEventBeforeSend_(
     item, config, data, preview, BASE_MS + 121000, BASE_MS);

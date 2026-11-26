@@ -48,7 +48,7 @@ export function loadCsvRows(name) {
 
 export const FIXTURE_TABS = ['Landlords', 'Properties', 'Tenants', 'Leases', 'Charges',
   'Payments', 'Allocations', 'FeePolicies', 'Reconciliation', 'Holds', 'Templates',
-  'SendLog', 'RunLog', 'AuditLog', 'Settings'];
+  'SendLog', 'RunLog', 'AuditLog', 'Settings', 'OutstandingRent'];
 
 export function fixtureData() {
   const data = {};

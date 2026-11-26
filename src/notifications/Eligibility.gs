@@ -19,6 +19,7 @@
 
 var NOTIFICATION_WORKFLOW_HOLD_REASONS_ = [
   'PERIOD_NOT_READY', 'PERIOD_REVIEW_REQUIRED', 'STALE_READINESS', 'PENDING_FEE_REVIEW',
+  'NO_OUTSTANDING_BALANCE', 'OUTSTANDING_BALANCE_STALE', 'OUTSTANDING_BALANCE_INVALID',
 ];
 
 var NOTIFICATION_ERROR_REASONS_ = [
@@ -326,7 +327,7 @@ function templateValuesForDecision_(context, candidate, tenant) {
       (breakdown.unpaid_fee_cents || 0)),
     prior_balance: notificationMoney_(breakdown.prior_balance_cents),
     total_due: notificationMoney_(total),
-    as_of_date: context.runDate,
+    as_of_date: candidate.asOfDate || context.runDate,
     lease_end_date: candidate.leaseEndDate || '',
     lease_end: candidate.leaseEndDate || '',
     contact_details: contactDetails.join(' · '),
@@ -392,7 +393,7 @@ function buildNotificationDecision_(context, candidate) {
     rent_period_or_lease_end: candidate.reference,
     lease_end_date: candidate.leaseEndDate || '',
     due_date: candidate.dueDate || '',
-    as_of_date: context.runDate,
+    as_of_date: candidate.asOfDate || context.runDate,
     channel: channel,
     decision: decision,
     reason_code: reasonCode,
@@ -531,6 +532,7 @@ function emitCandidateChannels_(context, base) {
       reference: base.reference,
       leaseEndDate: base.leaseEndDate,
       dueDate: base.dueDate,
+      asOfDate: base.asOfDate,
       reasonCode: reasonCode,
       reasonDetail: reasonDetail,
       recipient: recipient,
@@ -617,7 +619,11 @@ function buildUpcomingRentWorkflow_(context, runDate) {
     var reasonDetail = '';
     var warningsForTenant = [];
 
-    if (!notificationBool_(tenant.active)) {
+    if (tenantIsVacant_(tenant)) {
+      reasonCode = 'UNIT_VACANT';
+      reasonDetail = 'The unit is marked Vacant; no upcoming-rent reminder is sent.';
+      lease = primaryLease;
+    } else if (!notificationBool_(tenant.active)) {
       reasonCode = 'INACTIVE';
       reasonDetail = 'Tenant is not active.';
       lease = primaryLease;
@@ -736,24 +742,22 @@ function buildUpcomingRentWorkflow_(context, runDate) {
 
 function buildOverdueRentWorkflow_(context, runDate) {
   var period = overdueTargetPeriod_(runDate);
-  var gate = buildOverdueReadinessGate_(context.data, period);
   var decisions = [];
   var tenants = context.tenants;
+  var leases = context.data.Leases || [];
+  var policies = context.data.FeePolicies || [];
+  // Simplified MVP 1.1: the overdue amount is the accountant-confirmed
+  // outstanding-rent snapshot, never the ledger. Reconciliation readiness no
+  // longer gates an ordinary overdue reminder.
+  var outstanding = latestOutstandingRentByTenant_(context.data.OutstandingRent || [], period);
+
   var eligibleByTenant = {};
-  var eligible = eligibleLeasesForPeriod_(context.data.Leases || [], tenants, period);
+  var eligible = eligibleLeasesForPeriod_(leases, tenants, period);
   for (var e = 0; e < eligible.length; e++) {
     var tid = eligible[e].tenant_id;
     if (!eligibleByTenant[tid]) {eligibleByTenant[tid] = [];}
     eligibleByTenant[tid].push(eligible[e]);
   }
-
-  var balances = computePeriodBalances_(
-    context.data.Charges || [], context.data.Payments || [], context.data.Allocations || []
-  );
-  var priorBalances = computePriorBalances_(balances, period);
-  var unreconciled = computeUnreconciledByTenant_(
-    context.data.Payments || [], context.data.Allocations || []
-  );
 
   for (var i = 0; i < tenants.length; i++) {
     var tenant = tenants[i];
@@ -765,15 +769,9 @@ function buildOverdueRentWorkflow_(context, runDate) {
     var reasonDetail = '';
     var warningsForTenant = [];
 
-    // The whole-workflow gate wins for every candidate, exactly as INC-04's
-    // period-level READY rule intends.
-    if (gate.reasonCode) {
-      reasonCode = gate.reasonCode;
-      reasonDetail = gate.reasonCode === 'PERIOD_NOT_READY'
-        ? 'Stored reconciliation status for ' + period + ' is not READY.'
-        : (gate.reasonCode === 'STALE_READINESS'
-          ? 'A financial change is later than the stored READY timestamp.'
-          : 'Blockers prevent an operational READY for ' + period + '.');
+    if (tenantIsVacant_(tenant)) {
+      reasonCode = 'UNIT_VACANT';
+      reasonDetail = 'The unit is marked Vacant; no overdue reminder is sent.';
       lease = candidates.length > 0 ? candidates[0] : primaryLease;
     } else if (!notificationBool_(tenant.active)) {
       reasonCode = 'INACTIVE';
@@ -789,13 +787,6 @@ function buildOverdueRentWorkflow_(context, runDate) {
       });
     } else if (candidates.length === 1) {
       lease = candidates[0];
-    } else if (!primaryLease) {
-      reasonCode = 'NO_ELIGIBLE_LEASE';
-      reasonDetail = 'No lease covers ' + period + '.';
-    } else if (primaryLease.status !== 'ACTIVE' && primaryLease.status !== 'FUTURE') {
-      reasonCode = 'INACTIVE';
-      reasonDetail = 'Lease ' + primaryLease.lease_id + ' is not active.';
-      lease = primaryLease;
     } else {
       reasonCode = 'NO_ELIGIBLE_LEASE';
       reasonDetail = 'No lease covers ' + period + '.';
@@ -805,90 +796,65 @@ function buildOverdueRentWorkflow_(context, runDate) {
     var amountCents = 0;
     var breakdown = { unpaid_rent_cents: 0, unpaid_fee_cents: 0, prior_balance_cents: 0 };
     var dueDate = '';
-    var resolved = { posted: [], crossLease: false };
-    var posted = resolved.posted;
+    var asOfDate = '';
+    var assessment = outstandingSnapshotAssessment_(outstanding[tenant.tenant_id], period, runDate);
 
     if (reasonCode === 'ELIGIBLE') {
-      resolved = resolvePeriodRentCharges_(
-        context.data.Charges || [], tenant.tenant_id, lease, period
-      );
-      posted = resolved.posted;
-      if (posted.length === 0) {
-        reasonCode = 'NO_CURRENT_RENT_CHARGE';
-        reasonDetail = 'No POSTED rent charge exists for ' + period + '.';
-      } else if (posted.length > 1) {
-        reasonCode = 'DUPLICATE_RENT_CHARGE';
-        reasonDetail = 'More than one POSTED rent charge exists for ' + period + '.';
-        warningsForTenant.push({
-          type: 'DUPLICATE_RENT_CHARGE', lease_id: lease ? lease.lease_id : '',
-          charge_ids: posted.map(function (item) { return item.charge_id; }),
-        });
-      }
-    }
-
-    if (resolved.crossLease && posted.length > 0) {
-      warningsForTenant.push({
-        type: 'RENT_CHARGE_ON_SUPERSEDED_LEASE',
-        detail: 'The POSTED rent charge for ' + period + ' is billed under lease ' +
-          posted[0].lease_id + ', not the eligible lease ' +
-          (lease ? lease.lease_id : '') + '; the billed charge is authoritative.',
-      });
-    }
-
-    if (posted.length === 1) {
-      dueDate = normalizeDateOnlyValue_(posted[0].due_date);
-    } else if (lease) {
-      dueDate = dueDateForPeriod_(period, lease.due_day) || '';
-    }
-
-    var balance = balanceForTenantPeriod_(balances, tenant.tenant_id, period);
-    breakdown.unpaid_rent_cents = parseInt(balance.unpaid_rent_cents, 10) || 0;
-    breakdown.unpaid_fee_cents = parseInt(balance.unpaid_fee_cents, 10) || 0;
-    breakdown.prior_balance_cents = priorBalances[tenant.tenant_id] || 0;
-    amountCents = breakdown.unpaid_rent_cents + breakdown.unpaid_fee_cents;
-
-    if (reasonCode === 'ELIGIBLE') {
-      if (breakdown.unpaid_rent_cents <= 0) {
-        reasonCode = breakdown.unpaid_fee_cents > 0 && !context.settings.overdueFeeOnlyEnabled
-          ? 'FEE_ONLY_DISABLED' : 'PAID_CURRENT_RENT';
-        reasonDetail = reasonCode === 'FEE_ONLY_DISABLED'
-          ? 'Only an approved fee remains; fee-only notices are disabled.'
-          : 'Current-period rent is paid in full.';
-      }
-
-      if (reasonCode === 'ELIGIBLE' && lease) {
-        var holdIds = activeHoldIdsFor_(context.data.Holds || [], context.data.Leases || [],
-          tenant.tenant_id, period, lease.lease_id);
-        if (holdIds.length > 0) {
-          reasonCode = 'TENANT_HOLD';
-          reasonDetail = 'Active hold(s) cover this tenant/period: ' + holdIds.join(', ') + '.';
-          warningsForTenant.push({ type: 'TENANT_HOLD', hold_ids: holdIds });
+      if (!lease) {
+        reasonCode = 'NO_ELIGIBLE_LEASE';
+        reasonDetail = 'No lease covers ' + period + '.';
+      } else if (assessment.status === OUTSTANDING_STATUS_MISSING_) {
+        reasonCode = 'NO_OUTSTANDING_BALANCE';
+        reasonDetail = 'No accountant-confirmed outstanding rent for ' + period + '.';
+      } else if (assessment.status === OUTSTANDING_STATUS_INVALID_) {
+        reasonCode = 'OUTSTANDING_BALANCE_INVALID';
+        reasonDetail = 'The outstanding-rent entry for ' + period +
+          ' has an invalid amount; review it before reminders can use it.';
+      } else if (assessment.status === OUTSTANDING_STATUS_STALE_) {
+        reasonCode = 'OUTSTANDING_BALANCE_STALE';
+        reasonDetail = 'The outstanding-rent entry for ' + period + ' is stale (as-of ' +
+          (assessment.as_of_date || 'unknown') + ').';
+      } else if (assessment.status === OUTSTANDING_STATUS_PAID_) {
+        reasonCode = 'OUTSTANDING_PAID';
+        reasonDetail = 'Accountant confirmed rent is paid in full for ' + period + '.';
+      } else {
+        // CURRENT: positive, fresh snapshot. Add the applicable approved fee.
+        var fee = overdueFeeForLease_(lease, policies, context.data.Charges || [], period);
+        breakdown.unpaid_rent_cents = assessment.amount_cents;
+        breakdown.unpaid_fee_cents = fee.fee_cents;
+        amountCents = assessment.amount_cents + fee.fee_cents;
+        asOfDate = assessment.as_of_date;
+        if (!fee.authorized) {
+          var feeDetail = 'Lease ' + lease.lease_id +
+            ' does not authorize an active fee policy; the overdue reminder is rent-only.';
+          if (fee.reason === 'POLICY_NOT_EFFECTIVE') {
+            feeDetail = 'The fee policy for lease ' + lease.lease_id +
+              ' is not effective for ' + period + '; the overdue reminder is rent-only.';
+          } else if (fee.reason === 'FEE_AMOUNT_INVALID') {
+            feeDetail = 'The fee amount for lease ' + lease.lease_id +
+              ' is not a valid ledger amount; the overdue reminder is rent-only.';
+          }
+          warningsForTenant.push({ type: 'FEE_POLICY_NOT_AUTHORIZED', detail: feeDetail });
         }
       }
     }
 
-    if (lease && posted.length === 1) {
-      var verification = leaseFeeVerification_(lease, context.data.FeePolicies || []);
-      if (!verification.verified) {
-        warningsForTenant.push({
-          type: 'FEE_POLICY_NOT_AUTHORIZED',
-          detail: 'Lease ' + lease.lease_id + ' does not authorize an active fee policy; ' +
-            'the overdue preview is rent-only.',
-        });
+    if (reasonCode === 'ELIGIBLE' && lease) {
+      var holdIds = activeHoldIdsFor_(context.data.Holds || [], leases,
+        tenant.tenant_id, period, lease.lease_id);
+      if (holdIds.length > 0) {
+        reasonCode = 'TENANT_HOLD';
+        reasonDetail = 'Active hold(s) cover this tenant/period: ' + holdIds.join(', ') + '.';
+        warningsForTenant.push({ type: 'TENANT_HOLD', hold_ids: holdIds });
       }
     }
 
-    var pending = unreconciled[tenant.tenant_id];
-    if (pending && pending.unapplied_cents > 0) {
-      warningsForTenant.push({
-        type: 'UNRECONCILED_UNAPPLIED_PAYMENT',
-        detail: pending.unapplied_cents + ' cents of unreconciled money is unapplied; it ' +
-          'does not reduce any rent balance (PD-07).',
-      });
+    if (lease) {
+      dueDate = dueDateForPeriod_(period, lease.due_day) || '';
     }
 
     var holdIdsForDecision = lease ? activeHoldIdsFor_(
-      context.data.Holds || [], context.data.Leases || [], tenant.tenant_id, period, lease.lease_id
+      context.data.Holds || [], leases, tenant.tenant_id, period, lease.lease_id
     ) : [];
 
     decisions = decisions.concat(emitCandidateChannels_(context, {
@@ -899,6 +865,7 @@ function buildOverdueRentWorkflow_(context, runDate) {
       reference: period,
       leaseEndDate: lease ? normalizeDateOnlyValue_(lease.end_date) : '',
       dueDate: dueDate,
+      asOfDate: asOfDate,
       reasonCode: reasonCode,
       reasonDetail: reasonDetail,
       amountCents: amountCents,
@@ -910,12 +877,12 @@ function buildOverdueRentWorkflow_(context, runDate) {
   }
 
   return workflowResult_('OVERDUE_RENT', true, period, decisions, {
-    stored_readiness: gate.storedStatus,
-    effective_ready: gate.effectiveReady,
-    blockers: gate.blockers,
-    excluded_accounts: gate.excludedAccounts,
-    marked_ready_at: gate.markedReadyAt,
-    stale_readiness: gate.stale,
+    stored_readiness: '',
+    effective_ready: false,
+    blockers: [],
+    excluded_accounts: [],
+    marked_ready_at: '',
+    stale_readiness: false,
     warnings: collectDecisionWarnings_(decisions),
   });
 }
@@ -1085,6 +1052,7 @@ function buildNotificationPreview_(data, runDate, options) {
       Payments: data.Payments || [],
       Allocations: data.Allocations || [],
       FeePolicies: data.FeePolicies || [],
+      OutstandingRent: data.OutstandingRent || [],
       Reconciliation: data.Reconciliation || [],
       Holds: data.Holds || [],
       Templates: data.Templates || [],

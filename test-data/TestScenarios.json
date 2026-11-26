@@ -14,8 +14,8 @@
       "test_id": "AT-02",
       "name": "Partial rent and fee arithmetic",
       "base_run_date": "2026-12-06",
-      "mutation": "Use T-001: rent charge 150000; reconciled allocation 110000; fee charge 5000.",
-      "assertion": "unpaid_rent_cents=40000; unpaid_fee_cents=5000; current_due_cents=45000"
+      "mutation": "Use T-001: confirmed outstanding rent 40000 (from 150000 charge less 110000 paid); approved fee 5000.",
+      "assertion": "unpaid_rent_cents=40000; unpaid_fee_cents=5000; notice amount 45000"
     },
     {
       "test_id": "AT-03",
@@ -26,31 +26,31 @@
     },
     {
       "test_id": "AT-04",
-      "name": "Unreconciled payment fail-closed",
+      "name": "Missing balance snapshot fail-closed",
       "base_run_date": "2026-12-06",
-      "mutation": "Clone baseline; append PENDING payment T-001; invalidate Reconciliation 2026-12 to OPEN.",
-      "assertion": "No OVERDUE_RENT messages for December; owner alerted"
+      "mutation": "Clone baseline; delete the T-001 outstanding-rent snapshot for 2026-12.",
+      "assertion": "Overdue decision is HOLD with NO_OUTSTANDING_BALANCE; no amount is guessed"
     },
     {
       "test_id": "AT-05",
       "name": "Paid in full suppressed",
       "base_run_date": "2026-12-06",
-      "mutation": "Use T-010 (fully paid December rent).",
-      "assertion": "Neither channel sends overdue reminder"
+      "mutation": "Use T-010 ($0 confirmed outstanding rent).",
+      "assertion": "Neither channel sends an overdue reminder"
     },
     {
       "test_id": "AT-06",
-      "name": "Period not READY",
+      "name": "Stale balance snapshot",
       "base_run_date": "2026-12-06",
-      "mutation": "Clone baseline; set 2026-12 Reconciliation=OPEN.",
-      "assertion": "Zero automated overdue sends even if rent unpaid"
+      "mutation": "Clone baseline; set T-001 snapshot as_of_date before 2026-12-01.",
+      "assertion": "Overdue decision is HOLD with OUTSTANDING_BALANCE_STALE; no send"
     },
     {
       "test_id": "AT-07",
       "name": "Fee waiver and no duplicate posting",
       "base_run_date": "2026-12-06",
-      "mutation": "Use existing T-009 fee charge plus reversing adjustment; attempt posting same policy key again.",
-      "assertion": "Fee balance zero for T-009; second duplicate policy fee rejected"
+      "mutation": "Use existing T-009 posted fee charge plus reversing adjustment; attempt posting same policy key again.",
+      "assertion": "Fee balance zero for T-009; the overdue notice adds no waived fee; second duplicate policy fee rejected"
     },
     {
       "test_id": "AT-08",
@@ -110,24 +110,24 @@
     },
     {
       "test_id": "EX-01",
-      "name": "Payment after READY invalidates reconciliation",
+      "name": "Balance correction replaces the previous entry",
       "base_run_date": "2026-12-06",
-      "mutation": "Record a new reconciled payment against a December charge after the READY marker.",
-      "assertion": "December READY invalidated; overdue blocked pending new approval"
+      "mutation": "Record a corrected outstanding-rent snapshot for T-001 with a later as-of date.",
+      "assertion": "The latest snapshot replaces the previous one for tenant+period; the next preview uses the corrected amount"
     },
     {
       "test_id": "EX-02",
       "name": "Fee-only account suppresses overdue rent",
       "base_run_date": "2026-12-06",
-      "mutation": "Use T-018: December rent paid fully, fee remains; fee-only notices disabled.",
-      "assertion": "No OVERDUE_RENT notice; fee remains on balance dashboard"
+      "mutation": "Use T-018: confirmed outstanding rent is $0 though a legacy fee charge remains.",
+      "assertion": "No OVERDUE_RENT notice; the confirmed balance drives the decision"
     },
     {
       "test_id": "EX-03",
       "name": "Tenant period hold",
       "base_run_date": "2026-12-06",
-      "mutation": "Add active December hold for T-011 and re-mark READY after reviewed exception.",
-      "assertion": "T-011 suppressed; other ready and eligible tenants unaffected"
+      "mutation": "Add active December hold for T-011.",
+      "assertion": "T-011 suppressed by the hold; other eligible tenants unaffected"
     },
     {
       "test_id": "EX-04",

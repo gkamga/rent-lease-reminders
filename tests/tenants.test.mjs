@@ -667,6 +667,19 @@ test('saveTenant_ creates new tenant', () => {
   assert.equal(saved.tenants[0].name, 'New Tenant');
 });
 
+test('saveTenant_ fails closed when the Tenants header lacks the occupancy column', () => {
+  const ss = new MockSpreadsheet('Test');
+  const { context } = createRuntime(ss);
+  populateSheet(context, ss, 'Tenants', []);
+  const sheet = ss.getSheetByName('Tenants');
+  const oldCols = context.getAllTabColumns_('Tenants').filter(col => col !== 'occupancy');
+  sheet.setValuesAt(1, 1, [oldCols]);
+
+  const result = context.saveTenant_({ name: 'New Tenant', property_id: 'PROP-WR-01', active: 'True' });
+  assert.equal(result.success, false);
+  assert.match((result.errors || []).join(' '), /occupancy/);
+});
+
 test('saveTenant_ updates existing tenant', () => {
   const ss = new MockSpreadsheet('Test');
   const { context } = createRuntime(ss);

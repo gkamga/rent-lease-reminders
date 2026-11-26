@@ -66,6 +66,17 @@ function dashboardFixture(overrides = {}) {
       readiness_review_required: false,
       readiness_revision: 12,
     },
+    primaryMetrics: {
+      total_outstanding_rent_cents: 394000,
+      late_tenants: 2,
+      vacant_units: 1,
+      expiring_leases: 1,
+    },
+    outstanding_rent_status: {
+      status: 'CURRENT', needs_update: false,
+      recorded_count: 2, current_count: 2, paid_count: 0,
+      stale_count: 0, invalid_count: 0, missing_count: 0, message: '',
+    },
     tenants: [
       {
         tenant_id: 'T-001', name: 'Alpha Tenant', property: 'Test Property', unit: 'Unit-1',
@@ -785,21 +796,25 @@ test('INC-05: the dashboard is the landing page and renders four summaries', () 
   assert.deepEqual(dashboardCalls[dashboardCalls.length - 1].args, ['2026-12']);
 
   const kpis = document.getElementById('dash-kpis').innerHTML;
-  assert.ok(kpis.includes('Outstanding rent'), 'summary 1');
-  assert.ok(kpis.includes('$3,940.00'));
-  assert.ok(kpis.includes('This month $2,440.00'));
-  assert.equal(kpis.includes('Starting balances'), false,
-    'no starting balance is shown when none is outstanding');
-  assert.ok(kpis.includes('Active tenants'), 'summary 2');
-  assert.ok(kpis.includes('of 3 total'));
-  assert.ok(kpis.includes('Leases expiring'), 'summary 3');
-  assert.ok(kpis.includes('Within 90 days · 1 within 60 days'));
-  assert.ok(kpis.includes('Next reminder'), 'summary 4');
-  assert.ok(kpis.includes('Nov 25, 2026'));
-  assert.ok(kpis.includes('Upcoming rent · Not previewed yet · Email and SMS off'));
+  assert.ok(kpis.includes('Total outstanding rent'), 'summary 1');
+  assert.ok(kpis.includes('summary-label">Total outstanding rent</div><div class="summary-value">$3,940.00</div>'));
+  assert.ok(kpis.includes('Confirmed unpaid rent, excluding late fees'));
+  assert.equal(kpis.includes('late fees $40.00'), false,
+    'the dashboard total never adds late fees');
+  assert.ok(kpis.includes('Late tenants'), 'summary 2');
+  assert.ok(kpis.includes('summary-label">Late tenants</div><div class="summary-value">2</div>'));
+  assert.ok(kpis.includes('Vacant units'), 'summary 3');
+  assert.ok(kpis.includes('summary-label">Vacant units</div><div class="summary-value">1</div>'));
+  assert.ok(kpis.includes('Leases expiring'), 'summary 4');
+  assert.ok(kpis.includes('summary-label">Leases expiring</div><div class="summary-value">1</div>'));
+  assert.ok(kpis.includes('Within two calendar months'));
+  assert.equal(kpis.includes('Active tenants'), false,
+    'the simplified dashboard shows only the four primary metrics');
+  assert.equal(kpis.includes('Next reminder'), false,
+    'the simplified dashboard drops the reminder tile');
 
   const readinessBadge = document.getElementById('dash-readiness-badge');
-  assert.equal(readinessBadge.textContent, 'Not ready for reminders');
+  assert.equal(readinessBadge.textContent, 'Month review open');
   assert.ok(readinessBadge.className.includes('badge-status'),
     'OPEN stays visually distinct from READY and REVIEW NEEDED');
   assert.equal(readinessBadge.className.includes('badge-active'), false);
@@ -817,39 +832,162 @@ test('INC-05: the dashboard is the landing page and renders four summaries', () 
     'technical data-quality detail is summarised, not dumped');
 });
 
-test('INC-05: starting balances stay visible when the current period has no charges', () => {
-  const base = dashboardFixture();
+test('INC-05: the dashboard total is the accountant snapshot, independent of charges', () => {
   const fixture = dashboardFixture({
-    outstanding: {
-      total_known_unpaid_cents: 1087000,
-      total_due_cents: 1087000,
-      current_period_cents: 0,
-      prior_rent_fee_cents: 0,
-      starting_balance_cents: 1087000,
-      starting_balance_tenant_count: 8,
-      current_opening_cents: 0,
-    },
-    kpis: {
-      ...base.kpis,
-      rent_charged_cents: 0,
-      reconciled_payments_applied_cents: 0,
-      current_unpaid_rent_cents: 0,
-      approved_unpaid_fee_cents: 0,
-      prior_balance_cents: 1087000,
-      total_due_cents: 1087000,
-      net_due_after_credit_cents: 1087000,
+    primaryMetrics: {
+      total_outstanding_rent_cents: 1087000,
+      late_tenants: 8,
+      vacant_units: 0,
+      expiring_leases: 0,
     },
   });
   const { context, document } = loadUi({ responses: { getDashboard: fixture } });
   context.loadDashboard();
 
   const kpis = document.getElementById('dash-kpis').innerHTML;
-  assert.ok(kpis.includes('$10,870.00'), 'the imported total remains visible');
-  assert.ok(kpis.includes('Starting balances $10,870.00'));
-  assert.ok(kpis.includes('This month $0.00'),
-    'starting balances are not presented as current-period rent');
-  assert.ok(document.getElementById('dash-exceptions').innerHTML.includes(
-    '8 tenants have outstanding starting balances ($10,870.00).'));
+  assert.ok(kpis.includes('$10,870.00'), 'the confirmed total remains visible');
+  assert.ok(kpis.includes('Late tenants'), 'late-tenant count is shown');
+  assert.equal(kpis.includes('Starting balances'), false,
+    'starting balances are never presented as current rent');
+});
+
+test('INC-05: stale balances show a simple needs-updating note without a fifth metric', () => {
+  const fixture = dashboardFixture({
+    outstanding_rent_status: {
+      status: 'NEEDS_UPDATE', needs_update: true,
+      recorded_count: 2, current_count: 1, paid_count: 0,
+      stale_count: 1, invalid_count: 0, missing_count: 0,
+      message: 'Balances for 2026-12 need updating: 1 stale balance. ' +
+        'Those amounts are not confirmed as current.',
+    },
+  });
+  const { context, document } = loadUi({ responses: { getDashboard: fixture } });
+  context.loadDashboard();
+
+  const kpis = document.getElementById('dash-kpis').innerHTML;
+  assert.equal((kpis.match(/summary-tile/g) || []).length, 4,
+    'the needs-updating indication is not a fifth metric');
+  assert.ok(kpis.includes('1 balance(s) need updating'));
+  assert.ok(kpis.includes('Balances for 2026-12 need updating'));
+  assert.ok(kpis.includes('Update balances'));
+  assert.equal(kpis.includes('Confirmed unpaid rent, excluding late fees'), false,
+    'stale amounts are never labelled as confirmed current balances');
+});
+
+// ---------------------------------------------------------------------------
+// Simplified MVP 1.1: accountant outstanding-rent entry
+// ---------------------------------------------------------------------------
+
+function outstandingTenant() {
+  return {
+    tenant_id: 'T-001', name: 'Alpha Tenant', property: 'Test Property',
+    property_label: 'Test Property', address_1: '100 Demo Street', unit: 'Unit-1',
+    city: 'Warner Robins', state: 'GA', zip: '31088', occupancy: 'OCCUPIED',
+    activeLease: { lease_id: 'L-001' },
+  };
+}
+
+test('outstanding rent page lists tenants with property and unit and saves a balance', () => {
+  const { context, calls, document } = loadUi({
+    responses: {
+      listTenants: { tenants: [outstandingTenant()] },
+      listOutstandingRent: { success: true, period: '2026-12', count: 0, snapshots: [], errors: [] },
+      saveOutstandingRent: {
+        success: true, outstanding_id: 'OST-00001', tenant_id: 'T-001',
+        rent_period: '2026-12', amount_cents: 50000, as_of_date: '2026-12-02', errors: [],
+      },
+    },
+  });
+
+  document.getElementById('or-period').value = '2026-12';
+  context.loadOutstandingPage();
+
+  const list = calls.filter(call => call.method === 'listOutstandingRent');
+  assert.equal(list.length, 1);
+  assert.equal(list[0].args[0].period, '2026-12');
+
+  const select = document.getElementById('or-tenant');
+  const tenantOption = select.options.find(option => option.value === 'T-001');
+  assert.ok(tenantOption, 'the tenant is selectable');
+  assert.ok(tenantOption.textContent.includes('Alpha Tenant'));
+  assert.ok(tenantOption.textContent.includes('100 Demo Street'),
+    'the selector shows the full street address');
+  assert.ok(tenantOption.textContent.includes('Unit-1'));
+
+  document.getElementById('or-tenant').value = 'T-001';
+  context.onOutstandingTenantChange();
+  const tenantContext = document.getElementById('or-tenant-context').textContent;
+  assert.ok(tenantContext.includes('100 Demo Street'));
+  assert.ok(tenantContext.includes('Unit-1'));
+  assert.equal(document.getElementById('or-as-of').value.length, 10);
+
+  document.getElementById('or-amount').value = '500';
+  document.getElementById('or-as-of').value = '2026-12-02';
+  context.saveOutstandingForm();
+
+  const save = calls.find(call => call.method === 'saveOutstandingRent');
+  const payload = save.args[0];
+  assert.equal(payload.tenant_id, 'T-001');
+  assert.equal(payload.lease_id, 'L-001');
+  assert.equal(payload.rent_period, '2026-12');
+  assert.equal(payload.amount_cents, 50000);
+  assert.equal(payload.as_of_date, '2026-12-02');
+  assert.ok(document.getElementById('or-msg').innerHTML.includes('Saved $500.00'));
+});
+
+test('outstanding rent page accepts $0 and prefills an existing snapshot for correction', () => {
+  const { context, calls, document } = loadUi({
+    responses: {
+      listTenants: { tenants: [outstandingTenant()] },
+      listOutstandingRent: {
+        success: true, period: '2026-12', count: 1,
+        snapshots: [{
+          outstanding_id: 'OST-00001', tenant_id: 'T-001', lease_id: 'L-001',
+          rent_period: '2026-12', amount_cents: 40000, amount_dollars: '400.00',
+          as_of_date: '2026-12-02', entered_by: 'owner@rent-fixture.test',
+          updated_at: '2026-12-02T12:00:00-05:00',
+        }],
+        errors: [],
+      },
+      saveOutstandingRent: {
+        success: true, outstanding_id: 'OST-00001', tenant_id: 'T-001',
+        rent_period: '2026-12', amount_cents: 0, as_of_date: '2026-12-03', errors: [],
+      },
+    },
+  });
+
+  document.getElementById('or-period').value = '2026-12';
+  context.loadOutstandingPage();
+  document.getElementById('or-tenant').value = 'T-001';
+  context.onOutstandingTenantChange();
+
+  assert.equal(document.getElementById('or-amount').value, '400.00');
+  assert.equal(document.getElementById('or-as-of').value, '2026-12-02');
+  assert.ok(document.getElementById('or-tenant-context').textContent.includes('Saving replaces it'));
+
+  document.getElementById('or-amount').value = '0';
+  document.getElementById('or-as-of').value = '2026-12-03';
+  context.saveOutstandingForm();
+  const save = calls.find(call => call.method === 'saveOutstandingRent');
+  assert.equal(save.args[0].amount_cents, 0, '$0 records paid-in-full');
+});
+
+test('outstanding rent form refuses an empty amount without calling the server', () => {
+  const { context, calls, document } = loadUi({
+    responses: {
+      listTenants: { tenants: [outstandingTenant()] },
+      listOutstandingRent: { success: true, period: '2026-12', count: 0, snapshots: [], errors: [] },
+    },
+  });
+
+  document.getElementById('or-period').value = '2026-12';
+  context.loadOutstandingPage();
+  document.getElementById('or-tenant').value = 'T-001';
+  document.getElementById('or-amount').value = '';
+
+  context.saveOutstandingForm();
+  assert.equal(calls.some(call => call.method === 'saveOutstandingRent'), false);
+  assert.ok(document.getElementById('or-form-errors').textContent.includes('outstanding rent'));
 });
 
 test('INC-05: needs attention groups repeated warnings and routes to workflows', () => {
@@ -978,7 +1116,7 @@ test('INC-05: READY with active blockers displays REVIEW REQUIRED and names affe
 
   const attention = document.getElementById('dash-exceptions').innerHTML;
   assert.ok(attention.includes(
-    'This month needs to be reviewed again before reminders can be sent.'));
+    'The ledger for this month changed after review; review it again if you use reconciliation.'));
   assert.ok(attention.includes('Review fees'));
   assert.equal(attention.includes('hlD-001'), false,
     'technical blocker ids stay on the Fees screen');

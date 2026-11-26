@@ -28,7 +28,8 @@ var TAB_SCHEMAS_ = {
     columns: [
       'tenant_id', 'name', 'first_name', 'last_name', 'property', 'property_id',
       'unit', 'email', 'phone_e164', 'city', 'state', 'zip', 'active',
-      'email_allowed', 'sms_consent', 'sms_opt_out', 'preferred_channel', 'updated_at',
+      'email_allowed', 'sms_consent', 'sms_opt_out', 'preferred_channel',
+      'occupancy', 'updated_at',
     ],
     required: ['tenant_id', 'name', 'property_id', 'active'],
     primaryKey: 'tenant_id',
@@ -168,6 +169,17 @@ var TAB_SCHEMAS_ = {
     primaryKey: 'key',
     timestampColumns: ['updated_at'],
   },
+  OutstandingRent: {
+    columns: [
+      'outstanding_id', 'tenant_id', 'lease_id', 'rent_period', 'amount_cents',
+      'as_of_date', 'entered_by', 'updated_at',
+    ],
+    required: ['outstanding_id', 'tenant_id', 'rent_period', 'amount_cents', 'as_of_date', 'updated_at'],
+    primaryKey: 'outstanding_id',
+    dateColumns: ['as_of_date'],
+    timestampColumns: ['updated_at'],
+    textColumns: ['outstanding_id', 'tenant_id', 'lease_id', 'rent_period', 'entered_by'],
+  },
 };
 
 /** Tabs to preserve — never overwrite or delete. */
@@ -190,6 +202,7 @@ var ID_PATTERNS_ = {
   run_id: { pattern: /^RUN-/, description: 'RUN-*' },
   template_id: { pattern: /^TMPL-\d{2}$/, description: 'TMPL-##' },
   policy_id: { pattern: /^FP-/, description: 'FP-*' },
+  outstanding_id: { pattern: /^OST-\d{5}$/, description: 'OST-#####' },
 };
 
 /** Event key pattern: NOTICE_TYPE|id|period-or-date|CHANNEL */

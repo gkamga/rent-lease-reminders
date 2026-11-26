@@ -297,14 +297,10 @@ function validateSmsEventBeforeSend_(item, config, guardData, guardPreview, nowM
   }
 
   if (item.notice_type === 'OVERDUE_RENT') {
-    var reconRows = (guardData && guardData.Reconciliation) || [];
-    var recon = reconciliationRowForPeriod_(reconRows, item.rent_period);
-    if (!recon || String(recon.status || '').toUpperCase() !== 'READY') {
-      return { ok: false, reasonCode: 'SMS_PRE_SEND_RECONCILIATION_CHANGED' };
-    }
-    if (item.ledger_revision !== '' && String(recon.ledger_revision || '') !== item.ledger_revision) {
-      return { ok: false, reasonCode: 'SMS_PRE_SEND_RECONCILIATION_CHANGED' };
-    }
+    // Simplified MVP 1.1: the overdue amount is the accountant-confirmed
+    // snapshot, not the reconciliation ledger. The fresh guardPreview above
+    // re-assessed the snapshot and the amount equality check rejects a changed
+    // amount. Only the tenant hold is re-checked here.
     var holdReason = activeEmailHoldReason_((guardData && guardData.Holds) || [],
       item.tenant_id, item.rent_period, item.lease_id);
     if (holdReason) { return { ok: false, reasonCode: holdReason }; }

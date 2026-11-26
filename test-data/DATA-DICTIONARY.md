@@ -8,7 +8,8 @@ This data structure follows the MVP architecture's canonical Google Sheet tab na
 |---|---|---|---:|
 | `Landlords` | `landlord_id` | Fictional owner/admin contact and tenant-facing business identity | 1 |
 | `Properties` | `property_id` | Fictional property labels, GA city/ZIP and unit grouping | 12 |
-| `Tenants` | `tenant_id` | Tenant roster, city, contacts, active flag, channel preferences and consent | 50 |
+| `Tenants` | `tenant_id` | Tenant roster, city, contacts, active flag, unit occupancy, channel preferences and consent | 50 |
+| `OutstandingRent` | `outstanding_id` | Accountant-confirmed latest unpaid rent per tenant + month, excluding late fees; `$0` means paid in full | 47 |
 | `Leases` | `lease_id` | Current/historic/future terms, rent cents, due day, renewal state and successor link | 51 |
 | `Charges` | `charge_id`, unique `unique_key` | Posted rent invoices, late fees, opening balances and signed credit adjustments | Variable (~210) |
 | `Payments` | `payment_id` | Landlord-entered mock transactions, received date, reconciliation and reference | Variable (~184) |
@@ -39,6 +40,8 @@ This data structure follows the MVP architecture's canonical Google Sheet tab na
 | `Tenants.active` | boolean | Excludes expired historical tenants from automated notices. |
 | `Tenants.email_allowed`, `sms_consent`, `sms_opt_out` | booleans | Evaluate **per channel**. Valid-looking phone alone is not sufficient for SMS. |
 | `Tenants.phone_e164` | string | US reserved `+1 NPA 555 01xx` fictional number; may be intentionally blank. |
+| `Tenants.occupancy` | `OCCUPIED`, `VACANT` | Unit-level occupancy. Vacant units are excluded from rent reminders and counted on the dashboard; blank defaults to `OCCUPIED`. |
+| `OutstandingRent.amount_cents` | non-negative integer | Accountant-confirmed unpaid rent in integer US cents, **excluding late fees**. The latest `updated_at` row per tenant + `rent_period` wins; `0` means paid in full. |
 | `Properties.address_1` | string | **Deliberately non-mailable placeholder**, not a real street location. |
 | `Leases.rent_cents` | positive integer | Monthly rent in integer US cents; e.g. `150000` = $1,500. |
 | `Leases.start_date`, `end_date` | ISO date | Lease period endpoints inclusive. Dates are not exact timestamps. |
