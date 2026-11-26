@@ -51,6 +51,44 @@ test('the overdue workflow date is the sixth', () => {
   assert.deepEqual(plain(ctx.determineDueNoticeTypes_('2026-12-06', [])), ['OVERDUE_RENT']);
 });
 
+test('next scheduled dates reuse the accepted reminder rules', () => {
+  const ctx = context();
+  const leases = [{ lease_id: 'L-001', status: 'ACTIVE', end_date: '2027-05-06' }];
+  assert.equal(
+    ctx.nextScheduledDateForNoticeType_('UPCOMING_RENT', '2026-11-22', leases, 400),
+    '2026-11-25'
+  );
+  assert.equal(
+    ctx.nextScheduledDateForNoticeType_('OVERDUE_RENT', '2026-11-22', leases, 400),
+    '2026-12-06'
+  );
+  assert.equal(
+    ctx.nextScheduledDateForNoticeType_('LEASE_RENEWAL', '2026-11-22', leases, 400),
+    '2027-03-06'
+  );
+  assert.deepEqual(
+    plain(ctx.nextScheduledDatesForNoticeTypes_('2026-11-22', leases, 400)),
+    {
+      UPCOMING_RENT: '2026-11-25',
+      OVERDUE_RENT: '2026-12-06',
+      LEASE_RENEWAL: '2027-03-06',
+    }
+  );
+  assert.deepEqual(
+    plain(ctx.nextScheduledNotice_('2026-11-22', leases, 400)),
+    { date: '2026-11-25', notice_types: ['UPCOMING_RENT'] }
+  );
+});
+
+test('a notice type with no date in the horizon returns null', () => {
+  const ctx = context();
+  assert.equal(ctx.nextScheduledDateForNoticeType_('LEASE_RENEWAL', '2026-11-22', [], 400), null);
+  assert.deepEqual(
+    plain(ctx.nextScheduledNotice_('2026-11-22', [], 0)),
+    { date: null, notice_types: [] }
+  );
+});
+
 test('two workflows due on one date are returned independently', () => {
   const ctx = context();
   const leases = [{ lease_id: 'L-001', status: 'ACTIVE', end_date: '2027-05-06' }];

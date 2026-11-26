@@ -666,6 +666,82 @@ test('a current-period opening balance follows the ledger total and raises a war
   assert.ok(dashboard.data_quality_warnings.some(warning => /opening balance/i.test(warning)));
 });
 
+test('starting balances stay separate from current-period rent without changing total due', () => {
+  const workbook = controlledWorkbook();
+  workbook.Charges.push(chargeRow({
+    charge_id: 'C-00010', tenant_id: 'T-001', rent_period: '2026-11',
+    category: 'OPENING_BALANCE', amount_cents: '1087000', due_date: '2026-11-01',
+    unique_key: 'L-001|2026-11|OPENING_BALANCE|10',
+    note: 'imported starting balance',
+  }));
+  const {context} = setupMinimal(workbook);
+  const dashboard = context.getDashboard_('2026-12', {today: TODAY});
+  const outstanding = context.getOutstandingBalances_({period: '2026-12'});
+
+  assert.equal(dashboard.outstanding.starting_balance_cents, 1087000);
+  assert.equal(dashboard.outstanding.starting_balance_tenant_count, 1);
+  assert.equal(dashboard.outstanding.current_period_cents, 244000);
+  assert.equal(dashboard.outstanding.prior_rent_fee_cents, 150000);
+  assert.equal(dashboard.outstanding.current_opening_cents, 0);
+  assert.equal(dashboard.outstanding.total_due_cents, dashboard.kpis.total_due_cents);
+  assert.equal(dashboard.kpis.total_due_cents, outstanding.totals.total_due_cents,
+    'the display split never changes the authoritative ledger total');
+  assert.equal(
+    dashboard.outstanding.starting_balance_cents +
+      dashboard.outstanding.current_period_cents +
+      dashboard.outstanding.prior_rent_fee_cents,
+    dashboard.outstanding.total_known_unpaid_cents
+  );
+});
+
+test('an imported starting balance remains visible when this period has no charges', () => {
+  const {context} = setupMinimal({
+    Tenants: [tenantRow()],
+    Leases: [leaseRow()],
+    Charges: [chargeRow({
+      charge_id: 'C-00011', tenant_id: 'T-001', rent_period: '2026-11',
+      category: 'OPENING_BALANCE', amount_cents: '1087000', due_date: '2026-11-01',
+      unique_key: 'L-001|2026-11|OPENING_BALANCE|11',
+      note: 'imported starting balance',
+    })],
+  });
+  const dashboard = context.getDashboard_('2026-12', {today: TODAY});
+
+  assert.equal(dashboard.kpis.current_unpaid_rent_cents, 0);
+  assert.equal(dashboard.outstanding.current_period_cents, 0);
+  assert.equal(dashboard.outstanding.starting_balance_cents, 1087000);
+  assert.equal(dashboard.outstanding.starting_balance_tenant_count, 1);
+  assert.equal(dashboard.outstanding.total_known_unpaid_cents, 1087000);
+  assert.equal(dashboard.kpis.total_due_cents, 1087000);
+  assert.equal(dashboard.kpis.prior_balance_cents, 1087000);
+});
+
+test('the next reminder uses the accepted schedule and recorded evidence', () => {
+  const workbook = controlledWorkbook();
+  workbook.RunLog = [runRow({
+    run_id: 'RUN-20261125-UPCOMING_RENT-DRY', job_name: 'UPCOMING_RENT',
+    scheduled_for: '2026-11-25', status: 'DRY_RUN_COMPLETE',
+  })];
+  const {context} = setupMinimal(workbook);
+  const dashboard = context.getDashboard_('2026-12', {today: TODAY});
+
+  assert.equal(dashboard.reminders.next_date, '2026-11-25');
+  assert.deepEqual(plain(dashboard.reminders.notice_types), ['UPCOMING_RENT']);
+  assert.equal(dashboard.reminders.days_until, 3);
+  assert.equal(dashboard.reminders.within_90_days, true);
+  assert.equal(dashboard.reminders.evidence_status, 'RECORDED');
+  assert.equal(dashboard.reminders.recorded_run_status, 'DRY_RUN_COMPLETE');
+  assert.equal(dashboard.reminders.horizon_days, 366);
+});
+
+test('the next reminder is not marked as previewed without run evidence', () => {
+  const {context} = setupMinimal(controlledWorkbook());
+  const dashboard = context.getDashboard_('2026-12', {today: TODAY});
+  assert.equal(dashboard.reminders.next_date, '2026-11-25');
+  assert.equal(dashboard.reminders.evidence_status, 'NOT_RECORDED');
+  assert.equal(dashboard.reminders.recorded_run_status, '');
+});
+
 test('a lease covering the period without a rent charge raises a data exception', () => {
   const workbook = controlledWorkbook();
   workbook.Charges = workbook.Charges.filter(charge => charge.charge_id !== 'C-00002');

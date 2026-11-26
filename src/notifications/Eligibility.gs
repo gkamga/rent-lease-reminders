@@ -126,19 +126,54 @@ function tenantChannelEligibility_(tenant, channel) {
   if (channel === 'EMAIL') {
     var email = tenant && tenant.email !== undefined && tenant.email !== null
       ? String(tenant.email).trim() : '';
-    if (!email || !isValidEmail_(email) || !notificationBool_(tenant.email_allowed)) {
-      return { ok: false, reasonCode: 'EMAIL_UNAVAILABLE_OR_DISABLED', recipient: '' };
+    if (!email) {
+      return {
+        ok: false, reasonCode: 'EMAIL_UNAVAILABLE_OR_DISABLED',
+        detail: 'Missing email address.', recipient: '',
+      };
     }
-    return { ok: true, reasonCode: '', recipient: email };
+    if (!isValidEmail_(email)) {
+      return {
+        ok: false, reasonCode: 'EMAIL_UNAVAILABLE_OR_DISABLED',
+        detail: 'Invalid email address.', recipient: '',
+      };
+    }
+    if (!notificationBool_(tenant.email_allowed)) {
+      return {
+        ok: false, reasonCode: 'EMAIL_UNAVAILABLE_OR_DISABLED',
+        detail: 'Email reminders are turned off for this tenant.', recipient: '',
+      };
+    }
+    return { ok: true, reasonCode: '', detail: '', recipient: email };
   }
 
   var phone = tenant && tenant.phone_e164 !== undefined && tenant.phone_e164 !== null
     ? String(tenant.phone_e164).trim() : '';
-  if (!phone || !isValidE164_(phone) ||
-      !notificationBool_(tenant.sms_consent) || notificationBool_(tenant.sms_opt_out)) {
-    return { ok: false, reasonCode: 'SMS_NO_CONSENT_OPTOUT_OR_NUMBER', recipient: '' };
+  if (!phone) {
+    return {
+      ok: false, reasonCode: 'SMS_NO_CONSENT_OPTOUT_OR_NUMBER',
+      detail: 'Missing phone number.', recipient: '',
+    };
   }
-  return { ok: true, reasonCode: '', recipient: phone };
+  if (!isValidE164_(phone)) {
+    return {
+      ok: false, reasonCode: 'SMS_NO_CONSENT_OPTOUT_OR_NUMBER',
+      detail: 'Invalid phone number.', recipient: '',
+    };
+  }
+  if (notificationBool_(tenant.sms_opt_out)) {
+    return {
+      ok: false, reasonCode: 'SMS_NO_CONSENT_OPTOUT_OR_NUMBER',
+      detail: 'Tenant opted out of SMS.', recipient: '',
+    };
+  }
+  if (!notificationBool_(tenant.sms_consent)) {
+    return {
+      ok: false, reasonCode: 'SMS_NO_CONSENT_OPTOUT_OR_NUMBER',
+      detail: 'SMS permission not confirmed.', recipient: '',
+    };
+  }
+  return { ok: true, reasonCode: '', detail: '', recipient: phone };
 }
 
 function decisionForReason_(reasonCode) {
@@ -350,6 +385,9 @@ function buildNotificationDecision_(context, candidate) {
     notice_type: candidate.noticeType,
     tenant_id: tenant ? String(tenant.tenant_id || '') : '',
     tenant_name: tenant && tenant.name ? String(tenant.name) : '',
+    property_unit: tenant
+      ? [tenant.property || '', tenant.unit || ''].filter(Boolean).join(' · ')
+      : '',
     lease_id: lease ? String(lease.lease_id || '') : '',
     rent_period_or_lease_end: candidate.reference,
     lease_end_date: candidate.leaseEndDate || '',
@@ -448,10 +486,12 @@ function emitCandidateChannels_(context, base) {
       base.noticeType, base.eventKeyId, base.reference, channel
     );
 
+    var reasonDetail = base.reasonDetail;
     if (reasonCode === 'ELIGIBLE') {
       var channelEligibility = tenantChannelEligibility_(base.tenant, channel);
       if (!channelEligibility.ok) {
         reasonCode = channelEligibility.reasonCode;
+        reasonDetail = channelEligibility.detail || '';
         recipient = '';
       } else {
         recipient = channelEligibility.recipient;
@@ -492,7 +532,7 @@ function emitCandidateChannels_(context, base) {
       leaseEndDate: base.leaseEndDate,
       dueDate: base.dueDate,
       reasonCode: reasonCode,
-      reasonDetail: base.reasonDetail,
+      reasonDetail: reasonDetail,
       recipient: recipient,
       amountCents: base.amountCents,
       amountBreakdown: base.amountBreakdown,

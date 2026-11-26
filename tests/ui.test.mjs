@@ -24,6 +24,20 @@ function dashboardFixture(overrides = {}) {
       affected_tenants: [{tenant_id: 'T-002', tenant_name: 'Beta Tenant'}],
       excluded_accounts: [{tenant_id: 'T-002', reason: 'Dispute over December payment'}],
     },
+    outstanding: {
+      total_known_unpaid_cents: 394000,
+      total_due_cents: 394000,
+      current_period_cents: 244000,
+      prior_rent_fee_cents: 150000,
+      starting_balance_cents: 0,
+      starting_balance_tenant_count: 0,
+      current_opening_cents: 0,
+    },
+    reminders: {
+      next_date: '2026-11-25', notice_types: ['UPCOMING_RENT'], days_until: 3,
+      within_90_days: true, evidence_status: 'NOT_RECORDED',
+      recorded_run_status: '', horizon_days: 366,
+    },
     kpis: {
       rent_charged_cents: 370000,
       reconciled_payments_applied_cents: 130000,
@@ -617,6 +631,14 @@ test('INC-03: unreconciled payments expose reconcile, reverse and replace action
   assert.ok(html.includes('UNRECONCILED'));
 });
 
+test('INC-05: dashboard money uses integer cents with thousands separators', () => {
+  const { context } = loadUi();
+  assert.equal(context.formatDashboardMoney(1087000), '$10,870.00');
+  assert.equal(context.formatDashboardMoney(0), '$0.00');
+  assert.equal(context.formatDashboardMoney(5), '$0.05');
+  assert.equal(context.formatDashboardMoney(-120000), '-$1,200.00');
+});
+
 test('INC-03: dollars are converted to integer cents without floating-point drift', () => {
   const { context } = loadUi();
   assert.equal(context.dollarsToCents('1100.00'), 110000);
@@ -752,7 +774,7 @@ test('INC-04: the holds table distinguishes period, lease and unrecognized scope
 // INC-05: dashboard and operator review
 // =====================================================================
 
-test('INC-05: the dashboard is the landing page and renders period KPIs', () => {
+test('INC-05: the dashboard is the landing page and renders four summaries', () => {
   const { context, document, calls } = loadUi({
     responses: { getDashboard: dashboardFixture() },
   });
@@ -763,77 +785,123 @@ test('INC-05: the dashboard is the landing page and renders period KPIs', () => 
   assert.deepEqual(dashboardCalls[dashboardCalls.length - 1].args, ['2026-12']);
 
   const kpis = document.getElementById('dash-kpis').innerHTML;
-  assert.ok(kpis.includes('Rent charged'));
-  assert.ok(kpis.includes('$3700.00'));
-  assert.ok(kpis.includes('Reconciled payments applied'));
-  assert.ok(kpis.includes('$1300.00'));
-  assert.ok(kpis.includes('Current unpaid rent'));
-  assert.ok(kpis.includes('$2400.00'));
-  assert.ok(kpis.includes('Prior-period debt'));
-  assert.ok(kpis.includes('$1500.00'));
-  assert.ok(kpis.includes('Total due'));
-  assert.ok(kpis.includes('$3940.00'));
-  assert.ok(kpis.includes('Unreconciled'));
-  assert.ok(kpis.includes('Proposed fees'));
-  assert.ok(kpis.includes('Posted fees'));
+  assert.ok(kpis.includes('Outstanding rent'), 'summary 1');
+  assert.ok(kpis.includes('$3,940.00'));
+  assert.ok(kpis.includes('This month $2,440.00'));
+  assert.equal(kpis.includes('Starting balances'), false,
+    'no starting balance is shown when none is outstanding');
+  assert.ok(kpis.includes('Active tenants'), 'summary 2');
+  assert.ok(kpis.includes('of 3 total'));
+  assert.ok(kpis.includes('Leases expiring'), 'summary 3');
+  assert.ok(kpis.includes('Within 90 days · 1 within 60 days'));
+  assert.ok(kpis.includes('Next reminder'), 'summary 4');
+  assert.ok(kpis.includes('Nov 25, 2026'));
+  assert.ok(kpis.includes('Upcoming rent · Not previewed yet · Email and SMS off'));
+
   const readinessBadge = document.getElementById('dash-readiness-badge');
-  assert.equal(readinessBadge.textContent, 'OPEN · revision 12');
+  assert.equal(readinessBadge.textContent, 'Not ready for reminders');
   assert.ok(readinessBadge.className.includes('badge-status'),
-    'OPEN stays visually distinct from READY and REVIEW REQUIRED');
+    'OPEN stays visually distinct from READY and REVIEW NEEDED');
   assert.equal(readinessBadge.className.includes('badge-active'), false);
   assert.equal(document.getElementById('dash-content').style.display, 'block');
   assert.equal(document.getElementById('dash-loading').style.display, 'none');
 
-  const body = document.getElementById('dash-tenant-body');
-  assert.equal(body.children.length, 3, 'all tenants render, highest amount due first');
-  assert.ok(body.children[0].innerHTML.includes('Alpha Tenant'));
-  assert.ok(body.children[0].innerHTML.includes('$1940.00'));
-  assert.ok(body.children[0].innerHTML.includes('$1500.00'), 'prior debt is separate');
-  assert.ok(body.children[0].innerHTML.includes('$400.00'), 'current unpaid rent is separate');
-  assert.ok(body.children[1].innerHTML.includes('$1200.00'), 'unreconciled amount is visible');
-
-  document.getElementById('dash-status-filter').value = 'prior';
-  context.renderDashboardTenants();
-  assert.equal(body.children.length, 1);
-  assert.ok(body.children[0].innerHTML.includes('Alpha Tenant'));
-
-  document.getElementById('dash-status-filter').value = 'all';
-  document.getElementById('dash-search').value = 'beta';
-  context.renderDashboardTenants();
-  assert.equal(body.children.length, 1);
-  assert.ok(body.children[0].innerHTML.includes('Beta Tenant'));
-  assert.equal(document.getElementById('dash-tenant-count').textContent,
-    'Showing 1 of 3 tenants');
+  const html = readFileSync(`${root}src/ui/Index.html`, 'utf8');
+  assert.equal(html.includes('id="dash-tenant-body"'), false,
+    'the dashboard does not render all tenant balances');
+  assert.equal(html.includes('id="dash-payment-body"'), false,
+    'payment history lives on the Rent page');
+  assert.equal(html.includes('id="dash-run"'), false,
+    'run details live on the Notifications technical panel');
+  assert.equal(html.includes('id="dash-quality"'), false,
+    'technical data-quality detail is summarised, not dumped');
 });
 
-test('INC-05: payment history distinguishes states and the queue routes to workflows', () => {
-  const { context, document } = loadUi({
-    responses: { getDashboard: dashboardFixture() },
+test('INC-05: starting balances stay visible when the current period has no charges', () => {
+  const base = dashboardFixture();
+  const fixture = dashboardFixture({
+    outstanding: {
+      total_known_unpaid_cents: 1087000,
+      total_due_cents: 1087000,
+      current_period_cents: 0,
+      prior_rent_fee_cents: 0,
+      starting_balance_cents: 1087000,
+      starting_balance_tenant_count: 8,
+      current_opening_cents: 0,
+    },
+    kpis: {
+      ...base.kpis,
+      rent_charged_cents: 0,
+      reconciled_payments_applied_cents: 0,
+      current_unpaid_rent_cents: 0,
+      approved_unpaid_fee_cents: 0,
+      prior_balance_cents: 1087000,
+      total_due_cents: 1087000,
+      net_due_after_credit_cents: 1087000,
+    },
   });
+  const { context, document } = loadUi({ responses: { getDashboard: fixture } });
+  context.loadDashboard();
 
-  const paymentBody = document.getElementById('dash-payment-body');
-  assert.equal(paymentBody.children.length, 3);
-  const paymentHtml = paymentBody.children.map(row => row.innerHTML).join(' ');
-  assert.ok(paymentHtml.includes('RECONCILED'));
-  assert.ok(paymentHtml.includes('UNRECONCILED'));
-  assert.ok(paymentHtml.includes('REVERSED'));
-  assert.ok(paymentHtml.includes('PMT-00002'));
+  const kpis = document.getElementById('dash-kpis').innerHTML;
+  assert.ok(kpis.includes('$10,870.00'), 'the imported total remains visible');
+  assert.ok(kpis.includes('Starting balances $10,870.00'));
+  assert.ok(kpis.includes('This month $0.00'),
+    'starting balances are not presented as current-period rent');
+  assert.ok(document.getElementById('dash-exceptions').innerHTML.includes(
+    '8 tenants have outstanding starting balances ($10,870.00).'));
+});
 
-  const exceptions = document.getElementById('dash-exceptions').innerHTML;
-  assert.ok(exceptions.includes('Unreconciled payment PMT-00002'));
-  assert.ok(exceptions.includes('Active dispute hold HLD-001'));
-  assert.ok(exceptions.includes('Lease L-002 expires in 28 days'));
-  assert.ok(exceptions.includes('Open Rent &amp; Payments'));
-  assert.ok(exceptions.includes('Review in Fees'));
-  assert.ok(exceptions.includes('Open Leases'));
+test('INC-05: needs attention groups repeated warnings and routes to workflows', () => {
+  const base = dashboardFixture();
+  const missingCharges = [1, 2, 3].map(index => ({
+    type: 'MISSING_RENT_CHARGE', severity: 'MEDIUM',
+    title: 'No rent charge for L-00' + index,
+    detail: 'An active lease has no rent charge', action_page: 'rent',
+    lease_id: 'L-00' + index, period: '2026-12',
+  }));
+  const fixture = dashboardFixture({ exceptions: base.exceptions.concat(missingCharges) });
+  const { context, document } = loadUi({ responses: { getDashboard: fixture } });
+
+  const attention = document.getElementById('dash-exceptions').innerHTML;
+  assert.ok(attention.includes(
+    '1 payment is not reconciled, so it is not counted as paid.'));
+  assert.ok(attention.includes(
+    '1 dispute hold suppressing reminders for affected tenants.'));
+  assert.ok(attention.includes('1 lease expiring within 60 days.'));
+  assert.ok(attention.includes(
+    'Monthly rent charges have not been generated for 3 active leases.'),
+  'repeated "no rent charge" warnings collapse into one summary');
+  assert.equal(
+    (attention.match(/Monthly rent charges have not been generated/g) || []).length, 1);
+  assert.ok(attention.includes('Open rent'));
+  assert.ok(attention.includes('Review fees'));
+  assert.ok(attention.includes('Open leases'));
   assert.equal(document.getElementById('dash-exception-count').textContent,
-    '3 item(s) need review');
+    '4 item(s) need attention');
 
   context.navigateDashboard('fees', '2026-12');
   assert.equal(document.getElementById('fr-period').value, '2026-12');
 
   context.navigateDashboard('rent', '2026-11');
   assert.equal(document.getElementById('rp-period').value, '2026-11');
+});
+
+test('INC-05: an empty dashboard says nothing needs attention', () => {
+  const base = dashboardFixture();
+  const clean = dashboardFixture({
+    exceptions: [], data_quality_warnings: [], holds: [],
+    outstanding: {
+      ...base.outstanding, starting_balance_cents: 0,
+      starting_balance_tenant_count: 0,
+    },
+  });
+  const { context, document } = loadUi({ responses: { getDashboard: clean } });
+  context.loadDashboard();
+  assert.ok(document.getElementById('dash-exceptions').innerHTML.includes(
+    'Nothing needs your attention right now.'));
+  assert.equal(document.getElementById('dash-exception-count').textContent,
+    'Nothing needs attention');
 });
 
 test('INC-05: READY with no blockers stays green', () => {
@@ -855,19 +923,14 @@ test('INC-05: READY with no blockers stays green', () => {
   context.loadDashboard();
 
   const badge = document.getElementById('dash-readiness-badge');
-  assert.equal(badge.textContent, 'READY · revision 108');
+  assert.equal(badge.textContent, 'Month ready');
   assert.ok(badge.className.includes('badge-active'));
   assert.equal(badge.className.includes('badge-warning'), false);
 
   const kpis = document.getElementById('dash-kpis').innerHTML;
-  assert.ok(kpis.includes(
-    'summary-tile good"><div class="summary-label">Month readiness</div>' +
-    '<div class="summary-value">READY · rev 108'),
-    'a blocker-free READY period stays green');
-
-  const panel = document.getElementById('dash-readiness').innerHTML;
-  assert.ok(panel.includes('No readiness blockers.'));
-  assert.equal(panel.includes('Review required'), false);
+  assert.equal(kpis.includes('Month readiness'), false,
+    'technical readiness metrics are not dashboard summaries');
+  assert.equal(kpis.includes('Ledger revision'), false);
 });
 
 test('INC-05: READY with active blockers displays REVIEW REQUIRED and names affected tenants', () => {
@@ -905,34 +968,20 @@ test('INC-05: READY with active blockers displays REVIEW REQUIRED and names affe
   context.loadDashboard();
 
   const badge = document.getElementById('dash-readiness-badge');
-  assert.equal(badge.textContent, 'REVIEW REQUIRED · revision 91');
+  assert.equal(badge.textContent, 'Review needed');
   assert.ok(badge.className.includes('badge-warning'));
   assert.equal(badge.className.includes('badge-active'), false,
     'REVIEW REQUIRED must never be shown as green READY');
 
   const kpis = document.getElementById('dash-kpis').innerHTML;
-  assert.ok(kpis.includes(
-    'summary-tile pending"><div class="summary-label">Month readiness</div>' +
-    '<div class="summary-value">REVIEW REQUIRED · rev 91'));
-  assert.equal(kpis.includes(
-    'summary-tile good"><div class="summary-label">Month readiness'), false);
+  assert.equal(kpis.includes('Month readiness'), false);
 
-  const panel = document.getElementById('dash-readiness').innerHTML;
-  assert.ok(panel.includes('REVIEW REQUIRED'));
-  assert.ok(panel.includes('Stored reconciliation'));
-  assert.ok(panel.includes('READY'));
-  assert.ok(panel.includes('stored reconciliation status is READY'),
-    'the panel explains the stored READY gate');
-  assert.ok(panel.includes('current blockers invalidate'));
-  assert.ok(panel.includes('has not been changed'));
-  assert.ok(panel.includes('Current blockers invalidating READY'));
-  assert.ok(panel.includes('HLD-001'));
-  assert.ok(panel.includes('T-012'));
-  assert.ok(panel.includes('Jamie Trial'));
-
-  const exceptions = document.getElementById('dash-exceptions').innerHTML;
-  assert.ok(exceptions.includes('needs review before it is operational'));
-  assert.ok(exceptions.includes('Review in Fees'));
+  const attention = document.getElementById('dash-exceptions').innerHTML;
+  assert.ok(attention.includes(
+    'This month needs to be reviewed again before reminders can be sent.'));
+  assert.ok(attention.includes('Review fees'));
+  assert.equal(attention.includes('hlD-001'), false,
+    'technical blocker ids stay on the Fees screen');
 });
 
 test('INC-05: a failed dashboard load shows an error state instead of a blank page', () => {
@@ -963,11 +1012,14 @@ function notificationFixture(overrides = {}) {
           eligible_tenants: 1, email_sendable: 1, sms_sendable: 0, total_sendable: 1,
           suppressed_channel_rows: 1, held_channel_rows: 0, failed_channel_rows: 0,
         },
-        reason_counts: {ELIGIBLE: 1, SMS_NO_CONSENT_OPTOUT_OR_NUMBER: 1},
+        reason_counts: {
+          ELIGIBLE: 1, SMS_NO_CONSENT_OPTOUT_OR_NUMBER: 2, PAID_CURRENT_RENT: 1,
+        },
         decisions: [
           {
             event_key: 'OVERDUE_RENT|T-001|2026-12|EMAIL', notice_type: 'OVERDUE_RENT',
-            tenant_id: 'T-001', tenant_name: 'Alpha Tenant', lease_id: 'L-001',
+            tenant_id: 'T-001', tenant_name: 'Alpha Tenant',
+            property_unit: 'Test Property · Unit-1', lease_id: 'L-001',
             rent_period_or_lease_end: '2026-12', channel: 'EMAIL',
             decision: 'SEND_IN_DRY_RUN', reason_code: 'ELIGIBLE', reason_detail: '',
             recipient: 'tenant001@rent-fixture.test', recipient_masked: 'te***@rent-fixture.test',
@@ -979,12 +1031,37 @@ function notificationFixture(overrides = {}) {
           },
           {
             event_key: 'OVERDUE_RENT|T-001|2026-12|SMS', notice_type: 'OVERDUE_RENT',
-            tenant_id: 'T-001', tenant_name: 'Alpha Tenant', lease_id: 'L-001',
+            tenant_id: 'T-001', tenant_name: 'Alpha Tenant',
+            property_unit: 'Test Property · Unit-1', lease_id: 'L-001',
             rent_period_or_lease_end: '2026-12', channel: 'SMS',
             decision: 'SUPPRESS', reason_code: 'SMS_NO_CONSENT_OPTOUT_OR_NUMBER',
             reason_detail: 'No consent.', recipient: '', recipient_masked: '',
             amount_snapshot_cents: 45000,
             amount_breakdown: {unpaid_rent_cents: 40000, unpaid_fee_cents: 5000, prior_balance_cents: 0},
+            template_id: '', template_version: '', subject_preview: '', body_preview: '',
+            duplicate_status: 'NONE', hold_ids: [], hold_applied: false, warnings: [],
+          },
+          {
+            event_key: 'OVERDUE_RENT|T-002|2026-12|EMAIL', notice_type: 'OVERDUE_RENT',
+            tenant_id: 'T-002', tenant_name: 'Beta Tenant',
+            property_unit: 'Test Property · Unit-2', lease_id: 'L-002',
+            rent_period_or_lease_end: '2026-12', channel: 'EMAIL',
+            decision: 'SUPPRESS', reason_code: 'PAID_CURRENT_RENT',
+            reason_detail: 'Current rent is paid.', recipient: '', recipient_masked: '',
+            amount_snapshot_cents: 0,
+            amount_breakdown: {unpaid_rent_cents: 0, unpaid_fee_cents: 0, prior_balance_cents: 0},
+            template_id: '', template_version: '', subject_preview: '', body_preview: '',
+            duplicate_status: 'NONE', hold_ids: [], hold_applied: false, warnings: [],
+          },
+          {
+            event_key: 'OVERDUE_RENT|T-002|2026-12|SMS', notice_type: 'OVERDUE_RENT',
+            tenant_id: 'T-002', tenant_name: 'Beta Tenant',
+            property_unit: 'Test Property · Unit-2', lease_id: 'L-002',
+            rent_period_or_lease_end: '2026-12', channel: 'SMS',
+            decision: 'SUPPRESS', reason_code: 'SMS_NO_CONSENT_OPTOUT_OR_NUMBER',
+            reason_detail: 'Tenant opted out of SMS.', recipient: '', recipient_masked: '',
+            amount_snapshot_cents: 0,
+            amount_breakdown: {unpaid_rent_cents: 0, unpaid_fee_cents: 0, prior_balance_cents: 0},
             template_id: '', template_version: '', subject_preview: '', body_preview: '',
             duplicate_status: 'NONE', hold_ids: [], hold_applied: false, warnings: [],
           },
@@ -1001,6 +1078,15 @@ function notificationStatusFixture() {
   return {
     success: true, mode: 'DRY_RUN', today: '2026-12-06', run_date: '2026-12-06',
     property_time_zone: 'America/New_York', due_types: ['OVERDUE_RENT'],
+    next_dates: {
+      UPCOMING_RENT: '2026-12-26',
+      OVERDUE_RENT: '2026-12-06',
+      LEASE_RENEWAL: '2026-11-30',
+    },
+    latest_run: {
+      run_id: 'RUN-20261206-OVERDUE_RENT-DRY', job_name: 'OVERDUE_RENT',
+      scheduled_for: '2026-12-06', status: 'DRY_RUN_COMPLETE', mode: 'DRY_RUN',
+    },
     workflows: [{notice_type: 'OVERDUE_RENT', due: true, evidence_status: 'NOT_RECORDED'}],
     missed: [], scheduler_configured: false, errors: [],
   };
@@ -1011,20 +1097,26 @@ test('INC-06/INC-07: the Notifications page exposes dry-run and email controls',
   for (const marker of [
     'data-page="notifications"',
     'id="page-notifications" class="page"',
-    'DRY RUN — NO MESSAGE SENT',
+    'PREVIEW ONLY — NOTHING IS SENT',
     'id="nt-date"',
     'aria-label="Notification run date"',
     'id="nt-preview"',
     'id="nt-record"',
+    'id="nt-schedule-note"',
     'id="nt-type-upcoming"',
     'id="nt-type-overdue"',
     'id="nt-type-renewal"',
-    'id="nt-filter-type"',
-    'id="nt-filter-channel"',
-    'id="nt-filter-decision"',
-    'id="nt-filter-reason"',
+    'id="nt-recipient-wrap"',
+    'id="nt-recipient-body"',
+    'id="nt-message-select"',
+    'id="nt-message-preview"',
+    'id="nt-review-banner"',
+    'id="nt-review-note"',
+    'This preview sends nothing and changes nothing',
+    'id="nt-last-run"',
+    'id="nt-technical"',
+    'id="nt-run-status"',
     'class="table-wrap"',
-    'no send, retry, provider, trigger',
     'id="nt-email-card"',
     'id="nt-delivery-badge"',
     'id="nt-kill-banner"',
@@ -1036,7 +1128,15 @@ test('INC-06/INC-07: the Notifications page exposes dry-run and email controls',
   ]) {
     assert.ok(html.includes(marker), `missing notifications marker ${marker}`);
   }
-  const start = html.indexOf('// Notifications (INC-06 dry run)');
+  for (const removed of [
+    'id="nt-filter-type"', 'id="nt-filter-channel"',
+    'id="nt-filter-decision"', 'id="nt-filter-reason"',
+    'id="nt-decision-body"', 'id="nt-detail"',
+  ]) {
+    assert.equal(html.includes(removed), false,
+      `the simplified flow removed technical control ${removed}`);
+  }
+  const start = html.indexOf('// Notifications (INC-06 dry run; simplified preview flow)');
   const end = html.indexOf('// Utility');
   assert.ok(start > -1 && end > start, 'notification script block must be identifiable');
   const script = html.slice(start, end);
@@ -1058,7 +1158,7 @@ test('INC-06/INC-07: the Notifications page exposes dry-run and email controls',
   }
 });
 
-test('INC-06: preview renders the dry-run summary and decision filters', () => {
+test('INC-06: preview follows the selected schedule and explains exclusions', () => {
   const { context, document, calls } = loadUi({
     responses: {
       getNotificationScheduleStatus: notificationStatusFixture(),
@@ -1067,50 +1167,60 @@ test('INC-06: preview renders the dry-run summary and decision filters', () => {
   });
 
   context.showPage('notifications');
-  assert.equal(document.getElementById('nt-date').value, '2026-12-06');
+  assert.equal(document.getElementById('nt-date').value, '2026-12-26',
+    'the default upcoming-rent preview uses its scheduled date');
+  assert.ok(document.getElementById('nt-schedule-note').textContent.includes(
+    'Upcoming rent is scheduled for Dec 26, 2026'));
 
-  document.getElementById('nt-type-upcoming').checked = true;
+  document.getElementById('nt-type-upcoming').checked = false;
   document.getElementById('nt-type-overdue').checked = true;
-  document.getElementById('nt-type-renewal').checked = true;
+  context.selectNotificationType();
+  assert.equal(document.getElementById('nt-date').value, '2026-12-06');
   context.previewNotificationDryRun();
 
   const previewCalls = calls.filter(call => call.method === 'previewNotifications');
   assert.equal(previewCalls.length, 1);
   assert.deepEqual(JSON.parse(JSON.stringify(previewCalls[0].args)), ['2026-12-06',
-    {types: ['UPCOMING_RENT', 'OVERDUE_RENT', 'LEASE_RENEWAL']}]);
+    {types: ['OVERDUE_RENT']}]);
 
   const summary = document.getElementById('nt-summary').innerHTML;
-  assert.ok(summary.includes('Eligible tenants'));
-  assert.ok(summary.includes('Email planned'));
-  assert.ok(summary.includes('SMS planned'));
-  assert.ok(summary.includes('Suppressed rows'));
+  assert.ok(summary.includes('Reminder'));
+  assert.ok(summary.includes('Overdue rent'));
+  assert.ok(summary.includes('Preview date'));
+  assert.ok(summary.includes('Dec 6, 2026'));
+  assert.ok(summary.includes('Email ready'));
+  assert.ok(summary.includes('SMS ready'));
+  assert.ok(summary.includes('Tenants excluded'));
   assert.ok(document.getElementById('nt-content').style.display, 'content is visible');
 
-  const body = document.getElementById('nt-decision-body');
-  assert.equal(body.children.length, 2);
-  assert.ok(body.children[0].innerHTML.includes('TMPL-03'), 'per-decision template detail');
-  assert.ok(body.children[0].innerHTML.includes('duplicate'), 'per-decision duplicate status');
-  assert.ok(body.children[0].innerHTML.includes('Rent $400.00'), 'per-decision amount breakdown');
-  assert.ok(document.getElementById('nt-readiness').innerHTML.includes('DRY RUN — NO MESSAGE SENT'),
-    'every workflow carries the dry-run badge');
+  const body = document.getElementById('nt-recipient-body');
+  assert.equal(body.children.length, 4, 'email and SMS are shown per tenant');
+  const rows = body.children.map(row => row.innerHTML).join(' ');
+  assert.ok(rows.includes('Test Property · Unit-1'), 'property and unit are shown');
+  assert.ok(rows.includes('No outstanding balance'), 'paid rent is explained plainly');
+  assert.ok(rows.includes('SMS permission not confirmed'),
+    'a channel without consent is explained plainly');
+  assert.ok(rows.includes('Tenant opted out'), 'an opt-out is explained plainly');
+  assert.equal(rows.includes('SMS_NO_CONSENT_OPTOUT_OR_NUMBER'), false,
+    'raw reason codes are not the landlord-facing explanation');
+  assert.ok(document.getElementById('nt-readiness').innerHTML.includes(
+    'PREVIEW ONLY — NOTHING IS SENT'));
 
-  document.getElementById('nt-filter-channel').value = 'EMAIL';
-  context.renderNotificationDecisions();
-  assert.equal(body.children.length, 1);
-  assert.ok(body.children[0].innerHTML.includes('te***@rent-fixture.test'));
-  assert.ok(body.children[0].innerHTML.includes('OVERDUE_RENT|T-001|2026-12|EMAIL'));
+  const select = document.getElementById('nt-message-select');
+  assert.ok(select.innerHTML.includes('Alpha Tenant · Email'),
+    'only an eligible decision is offered for message preview');
+  const message = document.getElementById('nt-message-preview').innerHTML;
+  assert.ok(message.includes('Balance'), 'actual subject from the preview');
+  assert.ok(message.includes('Body'), 'actual body from the preview');
+  assert.ok(message.includes('te***@rent-fixture.test'), 'masked recipient');
+  assert.ok(message.includes('$450.00'), 'amount snapshot');
 
-  document.getElementById('nt-filter-channel').value = 'all';
-  document.getElementById('nt-filter-decision').value = 'SUPPRESS';
-  context.renderNotificationDecisions();
-  assert.equal(body.children.length, 1);
-  assert.ok(body.children[0].innerHTML.includes('SMS_NO_CONSENT_OPTOUT_OR_NUMBER'));
-
-  document.getElementById('nt-filter-decision').value = 'all';
-  document.getElementById('nt-filter-reason').value = 'no_such_reason';
-  context.renderNotificationDecisions();
-  assert.equal(body.children.length, 0);
-  assert.equal(document.getElementById('nt-empty').style.display, 'block');
+  const review = document.getElementById('nt-review-banner').textContent;
+  assert.ok(review.includes('Email: Disabled'));
+  assert.ok(review.includes('SMS: Disabled'));
+  assert.ok(review.includes('No message is sent'));
+  assert.ok(document.getElementById('nt-run-status').textContent.includes(
+    'Last recorded run: OVERDUE_RENT on Dec 6, 2026 · DRY_RUN_COMPLETE'));
 });
 
 test('INC-06: recording a dry run states that no message was sent', () => {
@@ -1125,17 +1235,17 @@ test('INC-06: recording a dry run states that no message was sent', () => {
     },
   });
   context.showPage('notifications');
-  document.getElementById('nt-type-upcoming').checked = true;
+  document.getElementById('nt-type-upcoming').checked = false;
   document.getElementById('nt-type-overdue').checked = true;
-  document.getElementById('nt-type-renewal').checked = true;
+  context.selectNotificationType();
   context.recordNotificationDryRun();
 
   const recordCalls = calls.filter(call => call.method === 'runNotificationDryRun');
   assert.equal(recordCalls.length, 1);
-  const readiness = document.getElementById('nt-readiness').innerHTML;
-  assert.ok(readiness.includes('RunLog and AuditLog were written'));
-  assert.ok(readiness.includes('no message was sent'));
-  assert.ok(document.getElementById('nt-summary').innerHTML.includes('RUN-20261206-OVERDUE_RENT-DRY'));
+  const evidence = document.getElementById('nt-last-run').innerHTML;
+  assert.ok(evidence.includes('RunLog and AuditLog were written'));
+  assert.ok(evidence.includes('no message was sent'));
+  assert.ok(evidence.includes('RUN-20261206-OVERDUE_RENT-DRY'));
 });
 
 test('INC-06: a failed preview shows an error state instead of a blank page', () => {
@@ -1150,26 +1260,19 @@ test('INC-06: a failed preview shows an error state instead of a blank page', ()
   assert.ok(document.getElementById('nt-error').textContent.includes('Error previewing'));
 });
 
-test('INC-06: the latest dashboard run distinguishes a dry run', () => {
-  const base = dashboardFixture();
-  const fixture = dashboardFixture({
-    latest_run: {
-      run_id: 'RUN-20261206-OVERDUE_RENT-DRY', job_name: 'OVERDUE_RENT',
-      scheduled_for: '2026-12-06', started_at: '2026-12-06T09:00:00-05:00',
-      ended_at: '2026-12-06T09:00:01-05:00', status: 'DRY_RUN_COMPLETE', mode: 'DRY_RUN',
-      eligible_count: 32, sent_count: 0, held_count: 43, failed_count: 0,
-      error_summary: '', scheduler_configured: false,
-    },
+test('INC-06: the notifications technical panel shows the latest recorded run', () => {
+  const { context, document } = loadUi({
+    responses: { getNotificationScheduleStatus: notificationStatusFixture() },
   });
-  assert.equal(base.latest_run.mode, undefined);
-  const { context, document } = loadUi({ responses: { getDashboard: fixture } });
-  document.getElementById('dash-period').value = '2026-12';
-  context.loadDashboard();
-  const run = document.getElementById('dash-run').innerHTML;
-  assert.ok(run.includes('DRY_RUN'));
-  assert.ok(run.includes('DRY_RUN_COMPLETE'));
-  assert.ok(run.includes('Scheduler not installed'));
-  assert.ok(run.includes('no message was sent'));
+  context.showPage('notifications');
+  assert.equal(document.getElementById('nt-run-status').textContent,
+    'Last recorded run: OVERDUE_RENT on Dec 6, 2026 · DRY_RUN_COMPLETE');
+
+  const html = readFileSync(`${root}src/ui/Index.html`, 'utf8');
+  assert.equal(html.includes('id="dash-run"'), false,
+    'execution details moved off the landlord dashboard');
+  assert.ok(html.includes('id="nt-technical"'),
+    'technical delivery details remain available on Notifications');
 });
 
 test('INC-05: the dashboard source is accessible, mobile-ready and read-only', () => {

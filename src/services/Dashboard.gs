@@ -76,6 +76,80 @@ function sumPeriodBalances_(balances, period) {
   return totals;
 }
 
+/**
+ * Split known unpaid money into starting balances, current-period amounts and
+ * older rent/fees. Imported OPENING_BALANCE rows stay labelled as starting
+ * balances; this helper never changes what total_due_cents means.
+ */
+function buildOutstandingSummary_(balances, period, totalDue) {
+  var currentPeriodCents = 0;
+  var priorOpeningCents = 0;
+  var currentOpeningCents = 0;
+  var startingBalanceCents = 0;
+  var tenantsWithStartingBalance = {};
+
+  for (var key in balances) {
+    if (!hasOwn_(balances, key)) {continue;}
+    var balance = balances[key];
+    var opening = parseInt(balance.unpaid_opening_cents, 10) || 0;
+    if (balance.rent_period <= period) {
+      startingBalanceCents += opening;
+      if (opening > 0) {
+        tenantsWithStartingBalance[balance.tenant_id] = true;
+      }
+    }
+    if (balance.rent_period < period) {
+      priorOpeningCents += opening;
+    } else if (balance.rent_period === period) {
+      currentOpeningCents += opening;
+      currentPeriodCents += (parseInt(balance.unpaid_rent_cents, 10) || 0) +
+        (parseInt(balance.unpaid_fee_cents, 10) || 0);
+    }
+  }
+
+  return {
+    total_known_unpaid_cents: totalDue + currentOpeningCents,
+    total_due_cents: totalDue,
+    current_period_cents: currentPeriodCents,
+    prior_rent_fee_cents: totalDue - currentPeriodCents - priorOpeningCents,
+    starting_balance_cents: startingBalanceCents,
+    starting_balance_tenant_count: Object.keys(tenantsWithStartingBalance).length,
+    current_opening_cents: currentOpeningCents,
+  };
+}
+
+/** Next scheduled reminder plus whether preview evidence is recorded. */
+function buildDashboardReminderSummary_(leases, runRows, today) {
+  var next = nextScheduledNotice_(
+    today, leases || [], NOTIFICATION_SCHEDULE_HORIZON_DAYS_
+  );
+  var evidenceStatus = 'NONE';
+  var recordedStatus = '';
+  if (next.date) {
+    var recorded = null;
+    for (var i = 0; i < (runRows || []).length; i++) {
+      var run = runRows[i];
+      if (next.notice_types.indexOf(String(run.job_name || '')) === -1) {continue;}
+      if (normalizeDateOnlyValue_(run.scheduled_for) !== next.date) {continue;}
+      if (!recorded || String(run.started_at || '') > String(recorded.started_at || '')) {
+        recorded = run;
+      }
+    }
+    evidenceStatus = recorded ? 'RECORDED' : 'NOT_RECORDED';
+    recordedStatus = recorded ? String(recorded.status || '') : '';
+  }
+  var daysUntil = next.date ? daysBetweenDateOnly_(today, next.date) : null;
+  return {
+    next_date: next.date,
+    notice_types: next.notice_types,
+    days_until: daysUntil,
+    within_90_days: daysUntil !== null && daysUntil <= 90,
+    evidence_status: evidenceStatus,
+    recorded_run_status: recordedStatus,
+    horizon_days: NOTIFICATION_SCHEDULE_HORIZON_DAYS_,
+  };
+}
+
 /** Compact, transport-safe payment row for the dashboard history. */
 function dashboardPaymentRow_(payment) {
   return {
@@ -863,6 +937,10 @@ function getDashboard_(period, options) {
     today: today,
     property_time_zone: timeZone,
     readiness: readiness,
+    outstanding: buildOutstandingSummary_(balances, targetPeriod, totalDue),
+    reminders: buildDashboardReminderSummary_(
+      data.Leases || [], data.RunLog || [], today
+    ),
     kpis: {
       rent_charged_cents: balanceTotals.rent_charged_cents,
       reconciled_payments_applied_cents: balanceTotals.reconciled_applied_cents,

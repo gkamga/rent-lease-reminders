@@ -401,7 +401,7 @@ function getNotificationScheduleStatus(runDate) {
   if (!resolved.ok) {
     return {
       success: false, mode: 'DRY_RUN', errors: [resolved.error],
-      due_types: [], workflows: [], missed: [],
+      due_types: [], workflows: [], missed: [], next_dates: {},
     };
   }
 
@@ -410,7 +410,7 @@ function getNotificationScheduleStatus(runDate) {
     return {
       success: false, mode: 'DRY_RUN', error_code: 'TIME_ZONE_UNAVAILABLE',
       errors: ['No valid property time zone is available.'],
-      due_types: [], workflows: [], missed: [],
+      due_types: [], workflows: [], missed: [], next_dates: {},
     };
   }
 
@@ -455,6 +455,10 @@ function getNotificationScheduleStatus(runDate) {
     run_date: resolved.date,
     property_time_zone: timeZone,
     due_types: dueTypes,
+    next_dates: nextScheduledDatesForNoticeTypes_(
+      resolved.date, leases, NOTIFICATION_SCHEDULE_HORIZON_DAYS_
+    ),
+    latest_run: latestRunOutcome_(runRows),
     workflows: workflows,
     missed: missed,
     scheduler_configured: scheduler.installed,
