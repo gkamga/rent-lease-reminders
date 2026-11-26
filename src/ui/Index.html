@@ -221,6 +221,12 @@
         letter-spacing: .03em;
       }
       .summary-tile .summary-value { font-size: 1.05rem; font-weight: 600; }
+      .summary-tile .summary-sub {
+        margin-top: .2rem;
+        font-size: .78rem;
+        color: var(--text-muted);
+      }
+      .dashboard-summary { grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); }
       .summary-tile.credit .summary-value { color: var(--success); }
       .summary-tile.pending .summary-value { color: var(--warning); }
       .summary-tile.alert .summary-value { color: var(--danger); }
@@ -284,6 +290,48 @@
       .scope-note { color: var(--text-muted); font-size: .78rem; }
       .stacked-badges { display: inline-flex; gap: .2rem; flex-wrap: wrap; }
       .dash-count { font-size: .8rem; color: var(--text-muted); margin: .25rem 0 .5rem; }
+      .reminder-choice {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+        gap: .5rem;
+        margin-bottom: .75rem;
+      }
+      .reminder-option {
+        display: flex;
+        align-items: flex-start;
+        gap: .6rem;
+        padding: .75rem;
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        background: var(--surface);
+        cursor: pointer;
+      }
+      .reminder-option:hover { background: #f8fafb; }
+      .reminder-option:has(input:checked) {
+        border-color: var(--primary);
+        background: #f4f9fd;
+      }
+      .reminder-option input { margin-top: .2rem; }
+      .reminder-option strong { display: block; font-size: .9rem; }
+      .reminder-option small { color: var(--text-muted); font-size: .78rem; }
+      .message-preview {
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        padding: .75rem;
+        background: #f8fafb;
+        white-space: pre-wrap;
+        font-size: .85rem;
+      }
+      .technical-panel { margin-top: 1rem; }
+      .technical-panel > summary {
+        cursor: pointer;
+        font-weight: 600;
+        padding: .6rem .75rem;
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        background: var(--surface);
+      }
+      .technical-panel[open] > summary { margin-bottom: 1rem; }
       @media (max-width: 640px) {
         .exception-item { flex-direction: column; align-items: stretch; }
         .exception-item .btn { width: 100%; justify-content: center; }
@@ -312,6 +360,12 @@
         .app-header { flex-direction: column; align-items: flex-start; }
         nav ul { gap: .15rem; }
         nav a { padding: .5rem .8rem; font-size: .82rem; }
+        #nt-recipient-wrap th,
+        #nt-recipient-wrap td { padding: .45rem .3rem; font-size: .78rem; }
+        #nt-recipient-wrap th:first-child,
+        #nt-recipient-wrap td:first-child { width: 36%; }
+        #nt-recipient-wrap th:nth-child(2),
+        #nt-recipient-wrap td:nth-child(2) { width: 24%; }
       }
     </style>
   </head>
@@ -338,131 +392,29 @@
       <div id="page-dashboard" class="page active">
         <div class="card">
           <div class="card-header">
-            <h2>Portfolio Dashboard</h2>
+            <div>
+              <h2>Portfolio</h2>
+              <div class="scope-note">Rent, tenants and the next reminder at a glance.</div>
+            </div>
             <span id="dash-readiness-badge" class="badge badge-status">Not loaded</span>
           </div>
           <div class="search-bar">
             <label class="sr-only" for="dash-period">Rent period</label>
             <input type="month" id="dash-period" aria-label="Rent period" onchange="loadDashboard()">
-            <button class="btn btn-primary" onclick="loadDashboard()">Load period</button>
-          </div>
-          <div class="dashboard-actions" style="margin-bottom:.75rem">
-            <button class="btn" onclick="showPage('rent')">Open Rent &amp; Payments</button>
-            <button class="btn" onclick="showPage('fees')">Open Fees &amp; Reconciliation</button>
-            <button class="btn" onclick="showPage('leases')">Open Leases</button>
+            <button class="btn btn-primary" onclick="loadDashboard()">Refresh</button>
           </div>
           <div id="dash-msg" aria-live="polite"></div>
           <div id="dash-loading" class="loading">Loading dashboard…</div>
           <div id="dash-error" class="error-state" style="display:none"></div>
 
           <div id="dash-content" style="display:none">
-            <h3 class="section-title">Financial summary</h3>
-            <div class="summary-grid" id="dash-kpis"></div>
-            <div id="dash-quality"></div>
-
-            <h3 class="section-title">Month readiness</h3>
-            <div id="dash-readiness"></div>
+            <div class="summary-grid dashboard-summary" id="dash-kpis"></div>
 
             <div class="dashboard-section-head">
-              <h3 class="section-title">Operator action queue</h3>
+              <h3 class="section-title">Needs attention</h3>
               <span id="dash-exception-count" class="dash-count"></span>
             </div>
             <div id="dash-exceptions"></div>
-
-            <div class="dashboard-section-head">
-              <h3 class="section-title">Tenant balances</h3>
-              <button class="btn btn-sm" onclick="showPage('rent')">Payment workflow</button>
-            </div>
-            <div class="search-bar">
-              <label class="sr-only" for="dash-search">Search tenants</label>
-              <input type="text" id="dash-search" placeholder="Search tenant, ID, property or unit…" oninput="debounceSearch('dashboard')">
-              <label class="sr-only" for="dash-status-filter">Balance status</label>
-              <select id="dash-status-filter" onchange="renderDashboardTenants()">
-                <option value="all">All balance statuses</option>
-                <option value="owing">Owing money</option>
-                <option value="paid">Paid in full</option>
-                <option value="partial">Partial current rent</option>
-                <option value="unpaid">Unpaid current rent</option>
-                <option value="fees">Approved fees due</option>
-                <option value="prior">Prior debt</option>
-                <option value="unreconciled">Has unreconciled payment</option>
-                <option value="credit">Has credit</option>
-                <option value="no_charge">No charge this period</option>
-              </select>
-              <label class="filter-check" for="dash-active-only">
-                <input type="checkbox" id="dash-active-only" onchange="renderDashboardTenants()">
-                Active only
-              </label>
-            </div>
-            <div id="dash-tenant-count" class="dash-count"></div>
-            <div class="table-wrap" id="dash-tenant-wrap" style="display:none">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Tenant</th>
-                    <th>Status</th>
-                    <th>Rent charged</th>
-                    <th>Reconciled</th>
-                    <th>Current unpaid</th>
-                    <th>Approved fees</th>
-                    <th>Prior debt</th>
-                    <th>Unreconciled</th>
-                    <th>Credit</th>
-                    <th>Total due</th>
-                    <th>Actions</th>
-                  </tr>
-                </thead>
-                <tbody id="dash-tenant-body"></tbody>
-              </table>
-            </div>
-            <div id="dash-tenant-empty" class="empty-state" style="display:none">No tenants match this filter.</div>
-
-            <div class="dashboard-section-head">
-              <h3 class="section-title">Payment history</h3>
-              <button class="btn btn-sm" onclick="showPage('rent')">Open Rent &amp; Payments</button>
-            </div>
-            <div class="table-wrap" id="dash-payment-wrap" style="display:none">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Payment</th>
-                    <th>Tenant</th>
-                    <th>Received</th>
-                    <th>Amount</th>
-                    <th>Applied</th>
-                    <th>Unapplied</th>
-                    <th>Status</th>
-                    <th>Periods</th>
-                  </tr>
-                </thead>
-                <tbody id="dash-payment-body"></tbody>
-              </table>
-            </div>
-            <div id="dash-payment-empty" class="empty-state" style="display:none">No payments touch this period.</div>
-            <div id="dash-payment-note" class="dash-count"></div>
-
-            <div class="dashboard-section-head">
-              <h3 class="section-title">Active dispute holds</h3>
-              <button class="btn btn-sm" onclick="showPage('fees')">Open Fees &amp; Reconciliation</button>
-            </div>
-            <div id="dash-holds"></div>
-
-            <div class="dashboard-section-head">
-              <h3 class="section-title">Expiring leases (next 90 days)</h3>
-              <button class="btn btn-sm" onclick="showPage('leases')">Open Leases</button>
-            </div>
-            <div class="table-wrap" id="dash-expiring-wrap" style="display:none">
-              <table>
-                <thead>
-                  <tr><th>Lease</th><th>Tenant</th><th>End date</th><th>Days left</th><th>Renewal</th></tr>
-                </thead>
-                <tbody id="dash-expiring-body"></tbody>
-              </table>
-            </div>
-            <div id="dash-expiring-empty" class="empty-state" style="display:none">No active leases expire in the next 90 days.</div>
-
-            <h3 class="section-title">Latest scheduled job</h3>
-            <div id="dash-run"></div>
           </div>
         </div>
       </div>
@@ -705,83 +657,92 @@
       <div id="page-notifications" class="page">
         <div class="card">
           <div class="card-header">
-            <h2>Notifications</h2>
-            <span class="badge badge-warning">DRY RUN — NO MESSAGE SENT</span>
+            <div>
+              <h2>Reminders</h2>
+              <div class="scope-note">Preview who would receive a reminder and what the message says.</div>
+            </div>
+            <span class="badge badge-warning">PREVIEW ONLY — NOTHING IS SENT</span>
           </div>
-          <div class="scope-note">
-            Preview and record a dry run only. INC-06 has no send, retry, provider, trigger
-            or fee-posting control. Recording writes RunLog and AuditLog evidence only.
+
+          <h3 class="section-title">1. Choose a reminder</h3>
+          <div class="reminder-choice" role="radiogroup" aria-label="Reminder type">
+            <label class="reminder-option" for="nt-type-upcoming">
+              <input type="radio" name="nt-type" id="nt-type-upcoming" value="UPCOMING_RENT" checked onchange="selectNotificationType()">
+              <span><strong>Upcoming rent</strong><small>Next month's rent, a few days before the month ends.</small></span>
+            </label>
+            <label class="reminder-option" for="nt-type-overdue">
+              <input type="radio" name="nt-type" id="nt-type-overdue" value="OVERDUE_RENT" onchange="selectNotificationType()">
+              <span><strong>Overdue rent</strong><small>Rent still unpaid after the due date.</small></span>
+            </label>
+            <label class="reminder-option" for="nt-type-renewal">
+              <input type="radio" name="nt-type" id="nt-type-renewal" value="LEASE_RENEWAL" onchange="selectNotificationType()">
+              <span><strong>Lease renewal</strong><small>Two months before a lease ends.</small></span>
+            </label>
           </div>
-          <div class="search-bar">
-            <label class="sr-only" for="nt-date">Notification run date</label>
-            <input type="date" id="nt-date" aria-label="Notification run date" onchange="previewNotificationDryRun()">
-            <button class="btn btn-primary" id="nt-preview" onclick="previewNotificationDryRun()">Preview dry run</button>
-            <button class="btn" id="nt-record" onclick="recordNotificationDryRun()">Record dry run</button>
-          </div>
-          <div class="search-bar" role="group" aria-label="Workflow selection">
-            <label class="filter-check"><input type="checkbox" id="nt-type-upcoming" checked onchange="previewNotificationDryRun()"> Upcoming rent</label>
-            <label class="filter-check"><input type="checkbox" id="nt-type-overdue" checked onchange="previewNotificationDryRun()"> Overdue rent</label>
-            <label class="filter-check"><input type="checkbox" id="nt-type-renewal" checked onchange="previewNotificationDryRun()"> Lease renewal</label>
+          <label class="sr-only" for="nt-date">Notification run date</label>
+          <input type="date" id="nt-date" class="sr-only" aria-label="Notification run date" tabindex="-1">
+          <div id="nt-schedule-note" class="scope-note"></div>
+          <div class="search-bar" style="margin-top:.75rem">
+            <button class="btn btn-primary" id="nt-preview" onclick="previewNotificationDryRun()">Preview recipients</button>
           </div>
           <div id="nt-msg" aria-live="polite"></div>
-          <div id="nt-loading" class="loading" style="display:none">Previewing dry run…</div>
+          <div id="nt-loading" class="loading" style="display:none">Previewing…</div>
           <div id="nt-error" class="error-state" style="display:none"></div>
 
           <div id="nt-content" style="display:none">
+            <h3 class="section-title">2. Recipients and message</h3>
             <div class="summary-grid" id="nt-summary"></div>
             <div id="nt-readiness"></div>
 
             <div class="dashboard-section-head">
-              <h3 class="section-title">Decision preview</h3>
+              <h3 class="section-title">Who would receive it</h3>
               <span id="nt-count" class="dash-count"></span>
             </div>
-            <div class="search-bar">
-              <label class="sr-only" for="nt-filter-type">Workflow</label>
-              <select id="nt-filter-type" onchange="renderNotificationDecisions()">
-                <option value="all">All workflows</option>
-                <option value="UPCOMING_RENT">Upcoming rent</option>
-                <option value="OVERDUE_RENT">Overdue rent</option>
-                <option value="LEASE_RENEWAL">Lease renewal</option>
-              </select>
-              <label class="sr-only" for="nt-filter-channel">Channel</label>
-              <select id="nt-filter-channel" onchange="renderNotificationDecisions()">
-                <option value="all">All channels</option>
-                <option value="EMAIL">Email</option>
-                <option value="SMS">SMS</option>
-              </select>
-              <label class="sr-only" for="nt-filter-decision">Decision</label>
-              <select id="nt-filter-decision" onchange="renderNotificationDecisions()">
-                <option value="all">All decisions</option>
-                <option value="SEND_IN_DRY_RUN">Planned (dry run)</option>
-                <option value="SUPPRESS">Suppressed</option>
-                <option value="HOLD">Held</option>
-                <option value="ERROR">Error</option>
-              </select>
-              <label class="sr-only" for="nt-filter-reason">Reason code</label>
-              <input type="text" id="nt-filter-reason" placeholder="Filter by reason code…" oninput="renderNotificationDecisions()">
-            </div>
-            <div class="table-wrap" id="nt-decision-wrap" style="display:none">
-              <table>
+            <div class="table-wrap" id="nt-recipient-wrap" style="display:none">
+              <table class="recipient-table">
                 <thead>
                   <tr>
-                    <th>Workflow</th>
-                    <th>Tenant / lease</th>
-                    <th>Channel</th>
-                    <th>Decision</th>
-                    <th>Reason</th>
-                    <th>Amount</th>
-                    <th>Recipient</th>
-                    <th>Event key</th>
-                    <th>Details</th>
+                    <th>Tenant</th>
+                    <th>Channel / status</th>
+                    <th>Why</th>
                   </tr>
                 </thead>
-                <tbody id="nt-decision-body"></tbody>
+                <tbody id="nt-recipient-body"></tbody>
               </table>
             </div>
-            <div id="nt-empty" class="empty-state" style="display:none">No decisions match this filter.</div>
-            <div id="nt-detail"></div>
+            <div id="nt-empty" class="empty-state" style="display:none">No recipients to show.</div>
+
+            <h3 class="section-title">Message preview</h3>
+            <div class="search-bar">
+              <label class="sr-only" for="nt-message-select">Choose an eligible tenant</label>
+              <select id="nt-message-select" onchange="renderNotificationMessagePreview()"></select>
+            </div>
+            <div id="nt-message-preview"></div>
+
+            <h3 class="section-title">3. Review — no sending</h3>
+            <div id="nt-review-banner" class="success-msg"></div>
+            <div id="nt-review-note" class="scope-note" style="margin-top:.5rem">
+              This preview sends nothing and changes nothing: no email, SMS, late fee,
+              rent charge, tenant record, trigger, or month readiness. Email and SMS
+              delivery remain disabled unless the owner separately enables them.
+            </div>
+            <div id="nt-last-run" style="margin-top:.75rem"></div>
           </div>
         </div>
+
+        <details class="technical-panel" id="nt-technical">
+          <summary>Technical delivery status and owner tools</summary>
+          <div class="card" id="nt-owner-tools">
+            <div class="card-header"><h2>Owner evidence tools</h2></div>
+            <div class="scope-note">
+              Recording preview evidence writes RunLog and AuditLog only. It sends no
+              message and changes no financial row.
+            </div>
+            <div class="search-bar" style="margin-top:.75rem">
+              <button class="btn" id="nt-record" onclick="recordNotificationDryRun()">Record preview evidence</button>
+            </div>
+            <div id="nt-run-status" class="scope-note" style="margin-top:.5rem"></div>
+          </div>
 
         <div class="card" id="nt-email-card">
           <div class="card-header">
@@ -960,6 +921,7 @@
             <button class="btn" id="nt-poll-sms" onclick="pollSmsStatuses()">Poll provider statuses</button>
           </div>
         </div>
+        </details>
       </div>
 
       <!-- ======== System Page ======== -->
@@ -1289,7 +1251,6 @@
         // INC-05 dashboard state. The server response is authoritative; the
         // client only filters and formats it.
         dashboard: null,
-        dashboardTenants: [],
         dashboardPeriod: '',
         // INC-06 notification dry-run state.
         notifications: null,
@@ -1388,11 +1349,275 @@
         });
       }
 
-      function dashboardTile(label, value, cssClass) {
+      function dashboardTile(label, value, cssClass, subtext) {
         return '<div class="summary-tile ' + (cssClass || '') + '">' +
           '<div class="summary-label">' + escapeHtml(label) + '</div>' +
           '<div class="summary-value">' + escapeHtml(value) + '</div>' +
+          (subtext ? '<div class="summary-sub">' + escapeHtml(subtext) + '</div>' : '') +
           '</div>';
+      }
+
+      function formatDashboardMoney(cents) {
+        var value = parseInt(cents, 10) || 0;
+        var negative = value < 0;
+        value = Math.abs(value);
+        var dollars = Math.floor(value / 100);
+        var remainder = value % 100;
+        return (negative ? '-' : '') + '$' +
+          String(dollars).replace(/\B(?=(\d{3})+(?!\d))/g, ',') + '.' +
+          (remainder < 10 ? '0' : '') + remainder;
+      }
+
+      function formatDashboardDate(value) {
+        var match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value || ''));
+        if (!match) return value || '—';
+        var months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+          'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+        return months[parseInt(match[2], 10) - 1] + ' ' +
+          parseInt(match[3], 10) + ', ' + match[1];
+      }
+
+      function notificationTypeLabel(types) {
+        var labels = [];
+        (types || []).forEach(function (type) {
+          if (type === 'UPCOMING_RENT') labels.push('Upcoming rent');
+          else if (type === 'OVERDUE_RENT') labels.push('Overdue rent');
+          else if (type === 'LEASE_RENEWAL') labels.push('Lease renewal');
+          else labels.push(String(type));
+        });
+        return labels.join(' + ');
+      }
+
+      function dashboardDeliveryLabel() {
+        var health = state.health || {};
+        var emailOff = health.emailEnabled === false || health.deliveryMode === 'DISABLED';
+        var smsOff = health.smsEnabled === false || health.smsDeliveryMode === 'DISABLED';
+        if (emailOff && smsOff) return 'Email and SMS off';
+        return health.dryRun === true ? 'Preview only' : 'Delivery configured';
+      }
+
+      function dashboardReadinessLabel(readiness) {
+        var display = (readiness && (readiness.display_status || readiness.status)) || 'OPEN';
+        if (display === 'READY') return 'Month ready';
+        if (display === 'REVIEW REQUIRED') return 'Review needed';
+        return 'Not ready for reminders';
+      }
+
+      function dashboardActionLabel(page) {
+        if (page === 'rent') return 'Open rent';
+        if (page === 'fees') return 'Review fees';
+        if (page === 'leases') return 'Open leases';
+        if (page === 'tenants') return 'Open tenants';
+        if (page === 'notifications') return 'Review reminders';
+        return 'Open';
+      }
+
+      var DASHBOARD_ATTENTION_ORDER_ = { HIGH: 0, MEDIUM: 1, INFO: 2 };
+
+      function dashboardAttentionText(key, count, fallback) {
+        var plural = count === 1 ? '' : 's';
+        if (key === 'MISSING_RENT_CHARGE') {
+          return 'Monthly rent charges have not been generated for ' + count +
+            ' active lease' + plural + '.';
+        }
+        if (key === 'UNRECONCILED_PAYMENT') {
+          return count + ' payment' + plural + (count === 1 ? ' is' : ' are') +
+            ' not reconciled, so ' + (count === 1 ? 'it is' : 'they are') +
+            ' not counted as paid.';
+        }
+        if (key === 'PROPOSED_FEE') {
+          return count + ' late fee' + plural + ' waiting for your review.';
+        }
+        if (key === 'ACTIVE_HOLD') {
+          return count + ' dispute hold' + plural + ' suppressing reminders for affected tenants.';
+        }
+        if (key === 'MONTH_REVIEW_REQUIRED') {
+          return 'This month needs to be reviewed again before reminders can be sent.';
+        }
+        if (key === 'MONTH_NOT_READY') {
+          return 'This month is not ready for reminders yet.';
+        }
+        if (key === 'LEASE_EXPIRING') {
+          return count + ' lease' + plural + ' expiring within 60 days.';
+        }
+        if (key === 'NOTIFICATION_MISSED') {
+          return count + ' scheduled reminder date' + plural + ' without a recorded preview.';
+        }
+        if (key === 'NOTIFICATION_PREVIEW_DUE') {
+          return 'A reminder preview is due today.';
+        }
+        if (key === 'NOTIFICATION_PERIOD_BLOCKED') {
+          return 'The overdue reminder is blocked because this month is not ready.';
+        }
+        if (key === 'NOTIFICATION_DATA_CONFLICT') {
+          return count + ' reminder data conflict' + plural + ' need review.';
+        }
+        if (key === 'NOTIFICATION_TEMPLATE_MISSING') {
+          return count + ' approved reminder message' + plural + ' missing.';
+        }
+        if (key === 'NOTIFICATION_TEMPLATE_CONFLICT') {
+          return count + ' reminder message conflict' + plural + ' need review.';
+        }
+        if (count > 1) {
+          return count + ' item' + plural + ' need review' +
+            (fallback ? ': ' + fallback : '.');
+        }
+        return fallback || 'Some records need review in Fees & Reconciliation.';
+      }
+
+      function dashboardAttentionSort(items) {
+        items.sort(function (a, b) {
+          var aRank = DASHBOARD_ATTENTION_ORDER_[a.severity];
+          var bRank = DASHBOARD_ATTENTION_ORDER_[b.severity];
+          if (aRank !== bRank) return aRank - bRank;
+          if (a.text < b.text) return -1;
+          if (a.text > b.text) return 1;
+          return 0;
+        });
+        return items;
+      }
+
+      function groupDashboardAttention(exceptions, outstanding) {
+        var groups = {};
+        var order = [];
+        function add(key, severity, page, fallback) {
+          if (!groups[key]) {
+            groups[key] = {
+              key: key, severity: severity, page: page,
+              count: 0, fallback: fallback || '',
+            };
+            order.push(key);
+          }
+          groups[key].count++;
+          if (DASHBOARD_ATTENTION_ORDER_[severity] <
+              DASHBOARD_ATTENTION_ORDER_[groups[key].severity]) {
+            groups[key].severity = severity;
+          }
+          if (!groups[key].fallback && fallback) groups[key].fallback = fallback;
+        }
+
+        var result = [];
+        var o = outstanding || {};
+        var startingCount = parseInt(o.starting_balance_tenant_count, 10) || 0;
+        if (startingCount > 0) {
+          result.push({
+            key: 'STARTING_BALANCE', severity: 'INFO', page: 'rent',
+            text: startingCount + ' tenant' + (startingCount === 1 ? '' : 's') +
+              ' have outstanding starting balances (' +
+              formatDashboardMoney(o.starting_balance_cents) + ').',
+          });
+        }
+
+        (exceptions || []).forEach(function (item) {
+          var type = String(item.type || '');
+          if (type === 'MISSING_RENT_CHARGE') {
+            add(type, 'MEDIUM', 'rent', item.title);
+          } else if (type === 'UNRECONCILED_PAYMENT') {
+            add(type, 'HIGH', 'rent', item.title);
+          } else if (type === 'PROPOSED_FEE') {
+            add(type, 'MEDIUM', 'fees', item.title);
+          } else if (type === 'ACTIVE_HOLD') {
+            add(type, 'HIGH', 'fees', item.title);
+          } else if (type === 'MONTH_REVIEW_REQUIRED') {
+            add(type, 'HIGH', 'fees', item.title);
+          } else if (type === 'MONTH_NOT_READY') {
+            add(type, 'MEDIUM', 'fees', item.title);
+          } else if (type === 'LEASE_EXPIRING') {
+            add(type, 'INFO', 'leases', item.title);
+          } else if (type.indexOf('NOTIFICATION_') === 0) {
+            add(type, item.severity || 'INFO', 'notifications', item.title);
+          } else {
+            add(type || 'OTHER', item.severity || 'INFO',
+              item.action_page || 'dashboard', item.title);
+          }
+        });
+
+        order.forEach(function (key) {
+          var group = groups[key];
+          result.push({
+            key: group.key,
+            severity: group.severity,
+            page: group.page,
+            text: dashboardAttentionText(group.key, group.count, group.fallback),
+          });
+        });
+        return dashboardAttentionSort(result);
+      }
+
+      function renderDashboardSummaries(data) {
+        var k = data.kpis || {};
+        var o = data.outstanding || {};
+        var r = data.reminders || {};
+
+        var starting = parseInt(o.starting_balance_cents, 10) || 0;
+        var current = parseInt(o.current_period_cents, 10) || 0;
+        var prior = parseInt(o.prior_rent_fee_cents, 10) || 0;
+        var total = o.total_known_unpaid_cents !== undefined
+          ? (parseInt(o.total_known_unpaid_cents, 10) || 0)
+          : (parseInt(k.total_due_cents, 10) || 0);
+        var outstandingParts = [];
+        if (starting > 0) {
+          outstandingParts.push('Starting balances ' + formatDashboardMoney(starting));
+        }
+        outstandingParts.push('This month ' + formatDashboardMoney(current));
+        if (prior > 0) outstandingParts.push('Earlier rent ' + formatDashboardMoney(prior));
+
+        var html = '';
+        html += dashboardTile('Outstanding rent', formatDashboardMoney(total),
+          total > 0 ? 'alert' : 'good', outstandingParts.join(' · '));
+        html += dashboardTile('Active tenants', String(k.active_tenant_count || 0), '',
+          'of ' + (k.tenant_count || 0) + ' total');
+
+        var within60 = parseInt(k.expiring_lease_count_60, 10) || 0;
+        var within90 = parseInt(k.expiring_lease_count_90, 10) || 0;
+        html += dashboardTile('Leases expiring', String(within90),
+          within90 > 0 ? 'pending' : 'good',
+          'Within 90 days' + (within60 > 0 ? ' · ' + within60 + ' within 60 days' : ''));
+
+        var reminderValue = r.next_date ? formatDashboardDate(r.next_date) : 'None soon';
+        var reminderSub = r.next_date
+          ? notificationTypeLabel(r.notice_types) + ' · ' +
+            (r.evidence_status === 'RECORDED' ? 'Preview recorded' : 'Not previewed yet')
+          : 'No scheduled reminder in the next 12 months';
+        reminderSub += ' · ' + dashboardDeliveryLabel();
+        html += dashboardTile('Next reminder', reminderValue,
+          r.next_date ? 'pending' : 'good', reminderSub);
+
+        document.getElementById('dash-kpis').innerHTML = html;
+      }
+
+      function renderDashboardAttention(data) {
+        var target = document.getElementById('dash-exceptions');
+        var attention = groupDashboardAttention(
+          data.exceptions || [], data.outstanding || {}
+        );
+        var warnings = data.data_quality_warnings || [];
+        if (warnings.length > 0) {
+          attention.push({
+            key: 'DATA_QUALITY', severity: 'MEDIUM', page: 'fees',
+            text: warnings.length + ' data check' + (warnings.length === 1 ? '' : 's') +
+              ' need review in Fees & Reconciliation.',
+          });
+          dashboardAttentionSort(attention);
+        }
+
+        document.getElementById('dash-exception-count').textContent = attention.length > 0
+          ? attention.length + ' item(s) need attention'
+          : 'Nothing needs attention';
+        if (attention.length === 0) {
+          target.innerHTML = '<div class="success-msg">Nothing needs your attention right now.</div>';
+          return;
+        }
+        var html = '<div class="exception-list">';
+        attention.forEach(function (item) {
+          html += '<div class="exception-item severity-' + escapeHtml(item.severity) + '">' +
+            '<div class="exception-title">' + escapeHtml(item.text) + '</div>' +
+            '<button class="btn btn-sm" onclick="navigateDashboard(\'' +
+              escapeHtml(item.page) + '\', \'' + escapeHtml(data.period || '') + '\')">' +
+              escapeHtml(dashboardActionLabel(item.page)) + '</button>' +
+            '</div>';
+        });
+        target.innerHTML = html + '</div>';
       }
 
       function renderDashboard(data) {
@@ -1400,398 +1625,19 @@
         document.getElementById('dash-content').style.display = 'block';
 
         var readiness = data.readiness || {};
-        var badge = document.getElementById('dash-readiness-badge');
         var displayStatus = readiness.display_status || readiness.status || 'OPEN';
         var reviewRequired = readiness.review_required === true ||
           displayStatus === 'REVIEW REQUIRED';
-        var badgeClass = displayStatus === 'READY'
+        var badge = document.getElementById('dash-readiness-badge');
+        badge.className = 'badge ' + (displayStatus === 'READY'
           ? 'badge-active'
-          : (reviewRequired ? 'badge-warning' : 'badge-status');
-        badge.className = 'badge ' + badgeClass;
-        badge.textContent = displayStatus +
+          : (reviewRequired ? 'badge-warning' : 'badge-status'));
+        badge.textContent = dashboardReadinessLabel(readiness);
+        badge.title = displayStatus +
           (readiness.revision ? ' · revision ' + readiness.revision : '');
 
-        state.dashboardTenants = data.tenants || [];
-        renderDashboardKpis(data);
-        renderDashboardQuality(data.data_quality_warnings || []);
-        renderDashboardReadiness(readiness, data.period);
-        renderDashboardExceptions(data.exceptions || [], data.period);
-        renderDashboardTenants();
-        renderDashboardPayments(data);
-        renderDashboardHolds(data.holds || [], data.period);
-        renderDashboardExpiring(data.expiring_leases || {});
-        renderDashboardRun(data.latest_run || null);
-      }
-
-      function renderDashboardKpis(data) {
-        var k = data.kpis || {};
-        var summary = data.summary || {};
-        var html = '';
-        html += dashboardTile('Rent charged', formatMoney(k.rent_charged_cents));
-        html += dashboardTile('Reconciled payments applied',
-          formatMoney(k.reconciled_payments_applied_cents), 'good');
-        html += dashboardTile('Current unpaid rent', formatMoney(k.current_unpaid_rent_cents),
-          k.current_unpaid_rent_cents > 0 ? 'alert' : 'good');
-        html += dashboardTile('Approved unpaid fees', formatMoney(k.approved_unpaid_fee_cents),
-          k.approved_unpaid_fee_cents > 0 ? 'alert' : '');
-        html += dashboardTile('Prior-period debt', formatMoney(k.prior_balance_cents),
-          k.prior_balance_cents > 0 ? 'alert' : '');
-        html += dashboardTile('Unapplied credit', formatMoney(k.unapplied_credit_cents), 'credit');
-        html += dashboardTile('Total due', formatMoney(k.total_due_cents),
-          k.total_due_cents > 0 ? 'alert' : 'good');
-        html += dashboardTile('Net due after credit',
-          formatMoney(k.net_due_after_credit_cents));
-        html += dashboardTile('Unreconciled',
-          (k.unreconciled_payment_count || 0) + ' · ' + formatMoney(k.unreconciled_payment_cents),
-          k.unreconciled_payment_count > 0 ? 'pending' : '');
-        html += dashboardTile('Proposed fees',
-          (k.proposed_fee_count || 0) + ' · ' + formatMoney(k.proposed_fee_cents),
-          k.proposed_fee_count > 0 ? 'pending' : '');
-        html += dashboardTile('Posted fees',
-          (k.posted_fee_count || 0) + ' · ' + formatMoney(k.posted_fee_cents));
-        html += dashboardTile('Tenants with balances',
-          (k.tenants_with_balance_count || 0) + ' of ' + (k.tenant_count || 0),
-          k.tenants_with_balance_count > 0 ? 'pending' : 'good');
-        html += dashboardTile('Active tenants', String(k.active_tenant_count || 0));
-        html += dashboardTile('Active holds', String(k.active_hold_count || 0),
-          k.active_hold_count > 0 ? 'alert' : 'good');
-        html += dashboardTile('Expiring leases',
-          (k.expiring_lease_count_60 || 0) + ' ≤60 days · ' +
-          (k.expiring_lease_count_90 || 0) + ' ≤90 days',
-          k.expiring_lease_count_60 > 0 ? 'pending' : '');
-        var readinessDisplay = k.readiness_status || 'OPEN';
-        var readinessReview = k.readiness_review_required === true ||
-          readinessDisplay === 'REVIEW REQUIRED';
-        html += dashboardTile('Month readiness',
-          readinessDisplay + (k.readiness_revision ? ' · rev ' + k.readiness_revision : ''),
-          readinessReview ? 'pending' : (readinessDisplay === 'READY' ? 'good' : 'pending'));
-        document.getElementById('dash-kpis').innerHTML = html;
-        document.getElementById('dash-exception-count').textContent =
-          (summary.exception_count || 0) + ' item(s) need review';
-      }
-
-      function renderDashboardQuality(warnings) {
-        var target = document.getElementById('dash-quality');
-        if (!warnings || warnings.length === 0) { target.innerHTML = ''; return; }
-        var html = '<div class="warn-text"><strong>Data-quality warnings</strong><ul>';
-        for (var i = 0; i < warnings.length; i++) {
-          html += '<li>' + escapeHtml(warnings[i]) + '</li>';
-        }
-        target.innerHTML = html + '</ul></div>';
-      }
-
-      function readinessTenantLabels(tenants) {
-        return (tenants || []).map(function (tenant) {
-          return tenant.tenant_id + (tenant.tenant_name ? ' (' + tenant.tenant_name + ')' : '');
-        }).join(', ');
-      }
-
-      function renderDashboardReadiness(readiness, period) {
-        var target = document.getElementById('dash-readiness');
-        var displayStatus = readiness.display_status || readiness.status || 'OPEN';
-        var storedStatus = readiness.stored_status || readiness.status || 'OPEN';
-        var reviewRequired = readiness.review_required === true ||
-          displayStatus === 'REVIEW REQUIRED';
-        var badgeClass = displayStatus === 'READY'
-          ? 'badge-active'
-          : (reviewRequired ? 'badge-warning' : 'badge-status');
-        var html = '<div class="detail-grid">' +
-          '<div class="detail-item"><div class="detail-label">Operational status</div><div class="detail-value">' +
-            '<span class="badge ' + badgeClass + '">' + escapeHtml(displayStatus) + '</span></div></div>' +
-          '<div class="detail-item"><div class="detail-label">Stored reconciliation</div><div class="detail-value">' +
-            '<span class="badge badge-status">' + escapeHtml(storedStatus) + '</span></div></div>' +
-          '<div class="detail-item"><div class="detail-label">Ready</div><div class="detail-value">' +
-            (readiness.ready ? 'Yes' : 'No') + '</div></div>' +
-          '<div class="detail-item"><div class="detail-label">Ledger revision</div><div class="detail-value">' +
-            escapeHtml(String(readiness.revision || 0)) + '</div></div>' +
-          '<div class="detail-item"><div class="detail-label">Marked ready</div><div class="detail-value">' +
-            escapeHtml(readiness.marked_ready_at_display || '—') + '</div></div>' +
-          '</div>';
-
-        if (reviewRequired) {
-          html += '<div class="warn-text"><strong>Review required.</strong> ' +
-            'The stored reconciliation status is READY, but current blockers invalidate ' +
-            'its operational readiness. The stored reconciliation record has not been changed.</div>';
-        }
-
-        if (readiness.blockers && readiness.blockers.length > 0) {
-          html += '<div class="error-state"><strong>' +
-            (reviewRequired ? 'Current blockers invalidating READY'
-              : 'Blockers preventing READY') + '</strong><ul>';
-          for (var b = 0; b < readiness.blockers.length; b++) {
-            var blocker = readiness.blockers[b];
-            var tenants = readinessTenantLabels(blocker.affected_tenants);
-            html += '<li>' + escapeHtml(blocker.detail) +
-              (tenants ? '<div class="warn-text">Affected tenants: ' +
-                escapeHtml(tenants) + '</div>' : '') +
-              '</li>';
-          }
-          html += '</ul></div>';
-        } else {
-          html += '<div class="success-msg">No readiness blockers. ' + escapeHtml(period) +
-            ' can be marked READY after the normal review.</div>';
-        }
-        if (readiness.excluded_accounts && readiness.excluded_accounts.length > 0) {
-          html += '<div class="warn-text">Excluded accounts: ' +
-            readiness.excluded_accounts.map(function (account) {
-              return escapeHtml(account.tenant_id) + ' (' + escapeHtml(account.reason) + ')';
-            }).join('; ') + '</div>';
-        }
-        target.innerHTML = html;
-      }
-
-      function dashboardActionLabel(page) {
-        if (page === 'rent') return 'Open Rent & Payments';
-        if (page === 'fees') return 'Review in Fees';
-        if (page === 'leases') return 'Open Leases';
-        if (page === 'tenants') return 'Open Tenants';
-        return 'Open';
-      }
-
-      function renderDashboardExceptions(exceptions, period) {
-        var target = document.getElementById('dash-exceptions');
-        if (!exceptions || exceptions.length === 0) {
-          target.innerHTML = '<div class="success-msg">No exceptions for ' +
-            escapeHtml(period) + '.</div>';
-          return;
-        }
-        var html = '<div class="exception-list">';
-        for (var i = 0; i < exceptions.length; i++) {
-          var item = exceptions[i];
-          var actionPage = item.action_page || 'dashboard';
-          html += '<div class="exception-item severity-' + escapeHtml(item.severity || 'INFO') + '">' +
-            '<div><div class="exception-title">' + escapeHtml(item.title) + '</div>' +
-            '<div class="exception-detail">' + escapeHtml(item.detail) + '</div></div>' +
-            '<button class="btn btn-sm" onclick="navigateDashboard(\'' +
-              escapeHtml(actionPage) + '\', \'' + escapeHtml(period) + '\')">' +
-              escapeHtml(dashboardActionLabel(actionPage)) + '</button>' +
-            '</div>';
-        }
-        target.innerHTML = html + '</div>';
-      }
-
-      function dashboardPaymentStatusClass(status) {
-        if (status === 'PAID') return 'badge-active';
-        if (status === 'UNPAID') return 'badge-inactive';
-        return 'badge-status';
-      }
-
-      function dashboardBalanceStatusClass(status) {
-        if (status === 'PAID') return 'badge-active';
-        if (status === 'CREDIT') return 'badge-active';
-        return 'badge-status';
-      }
-
-      function dashboardMatchesSearch(row, term) {
-        if (!term) return true;
-        var haystack = [
-          row.name, row.tenant_id, row.property, row.unit,
-        ].join(' ').toLowerCase();
-        return haystack.indexOf(term) !== -1;
-      }
-
-      function dashboardMatchesStatus(row, status) {
-        if (status === 'all') return true;
-        if (status === 'owing') return row.total_due_cents > 0;
-        if (status === 'paid') return row.total_due_cents === 0 && row.payment_status === 'PAID';
-        if (status === 'partial') return row.payment_status === 'PARTIAL';
-        if (status === 'unpaid') return row.payment_status === 'UNPAID';
-        if (status === 'fees') return row.approved_fee_cents > 0;
-        if (status === 'prior') return row.prior_balance_cents > 0;
-        if (status === 'unreconciled') return row.unreconciled_payment_cents > 0;
-        if (status === 'credit') return row.unapplied_credit_cents > 0;
-        if (status === 'no_charge') return row.payment_status === 'NO_CHARGE';
-        return true;
-      }
-
-      function renderDashboardTenants() {
-        var term = (document.getElementById('dash-search').value || '').trim().toLowerCase();
-        var status = document.getElementById('dash-status-filter').value || 'all';
-        var activeOnly = document.getElementById('dash-active-only').checked === true;
-        var all = state.dashboardTenants || [];
-        var rows = [];
-        for (var i = 0; i < all.length; i++) {
-          var row = all[i];
-          if (activeOnly && !row.active) continue;
-          if (!dashboardMatchesSearch(row, term)) continue;
-          if (!dashboardMatchesStatus(row, status)) continue;
-          rows.push(row);
-        }
-
-        document.getElementById('dash-tenant-count').textContent =
-          'Showing ' + rows.length + ' of ' + all.length + ' tenants';
-        var tbody = document.getElementById('dash-tenant-body');
-        tbody.innerHTML = '';
-        if (rows.length === 0) {
-          document.getElementById('dash-tenant-wrap').style.display = 'none';
-          document.getElementById('dash-tenant-empty').style.display = 'block';
-          return;
-        }
-        document.getElementById('dash-tenant-empty').style.display = 'none';
-        document.getElementById('dash-tenant-wrap').style.display = 'block';
-
-        for (var r = 0; r < rows.length; r++) {
-          var item = rows[r];
-          var tr = document.createElement('tr');
-          var inactive = item.active ? '' : ' <span class="badge badge-inactive">Inactive</span>';
-          var statusBadges = '<span class="badge ' +
-            dashboardPaymentStatusClass(item.payment_status) + '">' +
-            escapeHtml(item.payment_status || '—') + '</span> ' +
-            '<span class="badge ' + dashboardBalanceStatusClass(item.balance_status) + '">' +
-            escapeHtml(item.balance_status || '—') + '</span>';
-          tr.innerHTML =
-            '<td>' + escapeHtml(item.name || '') + inactive +
-              '<br><small>' + escapeHtml(item.tenant_id || '') +
-              (item.property ? ' · ' + escapeHtml(item.property) : '') +
-              (item.unit ? ' · ' + escapeHtml(item.unit) : '') + '</small></td>' +
-            '<td><span class="stacked-badges">' + statusBadges + '</span></td>' +
-            '<td class="money">' + escapeHtml(formatMoney(item.current_rent_charged_cents)) + '</td>' +
-            '<td class="money">' + escapeHtml(formatMoney(item.rent_reconciled_cents)) + '</td>' +
-            '<td class="money">' + escapeHtml(formatMoney(item.current_rent_unpaid_cents)) + '</td>' +
-            '<td class="money">' + escapeHtml(formatMoney(item.approved_fee_cents)) + '</td>' +
-            '<td class="money">' + escapeHtml(formatMoney(item.prior_balance_cents)) + '</td>' +
-            '<td class="money">' + escapeHtml(formatMoney(item.unreconciled_payment_cents)) + '</td>' +
-            '<td class="money">' + escapeHtml(formatMoney(item.unapplied_credit_cents)) + '</td>' +
-            '<td class="money"><strong>' + escapeHtml(formatMoney(item.total_due_cents)) + '</strong></td>' +
-            '<td><button class="btn btn-sm" onclick="showTenantAccountRow(\'' +
-              escapeHtml(item.tenant_id) + '\')">View</button> ' +
-              '<button class="btn btn-sm" onclick="openPaymentForTenant(\'' +
-              escapeHtml(item.tenant_id) + '\')">Pay</button></td>';
-          tbody.appendChild(tr);
-        }
-      }
-
-      function renderDashboardPayments(data) {
-        var payments = data.payments || [];
-        var body = document.getElementById('dash-payment-body');
-        body.innerHTML = '';
-        var note = document.getElementById('dash-payment-note');
-        if (payments.length === 0) {
-          document.getElementById('dash-payment-wrap').style.display = 'none';
-          document.getElementById('dash-payment-empty').style.display = 'block';
-          note.textContent = '';
-          return;
-        }
-        document.getElementById('dash-payment-empty').style.display = 'none';
-        document.getElementById('dash-payment-wrap').style.display = 'block';
-        var total = data.payment_history_total_count || payments.length;
-        note.textContent = total > payments.length
-          ? 'Showing the latest ' + payments.length + ' of ' + total + ' payments touching this period.'
-          : '';
-
-        for (var i = 0; i < payments.length; i++) {
-          var payment = payments[i];
-          var statusClass = payment.status === 'RECONCILED' ? 'badge-active'
-            : (payment.status === 'REVERSED' ? 'badge-inactive' : 'badge-status');
-          var tr = document.createElement('tr');
-          tr.innerHTML =
-            '<td><small>' + escapeHtml(payment.payment_id) + '</small><br>' +
-              escapeHtml(payment.reference || '') + '</td>' +
-            '<td>' + escapeHtml(payment.tenant_name || payment.tenant_id) + '</td>' +
-            '<td>' + escapeHtml(payment.received_date || '') + '</td>' +
-            '<td class="money">' + escapeHtml(formatMoney(payment.amount_cents)) + '</td>' +
-            '<td class="money">' + escapeHtml(formatMoney(payment.allocated_cents)) + '</td>' +
-            '<td class="money">' + escapeHtml(formatMoney(payment.unapplied_cents)) + '</td>' +
-            '<td><span class="badge ' + statusClass + '">' + escapeHtml(payment.status) + '</span></td>' +
-            '<td><small>' + escapeHtml((payment.periods || []).join(', ')) + '</small></td>';
-          body.appendChild(tr);
-        }
-      }
-
-      function renderDashboardHolds(holds, period) {
-        var target = document.getElementById('dash-holds');
-        if (!holds || holds.length === 0) {
-          target.innerHTML = '<div class="success-msg">No active dispute holds cover ' +
-            escapeHtml(period) + '.</div>';
-          return;
-        }
-        var html = '<div class="table-wrap"><table><thead><tr>' +
-          '<th>Hold</th><th>Tenant</th><th>Scope</th><th>Reason</th><th>Action</th>' +
-          '</tr></thead><tbody>';
-        for (var i = 0; i < holds.length; i++) {
-          var hold = holds[i];
-          var scope = escapeHtml(hold.rent_period_or_lease_id || '');
-          if (hold.scope_kind) {
-            scope += ' <span class="scope-note">' + escapeHtml(hold.scope_kind.toLowerCase()) + '</span>';
-          }
-          if (hold.scope_warning) {
-            scope += ' <span class="badge badge-inactive">unrecognized</span>';
-          }
-          html += '<tr><td><small>' + escapeHtml(hold.hold_id) + '</small></td>' +
-            '<td>' + escapeHtml(hold.tenant_name || hold.tenant_id) + '</td>' +
-            '<td>' + scope + '</td>' +
-            '<td><small>' + escapeHtml(hold.reason || '') + '</small></td>' +
-            '<td><button class="btn btn-sm" onclick="navigateDashboard(\'fees\', \'' +
-              escapeHtml(period) + '\')">Review</button></td></tr>';
-        }
-        target.innerHTML = html + '</tbody></table></div>';
-      }
-
-      function renderDashboardExpiring(expiring) {
-        var leases = expiring.leases || [];
-        var body = document.getElementById('dash-expiring-body');
-        body.innerHTML = '';
-        if (leases.length === 0) {
-          document.getElementById('dash-expiring-wrap').style.display = 'none';
-          document.getElementById('dash-expiring-empty').style.display = 'block';
-          return;
-        }
-        document.getElementById('dash-expiring-empty').style.display = 'none';
-        document.getElementById('dash-expiring-wrap').style.display = 'block';
-        for (var i = 0; i < leases.length; i++) {
-          var lease = leases[i];
-          var windowBadge = lease.within_60_days
-            ? '<span class="badge badge-status">≤60 days</span>'
-            : '<span class="badge badge-status">≤90 days</span>';
-          var tr = document.createElement('tr');
-          tr.innerHTML =
-            '<td><small>' + escapeHtml(lease.lease_id) + '</small></td>' +
-            '<td>' + escapeHtml(lease.tenant_name || lease.tenant_id) +
-              (lease.unit ? '<br><small>' + escapeHtml(lease.unit) + '</small>' : '') + '</td>' +
-            '<td>' + escapeHtml(lease.end_date) + '</td>' +
-            '<td>' + escapeHtml(String(lease.days_remaining)) + ' ' + windowBadge + '</td>' +
-            '<td>' + escapeHtml(lease.renewal_status || '—') + '</td>';
-          body.appendChild(tr);
-        }
-      }
-
-      function renderDashboardRun(run) {
-        var target = document.getElementById('dash-run');
-        if (!run) {
-          target.innerHTML = '<div class="empty-state">No scheduled job runs recorded. ' +
-            'Scheduling and notification sending are delivered in INC-06.</div>';
-          return;
-        }
-        var statusClass = run.status === 'DRY_RUN_COMPLETE' ? 'badge-active'
-          : (run.status === 'COMPLETED_TEST' ? 'badge-active'
-            : (run.status === 'DRY_RUN_FAILED' ? 'badge-warning' : 'badge-status'));
-        var html = '<div class="detail-grid">' +
-          '<div class="detail-item"><div class="detail-label">Run</div><div class="detail-value">' +
-            escapeHtml(run.run_id) + '</div></div>' +
-          '<div class="detail-item"><div class="detail-label">Job</div><div class="detail-value">' +
-            escapeHtml(run.job_name) + '</div></div>' +
-          '<div class="detail-item"><div class="detail-label">Mode</div><div class="detail-value">' +
-            '<span class="badge ' + (run.mode === 'DRY_RUN' ? 'badge-warning' : 'badge-status') + '">' +
-            escapeHtml(run.mode || 'HISTORICAL_TEST') + '</span></div></div>' +
-          '<div class="detail-item"><div class="detail-label">Scheduled for</div><div class="detail-value">' +
-            escapeHtml(run.scheduled_for) + '</div></div>' +
-          '<div class="detail-item"><div class="detail-label">Status</div><div class="detail-value">' +
-            '<span class="badge ' + statusClass + '">' + escapeHtml(run.status) + '</span></div></div>' +
-          '<div class="detail-item"><div class="detail-label">Eligible / sent / held / failed</div><div class="detail-value">' +
-            escapeHtml(run.eligible_count + ' / ' + run.sent_count + ' / ' +
-              run.held_count + ' / ' + run.failed_count) + '</div></div>' +
-          '<div class="detail-item"><div class="detail-label">Started</div><div class="detail-value">' +
-            escapeHtml(run.started_at || '—') + '</div></div>' +
-          '</div>';
-        if (run.error_summary) {
-          html += '<div class="warn-text" style="margin-top:.5rem">' +
-            escapeHtml(run.error_summary) + '</div>';
-        }
-        html += '<div class="scope-note" style="margin-top:.5rem">Scheduler not installed; ' +
-          (run.mode === 'DRY_RUN'
-            ? 'this dry run wrote RunLog/AuditLog evidence and no message was sent.'
-            : 'this is the latest recorded run only.') + '</div>';
-        target.innerHTML = html;
+        renderDashboardSummaries(data);
+        renderDashboardAttention(data);
       }
 
       function navigateDashboard(actionPage, period) {
@@ -1811,11 +1657,6 @@
         } else {
           showPage('dashboard');
         }
-      }
-
-      function openPaymentForTenant(tenantId) {
-        showPage('rent');
-        openPaymentForm(null, tenantId);
       }
 
       // ============================================================
@@ -3774,20 +3615,51 @@
       }
 
       // ============================================================
-      // Notifications (INC-06 dry run)
+      // Notifications (INC-06 dry run; simplified preview flow)
       // ============================================================
+      function notificationSelectedType() {
+        if (document.getElementById('nt-type-overdue').checked) return 'OVERDUE_RENT';
+        if (document.getElementById('nt-type-renewal').checked) return 'LEASE_RENEWAL';
+        return 'UPCOMING_RENT';
+      }
+
       function notificationSelectedTypes() {
-        var types = [];
-        if (document.getElementById('nt-type-upcoming').checked) types.push('UPCOMING_RENT');
-        if (document.getElementById('nt-type-overdue').checked) types.push('OVERDUE_RENT');
-        if (document.getElementById('nt-type-renewal').checked) types.push('LEASE_RENEWAL');
-        return types;
+        return [notificationSelectedType()];
+      }
+
+      function notificationTypeForLabel(type) {
+        if (type === 'UPCOMING_RENT') return 'Upcoming rent';
+        if (type === 'OVERDUE_RENT') return 'Overdue rent';
+        if (type === 'LEASE_RENEWAL') return 'Lease renewal';
+        return String(type || 'Reminder');
       }
 
       function notificationDateValue() {
         var input = document.getElementById('nt-date');
         if (!input.value) input.value = state.notificationDate || '';
         return input.value;
+      }
+
+      function notificationScheduleDate(type) {
+        var schedule = state.notificationSchedule || {};
+        var dates = schedule.next_dates || {};
+        return dates[type] || '';
+      }
+
+      function selectNotificationType() {
+        var type = notificationSelectedType();
+        var date = notificationScheduleDate(type);
+        document.getElementById('nt-date').value = date;
+        var note = document.getElementById('nt-schedule-note');
+        if (date) {
+          note.textContent = notificationTypeForLabel(type) + ' is scheduled for ' +
+            formatDashboardDate(date) + '. The preview uses that date.';
+        } else {
+          note.textContent = 'No ' + notificationTypeForLabel(type).toLowerCase() +
+            ' date is scheduled in the next 12 months.';
+        }
+        var button = document.getElementById('nt-preview');
+        if (button) button.disabled = !date;
       }
 
       function showNotificationError(message) {
@@ -3801,23 +3673,30 @@
         serverCall('getNotificationScheduleStatus', [], {
           success: function (result) {
             if (!result || !result.success) {
-              showNotificationError('Notification schedule unavailable: ' +
+              showNotificationError('Reminder schedule unavailable: ' +
                 ((result && result.errors) || []).join(' '));
               return;
             }
+            state.notificationSchedule = result;
             state.notificationDate = result.today || state.notificationDate;
-            var input = document.getElementById('nt-date');
-            if (!input.value && state.notificationDate) input.value = state.notificationDate;
-            var msg = 'Scheduler not installed; dry run only. Property time zone: ' +
+            selectNotificationType();
+            var msg = 'Preview dates follow the reminder schedule. Property time zone: ' +
               escapeHtml(result.property_time_zone || '—') + '.';
             if ((result.missed || []).length > 0) {
-              msg += ' ' + result.missed.length + ' missed schedule date(s) reported; nothing is backfilled.';
+              msg += ' ' + result.missed.length +
+                ' missed schedule date(s) reported; nothing is backfilled.';
             }
             document.getElementById('nt-msg').innerHTML =
               '<div class="scope-note">' + msg + '</div>';
+            var run = result.latest_run;
+            document.getElementById('nt-run-status').textContent = run
+              ? 'Last recorded run: ' + (run.job_name || '—') + ' on ' +
+                formatDashboardDate(run.scheduled_for || '') + ' · ' +
+                (run.status || '—')
+              : 'No recorded reminder run yet.';
           },
           failure: function (err) {
-            showNotificationError('Error loading notification status: ' + err);
+            showNotificationError('Error loading reminder status: ' + err);
           },
         });
       }
@@ -3829,7 +3708,7 @@
       function previewNotificationDryRun() {
         var date = notificationDateValue();
         if (!date) {
-          showNotificationError('Choose a notification run date.');
+          showNotificationError('No scheduled date is available for this reminder.');
           return;
         }
         document.getElementById('nt-loading').style.display = 'block';
@@ -3841,7 +3720,7 @@
           },
           failure: function (err) {
             document.getElementById('nt-loading').style.display = 'none';
-            showNotificationError('Error previewing notifications: ' + err);
+            showNotificationError('Error previewing reminders: ' + err);
           },
         });
       }
@@ -3849,7 +3728,7 @@
       function recordNotificationDryRun() {
         var date = notificationDateValue();
         if (!date) {
-          showNotificationError('Choose a notification run date.');
+          showNotificationError('No scheduled date is available for this reminder.');
           return;
         }
         document.getElementById('nt-loading').style.display = 'block';
@@ -3861,159 +3740,241 @@
           },
           failure: function (err) {
             document.getElementById('nt-loading').style.display = 'none';
-            showNotificationError('Error recording the dry run: ' + err);
+            showNotificationError('Error recording preview evidence: ' + err);
           },
         });
       }
 
-      function notificationDecisionClass(decision) {
-        if (decision === 'SEND_IN_DRY_RUN') return 'badge-active';
-        if (decision === 'HOLD') return 'badge-warning';
-        if (decision === 'ERROR') return 'badge-inactive';
+      function notificationStatusLabel(decision) {
+        if (decision.decision === 'SEND_IN_DRY_RUN') return 'Ready';
+        if (decision.decision === 'HOLD') return 'Held';
+        if (decision.decision === 'ERROR') return 'Error';
+        return 'Excluded';
+      }
+
+      function notificationStatusClass(decision) {
+        if (decision.decision === 'SEND_IN_DRY_RUN') return 'badge-active';
+        if (decision.decision === 'HOLD') return 'badge-warning';
+        if (decision.decision === 'ERROR') return 'badge-inactive';
         return 'badge-status';
+      }
+
+      function notificationPlainReason(decision) {
+        var code = String(decision.reason_code || '');
+        var detail = String(decision.reason_detail || '');
+        if (code === 'ELIGIBLE') return 'Eligible';
+        if (code === 'SMS_NO_CONSENT_OPTOUT_OR_NUMBER') {
+          if (/opted out/i.test(detail)) return 'Tenant opted out';
+          if (/missing/i.test(detail)) return 'Missing contact information';
+          if (/invalid/i.test(detail)) return 'Contact information is invalid';
+          return 'SMS permission not confirmed';
+        }
+        if (code === 'EMAIL_UNAVAILABLE_OR_DISABLED') {
+          if (/turned off/i.test(detail)) return 'Email reminders are off for this tenant';
+          if (/invalid/i.test(detail)) return 'Email address is invalid';
+          if (/missing/i.test(detail)) return 'Missing contact information';
+          return 'Email is not available';
+        }
+        if (code === 'PAID_CURRENT_RENT' || code === 'NO_OUTSTANDING_BALANCE') {
+          return 'No outstanding balance';
+        }
+        if (code === 'FEE_ONLY_DISABLED') return 'Fee-only reminders are turned off';
+        if (code === 'NO_CURRENT_RENT_CHARGE') return 'No current rent charge';
+        if (code === 'NO_NEXT_RENT_CHARGE') return 'No upcoming rent charge';
+        if (code === 'TENANT_HOLD') return 'Reminders suppressed by a dispute hold';
+        if (code === 'PERIOD_NOT_READY' || code === 'PERIOD_REVIEW_REQUIRED') {
+          return 'This month is not ready for overdue reminders';
+        }
+        if (code === 'STALE_READINESS') return 'This month changed after it was marked ready';
+        if (code === 'INACTIVE') return 'Tenant is inactive';
+        if (code === 'NO_ELIGIBLE_LEASE') return 'No active lease';
+        if (code === 'CONFLICTING_ACTIVE_LEASE') return 'More than one active lease';
+        if (code === 'DUPLICATE_RENT_CHARGE') return 'Duplicate rent charge';
+        if (code === 'ALREADY_SUBMITTED' || code === 'DUPLICATE_SENDLOG_KEY') {
+          return 'A reminder was already recorded';
+        }
+        if (code === 'CORRECTED_END_DATE_OWNER_REVIEW') {
+          return 'Lease end date changed; owner review needed';
+        }
+        if (code === 'NOT_RENEWAL_DATE') return 'Not a renewal reminder date';
+        if (code === 'RENEWAL_CLOSED') return 'Renewal is already closed';
+        if (code === 'INVALID_LEASE_END_DATE') return 'Lease end date is invalid';
+        if (code.indexOf('TEMPLATE_') === 0) return 'Approved message template is unavailable';
+        return code ? code.replace(/_/g, ' ').toLowerCase() : 'Not eligible';
+      }
+
+      function notificationExcludedTenantCount(decisions, type) {
+        var entities = {};
+        (decisions || []).forEach(function (decision) {
+          var key = type === 'LEASE_RENEWAL'
+            ? String(decision.lease_id || '') : String(decision.tenant_id || '');
+          if (!entities[key]) entities[key] = { sendable: false };
+          if (decision.decision === 'SEND_IN_DRY_RUN') entities[key].sendable = true;
+        });
+        var excluded = 0;
+        Object.keys(entities).forEach(function (key) {
+          if (!entities[key].sendable) excluded++;
+        });
+        return excluded;
+      }
+
+      function renderNotificationRecipients(decisions, type) {
+        var body = document.getElementById('nt-recipient-body');
+        var wrap = document.getElementById('nt-recipient-wrap');
+        var empty = document.getElementById('nt-empty');
+        body.innerHTML = '';
+        if (!decisions || decisions.length === 0) {
+          wrap.style.display = 'none';
+          empty.style.display = 'block';
+          empty.textContent = 'No recipients to show for this reminder.';
+          document.getElementById('nt-count').textContent = '';
+          return;
+        }
+        wrap.style.display = 'block';
+        empty.style.display = 'none';
+
+        var ready = 0;
+        decisions.forEach(function (decision) {
+          if (decision.decision === 'SEND_IN_DRY_RUN') ready++;
+          var name = decision.tenant_name || decision.tenant_id || '';
+          var leaseNote = type === 'LEASE_RENEWAL' && decision.lease_id
+            ? ' · ' + escapeHtml(decision.lease_id) : '';
+          var propertyNote = decision.property_unit
+            ? '<br><small>' + escapeHtml(decision.property_unit) + '</small>' : '';
+          var tr = document.createElement('tr');
+          tr.innerHTML =
+            '<td>' + escapeHtml(name) + leaseNote + propertyNote + '</td>' +
+            '<td>' + escapeHtml(decision.channel === 'SMS' ? 'SMS' : 'Email') +
+              '<br><span class="badge ' + notificationStatusClass(decision) + '">' +
+              escapeHtml(notificationStatusLabel(decision)) + '</span></td>' +
+            '<td>' + escapeHtml(notificationPlainReason(decision)) + '</td>';
+          body.appendChild(tr);
+        });
+        document.getElementById('nt-count').textContent =
+          decisions.length + ' recipient row(s) · ' + ready + ' ready to preview';
+      }
+
+      function renderNotificationMessagePreview() {
+        var select = document.getElementById('nt-message-select');
+        var target = document.getElementById('nt-message-preview');
+        var eligible = (state.notificationDecisions || []).filter(function (decision) {
+          return decision.decision === 'SEND_IN_DRY_RUN' &&
+            (decision.body_preview || decision.subject_preview);
+        });
+        var previous = select.value;
+        var options = '<option value="">Choose a tenant…</option>';
+        eligible.forEach(function (decision) {
+          options += '<option value="' + escapeHtml(decision.event_key) + '">' +
+            escapeHtml((decision.tenant_name || decision.tenant_id) + ' · ' +
+              (decision.channel === 'SMS' ? 'SMS' : 'Email')) + '</option>';
+        });
+        select.innerHTML = options;
+        if (eligible.length === 0) {
+          target.innerHTML =
+            '<div class="empty-state">No eligible message to preview for this reminder.</div>';
+          return;
+        }
+        var selected = null;
+        for (var i = 0; i < eligible.length; i++) {
+          if (eligible[i].event_key === previous) {selected = eligible[i]; break;}
+        }
+        if (!selected) selected = eligible[0];
+        select.value = selected.event_key;
+
+        var html = '<div class="scope-note">' +
+          escapeHtml(selected.channel === 'SMS' ? 'SMS' : 'Email') + ' to ' +
+          escapeHtml(selected.recipient_masked || '—') + ' · ' +
+          escapeHtml(formatDashboardMoney(selected.amount_snapshot_cents)) + '</div>';
+        if (selected.subject_preview) {
+          html += '<div class="message-preview" style="margin-top:.5rem"><strong>' +
+            escapeHtml(selected.subject_preview) + '</strong></div>';
+        }
+        html += '<div class="message-preview" style="margin-top:.5rem">' +
+          escapeHtml(selected.body_preview || '') + '</div>';
+        target.innerHTML = html;
+      }
+
+      function notificationModeLabel(mode) {
+        if (!mode || mode === 'DISABLED') return 'Disabled';
+        if (mode === 'TEST') return 'Test only';
+        if (mode === 'LIVE') return 'Live';
+        return String(mode);
+      }
+
+      function renderNotificationReview(result, recorded) {
+        var health = state.health || {};
+        var emailMode = (state.emailDelivery && state.emailDelivery.mode) ||
+          health.deliveryMode || (health.emailEnabled ? 'TEST' : 'DISABLED');
+        var smsMode = (state.smsDelivery && state.smsDelivery.mode) ||
+          health.smsDeliveryMode || (health.smsEnabled ? 'TEST' : 'DISABLED');
+        var banner = document.getElementById('nt-review-banner');
+        banner.textContent = 'Email: ' + notificationModeLabel(emailMode) +
+          ' · SMS: ' + notificationModeLabel(smsMode) +
+          '. No message is sent from this preview.';
+        banner.className = (emailMode === 'DISABLED' && smsMode === 'DISABLED')
+          ? 'success-msg' : 'warn-text';
+
+        var last = document.getElementById('nt-last-run');
+        if (recorded && result.recorded) {
+          var recordedIds = Object.keys(result.recorded).map(function (key) {
+            return result.recorded[key];
+          });
+          last.innerHTML = '<div class="scope-note">RunLog and AuditLog were written; ' +
+            'no message was sent and no financial row changed.' +
+            (recordedIds.length ? ' Recorded: ' + escapeHtml(recordedIds.join(', ')) + '.' : '') +
+            '</div>';
+          return;
+        }
+        var run = state.notificationSchedule && state.notificationSchedule.latest_run;
+        last.innerHTML = run
+          ? '<div class="scope-note">Last recorded reminder run: ' +
+            escapeHtml(run.job_name || '') + ' on ' +
+            escapeHtml(formatDashboardDate(run.scheduled_for || '')) + ' · ' +
+            escapeHtml(run.status || '') + '</div>'
+          : '';
       }
 
       function renderNotificationPreview(result, recorded) {
         state.notifications = result;
         if (!result || !result.success) {
-          showNotificationError('Notification preview refused: ' +
+          showNotificationError('Reminder preview refused: ' +
             ((result && result.errors) || ['unknown error']).join(' '));
           return;
         }
-        var decisions = [];
-        var totals = { eligible_tenants: 0, email: 0, sms: 0, suppressed: 0, held: 0, failed: 0 };
-        var workflowSummary = [];
-        (result.due_types || []).forEach(function (type) {
-          var workflow = result.workflows[type] || {};
-          var counts = workflow.counts || {};
-          totals.eligible_tenants += Number(counts.eligible_tenants || 0);
-          totals.email += Number(counts.email_sendable || 0);
-          totals.sms += Number(counts.sms_sendable || 0);
-          totals.suppressed += Number(counts.suppressed_channel_rows || 0);
-          totals.held += Number(counts.held_channel_rows || 0);
-          totals.failed += Number(counts.failed_channel_rows || 0);
-          decisions = decisions.concat(workflow.decisions || []);
-          workflowSummary.push({ type: type, workflow: workflow, counts: counts });
-        });
+        var type = notificationSelectedType();
+        var workflow = (result.workflows || {})[type] || {};
+        if (!workflow.due) {
+          showNotificationError('This reminder is not scheduled for ' +
+            formatDashboardDate(result.run_date || notificationDateValue()) +
+            '. Choose another reminder.');
+          return;
+        }
+
+        var decisions = workflow.decisions || [];
         state.notificationDecisions = decisions;
+        var counts = workflow.counts || {};
+        var excluded = notificationExcludedTenantCount(decisions, type);
 
         var summary = '';
-        summary += dashboardTile('Run date', escapeHtml(result.run_date || '—'));
-        summary += dashboardTile('Due workflows', String((result.due_types || []).length));
-        summary += dashboardTile('Eligible tenants', String(totals.eligible_tenants), 'good');
-        summary += dashboardTile('Email planned', String(totals.email), 'good');
-        summary += dashboardTile('SMS planned', String(totals.sms), 'good');
-        summary += dashboardTile('Suppressed rows', String(totals.suppressed));
-        if (totals.held > 0) summary += dashboardTile('Held rows', String(totals.held), 'pending');
-        if (totals.failed > 0) summary += dashboardTile('Errors', String(totals.failed), 'bad');
-        summary += dashboardTile('Time zone', escapeHtml(result.property_time_zone || '—'));
-        if (recorded && result.recorded) {
-          var ids = Object.keys(result.recorded).map(function (key) {
-            return result.recorded[key];
-          });
-          summary += dashboardTile('Recorded dry run', escapeHtml(ids.join(', ') || 'none'));
-        }
+        summary += dashboardTile('Reminder', notificationTypeForLabel(type));
+        summary += dashboardTile('Preview date', formatDashboardDate(result.run_date || ''));
+        summary += dashboardTile('Email ready', String(counts.email_sendable || 0), 'good');
+        summary += dashboardTile('SMS ready', String(counts.sms_sendable || 0), 'good');
+        summary += dashboardTile('Tenants excluded', String(excluded),
+          excluded > 0 ? 'pending' : 'good');
         document.getElementById('nt-summary').innerHTML = summary;
 
-        var readiness = '';
-        workflowSummary.forEach(function (item) {
-          readiness += '<div class="scope-note" style="margin-top:.5rem">' +
-            '<span class="badge badge-warning">DRY RUN — NO MESSAGE SENT</span> ' +
-            '<strong>' + escapeHtml(item.type) + '</strong> · eligible ' +
-            escapeHtml(String(item.counts.eligible_tenants || 0)) + ' · email ' +
-            escapeHtml(String(item.counts.email_sendable || 0)) + ' · SMS ' +
-            escapeHtml(String(item.counts.sms_sendable || 0)) + ' · suppressed ' +
-            escapeHtml(String(item.counts.suppressed_channel_rows || 0)) + '</div>';
-          if (item.type !== 'OVERDUE_RENT') return;
-          readiness += '<div class="detail-grid">' +
-            '<div class="detail-item"><div class="detail-label">Stored readiness</div><div class="detail-value">' +
-              escapeHtml(item.workflow.stored_readiness || '—') + '</div></div>' +
-            '<div class="detail-item"><div class="detail-label">Effective ready</div><div class="detail-value">' +
-              escapeHtml(item.workflow.effective_ready ? 'YES' : 'NO') + '</div></div>' +
-            '<div class="detail-item"><div class="detail-label">Blockers</div><div class="detail-value">' +
-              escapeHtml((item.workflow.blockers || []).map(function (blocker) {
-                return blocker.type;
-              }).join(', ') || 'none') + '</div></div>' +
-            '</div>';
-        });
-        if (recorded) {
-          readiness += '<div class="scope-note" style="margin-top:.5rem">' +
-            'Dry run recorded. RunLog and AuditLog were written; no message was sent and no financial row changed.' +
-            '</div>';
-        }
-        document.getElementById('nt-readiness').innerHTML = readiness;
+        document.getElementById('nt-readiness').innerHTML =
+          '<span class="badge badge-warning">PREVIEW ONLY — NOTHING IS SENT</span>';
 
+        renderNotificationRecipients(decisions, type);
+        renderNotificationMessagePreview();
+        renderNotificationReview(result, recorded);
         document.getElementById('nt-error').style.display = 'none';
         document.getElementById('nt-content').style.display = 'block';
-        renderNotificationDecisions();
       }
 
-      function notificationMatchesFilters(decision) {
-        var type = document.getElementById('nt-filter-type').value || 'all';
-        var channel = document.getElementById('nt-filter-channel').value || 'all';
-        var outcome = document.getElementById('nt-filter-decision').value || 'all';
-        var reason = (document.getElementById('nt-filter-reason').value || '').trim().toLowerCase();
-        if (type !== 'all' && decision.notice_type !== type) return false;
-        if (channel !== 'all' && decision.channel !== channel) return false;
-        if (outcome !== 'all' && decision.decision !== outcome) return false;
-        if (reason && String(decision.reason_code || '').toLowerCase().indexOf(reason) === -1) return false;
-        return true;
-      }
-
-      function renderNotificationDecisions() {
-        var body = document.getElementById('nt-decision-body');
-        if (!body) return;
-        body.innerHTML = '';
-        var visible = (state.notificationDecisions || []).filter(notificationMatchesFilters);
-        var wrap = document.getElementById('nt-decision-wrap');
-        var empty = document.getElementById('nt-empty');
-        if (visible.length === 0) {
-          wrap.style.display = 'none';
-          empty.style.display = 'block';
-        } else {
-          wrap.style.display = 'block';
-          empty.style.display = 'none';
-        }
-        visible.forEach(function (decision) {
-          var tr = document.createElement('tr');
-          var entity = decision.notice_type === 'LEASE_RENEWAL'
-            ? decision.lease_id : (decision.tenant_id + ' · ' + (decision.tenant_name || ''));
-          var breakdown = decision.amount_breakdown || {};
-          var detail =
-            '<details><summary>Details</summary>' +
-            '<div class="scope-note">Template ' +
-              escapeHtml(decision.template_id || '—') + ' v' +
-              escapeHtml(decision.template_version || '—') + ' · duplicate ' +
-              escapeHtml(decision.duplicate_status || 'NONE') + ' · holds ' +
-              escapeHtml((decision.hold_ids || []).join(', ') || 'none') + '</div>' +
-            '<div>Rent ' + formatMoney(breakdown.unpaid_rent_cents) +
-              ' · Fee ' + formatMoney(breakdown.unpaid_fee_cents) +
-              ' · Prior ' + formatMoney(breakdown.prior_balance_cents) + '</div>' +
-            (decision.subject_preview
-              ? '<div><strong>' + escapeHtml(decision.subject_preview) + '</strong></div>' : '') +
-            (decision.body_preview
-              ? '<div class="warn-text" style="white-space:pre-wrap">' +
-                escapeHtml(decision.body_preview) + '</div>' : '') +
-            '</details>';
-          tr.innerHTML =
-            '<td>' + escapeHtml(decision.notice_type) + '</td>' +
-            '<td>' + escapeHtml(entity) + '</td>' +
-            '<td>' + escapeHtml(decision.channel) + '</td>' +
-            '<td><span class="badge ' + notificationDecisionClass(decision.decision) + '">' +
-              escapeHtml(decision.decision) + '</span></td>' +
-            '<td>' + escapeHtml(decision.reason_code) +
-              (decision.reason_detail ? '<br><small>' + escapeHtml(decision.reason_detail) + '</small>' : '') +
-            '</td>' +
-            '<td>' + escapeHtml(formatMoney(decision.amount_snapshot_cents)) + '</td>' +
-            '<td>' + escapeHtml(decision.recipient_masked || '—') + '</td>' +
-            '<td><code>' + escapeHtml(decision.event_key) + '</code></td>' +
-            '<td>' + detail + '</td>';
-          body.appendChild(tr);
-        });
-        document.getElementById('nt-count').textContent =
-          'Showing ' + visible.length + ' of ' + (state.notificationDecisions || []).length + ' decisions';
-      }
-
+      // ============================================================
       // ============================================================
       // INC-07 email delivery panel and owner actions
       // ============================================================
@@ -4063,6 +4024,7 @@
       }
 
       function renderSmsDelivery(status) {
+        state.smsDelivery = status;
         var health = status.health || {};
         var badge = document.getElementById('nt-sms-badge');
         badge.className = 'badge ' + smsModeBadgeClass(status.mode);
@@ -4393,7 +4355,6 @@
         if (debounceTimers[type]) clearTimeout(debounceTimers[type]);
         debounceTimers[type] = setTimeout(function () {
           if (type === 'tenants') loadTenants();
-          else if (type === 'dashboard') renderDashboardTenants();
         }, 300);
       }
 

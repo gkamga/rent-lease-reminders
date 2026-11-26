@@ -12,6 +12,7 @@ var NOTICE_CHANNELS_ = ['EMAIL', 'SMS'];
 var UPCOMING_RENT_LEAD_DAYS_ = 5;
 var RENEWAL_LEAD_MONTHS_ = 2;
 var OVERDUE_RENT_DAY_ = 6;
+var NOTIFICATION_SCHEDULE_HORIZON_DAYS_ = 366;
 
 /** True when the value is a real calendar date in YYYY-MM-DD form. */
 function isValidDateOnly_(value) {
@@ -113,6 +114,47 @@ function determineDueNoticeTypes_(runDate, leases) {
   }
   result.sort();
   return result;
+}
+
+/**
+ * First date on or after fromDate that schedules one notice type, or null.
+ * Uses the same due-date rules as determineDueNoticeTypes_; it is read-only.
+ */
+function nextScheduledDateForNoticeType_(noticeType, fromDate, leases, horizonDays) {
+  if (!isValidDateOnly_(fromDate) || NOTICE_TYPES_.indexOf(noticeType) === -1) {return null;}
+  var horizon = parseInt(horizonDays, 10);
+  if (isNaN(horizon) || horizon < 0) {horizon = NOTIFICATION_SCHEDULE_HORIZON_DAYS_;}
+  for (var offset = 0; offset <= horizon; offset++) {
+    var day = addDaysToDateOnly_(fromDate, offset);
+    if (!day) {return null;}
+    if (determineDueNoticeTypes_(day, leases).indexOf(noticeType) !== -1) {return day;}
+  }
+  return null;
+}
+
+/** Next scheduled date per notice type. Missing types map to null. */
+function nextScheduledDatesForNoticeTypes_(fromDate, leases, horizonDays) {
+  var dates = {};
+  for (var i = 0; i < NOTICE_TYPES_.length; i++) {
+    dates[NOTICE_TYPES_[i]] = nextScheduledDateForNoticeType_(
+      NOTICE_TYPES_[i], fromDate, leases, horizonDays
+    );
+  }
+  return dates;
+}
+
+/** First scheduled reminder of any type on or after fromDate. */
+function nextScheduledNotice_(fromDate, leases, horizonDays) {
+  if (!isValidDateOnly_(fromDate)) {return {date: null, notice_types: []};}
+  var horizon = parseInt(horizonDays, 10);
+  if (isNaN(horizon) || horizon < 0) {horizon = NOTIFICATION_SCHEDULE_HORIZON_DAYS_;}
+  for (var offset = 0; offset <= horizon; offset++) {
+    var day = addDaysToDateOnly_(fromDate, offset);
+    if (!day) {break;}
+    var types = determineDueNoticeTypes_(day, leases);
+    if (types.length > 0) {return {date: day, notice_types: types};}
+  }
+  return {date: null, notice_types: []};
 }
 
 /** Next rent period relative to a run date (the upcoming-rent target). */

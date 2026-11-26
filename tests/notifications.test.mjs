@@ -189,6 +189,22 @@ test('fixture anchors: amounts, holds and channel independence', () => {
   assert.equal(decisionFor(renewal, 'SMS', 'T-001').template_id, 'TMPL-06');
 });
 
+test('preview decisions expose property/unit and plain-language channel detail', () => {
+  const upcoming = preview(FIXTURE, '2026-11-25').workflows.UPCOMING_RENT;
+
+  assert.equal(decisionFor(upcoming, 'EMAIL', 'T-015').property_unit,
+    'DEMO WR Property 07 · Unit-015');
+  assert.equal(decisionFor(upcoming, 'EMAIL', 'T-015').reason_detail,
+    'Missing email address.');
+  assert.equal(decisionFor(upcoming, 'EMAIL', 'T-019').reason_detail,
+    'Email reminders are turned off for this tenant.');
+  assert.equal(decisionFor(upcoming, 'SMS', 'T-016').reason_detail,
+    'Tenant opted out of SMS.');
+  assert.equal(decisionFor(upcoming, 'SMS', 'T-044').reason_detail,
+    'Missing phone number.');
+  assert.equal(decisionFor(upcoming, 'SMS', 'T-015').decision, 'SEND_IN_DRY_RUN');
+});
+
 test('every decision carries one canonical event key and stable ordering', () => {
   const result = preview(FIXTURE, '2026-12-06');
   const decisions = result.workflows.OVERDUE_RENT.decisions;
@@ -1133,6 +1149,10 @@ test('getNotificationScheduleStatus reports due and missed evidence read-only', 
   assert.deepEqual(Array.from(status.due_types), ['OVERDUE_RENT']);
   assert.equal(status.workflows[0].evidence_status, 'NOT_RECORDED');
   assert.ok(status.missed.some(item => item.notice_type === 'UPCOMING_RENT'));
+  assert.equal(status.next_dates.UPCOMING_RENT, '2026-12-26');
+  assert.equal(status.next_dates.OVERDUE_RENT, '2026-12-06');
+  assert.match(status.next_dates.LEASE_RENEWAL, /^\d{4}-\d{2}-\d{2}$/);
+  assert.ok(Object.prototype.hasOwnProperty.call(status, 'latest_run'));
   assert.equal(shared.writes, 0);
 });
 

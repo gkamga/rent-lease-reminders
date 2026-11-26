@@ -6,6 +6,8 @@ The approved architecture remains Apps Script HTML Service + Google Sheets, with
 
 **PRE-01 restriction:** The original landlord spreadsheet remains unavailable. All schema/import/backup development targets the validated synthetic schema only. No original-sheet mapping is invented, and production migration readiness is not claimed.
 
+**Known delivery-activation blocker:** The original intake gives synthetic tenants `T-007` and `T-016` pause-reminder preferences that the application does not support. The UI must not represent those preferences as enforced, and delivery activation remains blocked until the owner resolves or explicitly accepts the limitation.
+
 ## Documentation
 
 - [PRD](docs/01-PRD.md), [architecture](docs/02-ARCHITECTURE.md), and [implementation plan](docs/03-IMPLEMENTATION-PLAN.md)
