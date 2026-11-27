@@ -396,16 +396,23 @@ test('UP-03: blank or malformed SMS consent never authorizes the SMS channel', (
     'SMS_NO_CONSENT_OPTOUT_OR_NUMBER');
 });
 
-test('UP-06/UP-07: missing and duplicate next-period charges fail closed', () => {
-  const missing = preview(syntheticData({ Charges: [] }), '2026-11-25');
-  assert.equal(decisionFor(missing.workflows.UPCOMING_RENT, 'EMAIL').reason_code,
-    'NO_NEXT_RENT_CHARGE');
+test('UP-06: upcoming rent no longer requires a POSTED next-period charge', () => {
+  const email = decisionFor(preview(syntheticData({ Charges: [] }), '2026-11-25')
+    .workflows.UPCOMING_RENT, 'EMAIL');
+  assert.equal(email.reason_code, 'ELIGIBLE');
+  assert.equal(email.amount_snapshot_cents, 150000, 'the covering lease rent is the amount');
+  assert.equal(email.due_date, '2026-12-01');
+});
 
+test('UP-07: duplicate rent charges neither suppress nor inflate the lease-based amount', () => {
   const duplicate = preview(syntheticData({
     Charges: [chargeRow(), chargeRow({ charge_id: 'C-00002', unique_key: 'L-001|2026-12|RENT-2' })],
   }), '2026-11-25');
-  assert.equal(decisionFor(duplicate.workflows.UPCOMING_RENT, 'EMAIL').reason_code,
-    'DUPLICATE_RENT_CHARGE');
+  const email = decisionFor(duplicate.workflows.UPCOMING_RENT, 'EMAIL');
+  assert.equal(email.reason_code, 'ELIGIBLE');
+  assert.equal(email.amount_snapshot_cents, 150000);
+  assert.equal(duplicate.workflows.UPCOMING_RENT.warnings.some(
+    warning => warning.type === 'DUPLICATE_RENT_CHARGE'), false);
 });
 
 test('UP-08 / PD-01: an ordinary upcoming reminder is not suppressed by a financial hold', () => {
@@ -432,13 +439,14 @@ test('UP-09: an accepted event key blocks only its own channel', () => {
   assert.equal(decisionFor(workflow, 'SMS').reason_code, 'ELIGIBLE');
 });
 
-test('UP-10 / PD-17: the billed charge wins and a mismatch is reported', () => {
+test('UP-10: the lease rent is authoritative even when a charge differs', () => {
   const data = syntheticData({
     Charges: [chargeRow({ amount_cents: '149000' })],
   });
   const email = decisionFor(preview(data, '2026-11-25').workflows.UPCOMING_RENT, 'EMAIL');
-  assert.equal(email.amount_snapshot_cents, 149000);
-  assert.ok(email.warnings.some(warning => warning.type === 'RENT_CHARGE_MISMATCH'));
+  assert.equal(email.reason_code, 'ELIGIBLE');
+  assert.equal(email.amount_snapshot_cents, 150000);
+  assert.equal(email.warnings.some(warning => warning.type === 'RENT_CHARGE_MISMATCH'), false);
 });
 
 test('UP-11: an active tenant with no covering lease is NO_ELIGIBLE_LEASE', () => {
@@ -467,23 +475,23 @@ test('UP-12: one tenant cannot alter another tenant decision', () => {
   assert.equal(decisionFor(workflow, 'SMS', 'T-002').reason_code, 'ELIGIBLE');
 });
 
-test('UP-13 / F1: a charge billed under a superseded predecessor keeps the successor notice eligible', () => {
+test('UP-13 / F1: a superseded predecessor never supplies the upcoming amount', () => {
   const data = syntheticData({
     Leases: [
-      leaseRow({ lease_id: 'L-001', end_date: '2026-12-31', superseded_by_lease_id: 'L-002' }),
+      leaseRow({ lease_id: 'L-001', end_date: '2026-12-31', rent_cents: '150000',
+        superseded_by_lease_id: 'L-002' }),
       leaseRow({ lease_id: 'L-002', start_date: '2026-12-01', end_date: '2027-12-31',
-        superseded_by_lease_id: '' }),
+        rent_cents: '160000', superseded_by_lease_id: '' }),
     ],
     Charges: [chargeRow({ lease_id: 'L-001', unique_key: 'L-001|2026-12|RENT' })],
   });
   const email = decisionFor(preview(data, '2026-11-25').workflows.UPCOMING_RENT, 'EMAIL');
-  assert.equal(email.reason_code, 'ELIGIBLE', 'a billed predecessor must not suppress the successor');
+  assert.equal(email.reason_code, 'ELIGIBLE');
   assert.equal(email.lease_id, 'L-002');
-  assert.equal(email.amount_snapshot_cents, 150000, 'the billed charge is authoritative');
-  assert.ok(email.warnings.some(warning => warning.type === 'RENT_CHARGE_ON_SUPERSEDED_LEASE'));
+  assert.equal(email.amount_snapshot_cents, 160000, 'the covering lease rent is authoritative');
 });
 
-test('UP-14 / F1: the tenant-period fallback never merges two charges across leases', () => {
+test('UP-14 / F1: extra charges under other leases never suppress or inflate the notice', () => {
   const data = syntheticData({
     Leases: [
       leaseRow({ lease_id: 'L-001', superseded_by_lease_id: 'L-002' }),
@@ -495,26 +503,42 @@ test('UP-14 / F1: the tenant-period fallback never merges two charges across lea
       chargeRow({ charge_id: 'C-00002', lease_id: 'L-003', unique_key: 'L-003|2026-12|RENT' }),
     ],
   });
-  assert.equal(decisionFor(preview(data, '2026-11-25').workflows.UPCOMING_RENT, 'EMAIL').reason_code,
-    'DUPLICATE_RENT_CHARGE');
+  const email = decisionFor(preview(data, '2026-11-25').workflows.UPCOMING_RENT, 'EMAIL');
+  assert.equal(email.reason_code, 'ELIGIBLE');
+  assert.equal(email.amount_snapshot_cents, 150000);
 });
 
-test('UP-15 / F1: a duplicate under another lease is still held when the eligible lease has its own charge', () => {
+test('UP-16: a lease with no valid rent amount is suppressed, never guessed', () => {
+  for (const rent of ['', '0', '-150000', '1500.5', 'not-cents']) {
+    const email = decisionFor(preview(syntheticData({
+      Leases: [leaseRow({ rent_cents: rent })],
+      Charges: [],
+    }), '2026-11-25').workflows.UPCOMING_RENT, 'EMAIL');
+    assert.equal(email.reason_code, 'INVALID_LEASE_RENT', `rent=${JSON.stringify(rent)}`);
+    assert.equal(email.amount_snapshot_cents, 0, 'no amount is invented');
+    assert.match(email.reason_detail, /no valid monthly rent amount/);
+  }
+});
+
+test('UP-17: 2026-12-26 previews 2027-01 from lease rent with no charges or SMS consent', () => {
   const data = syntheticData({
-    Leases: [
-      leaseRow({ lease_id: 'L-001', superseded_by_lease_id: 'L-002' }),
-      leaseRow({ lease_id: 'L-002', start_date: '2026-12-01', end_date: '2027-12-31',
-        superseded_by_lease_id: '' }),
-    ],
-    Charges: [
-      chargeRow({ lease_id: 'L-001', unique_key: 'L-001|2026-12|RENT' }),
-      chargeRow({ charge_id: 'C-00002', lease_id: 'L-002', unique_key: 'L-002|2026-12|RENT' }),
-    ],
+    Charges: [],
+    Tenants: [tenantRow({ sms_consent: 'False' })],
   });
-  const email = decisionFor(preview(data, '2026-11-25').workflows.UPCOMING_RENT, 'EMAIL');
-  assert.equal(email.reason_code, 'DUPLICATE_RENT_CHARGE',
-    'two tenant-period charges must never produce an inflated, sendable amount');
-  assert.ok(email.warnings.some(warning => warning.type === 'DUPLICATE_RENT_CHARGE'));
+  const result = preview(data, '2026-12-26');
+  assert.equal(result.success, true, JSON.stringify(result.errors));
+  assert.deepEqual(Array.from(result.due_types), ['UPCOMING_RENT']);
+  const workflow = result.workflows.UPCOMING_RENT;
+  assert.equal(workflow.target_period, '2027-01');
+
+  const email = decisionFor(workflow, 'EMAIL', 'T-001');
+  assert.equal(email.reason_code, 'ELIGIBLE');
+  assert.equal(email.rent_period_or_lease_end, '2027-01');
+  assert.equal(email.amount_snapshot_cents, 150000);
+  assert.equal(email.due_date, '2027-01-01');
+
+  assert.equal(decisionFor(workflow, 'SMS', 'T-001').reason_code,
+    'SMS_NO_CONSENT_OPTOUT_OR_NUMBER');
 });
 
 // ---------------------------------------------------------------------------

@@ -532,25 +532,22 @@ test('acceptance D: correcting a positive balance to $0 suppresses the overdue r
   assert.equal(afterEmail.amount_snapshot_cents, 0);
 });
 
-test('acceptance H: upcoming rent does not depend on outstanding-rent entries', () => {
+test('acceptance H: upcoming rent uses lease rent with no charges and no outstanding-rent entries', () => {
   const { context } = serviceRuntime(ss => {
     baseSeed(ss);
-    seedSheet(ss, 'Charges', CHARGE_COLS, [{
-      charge_id: 'C-00001', lease_id: 'L-001', tenant_id: 'T-001',
-      rent_period: '2027-01', category: 'RENT', amount_cents: '150000',
-      due_date: '2027-01-01', policy_id: '', status: 'POSTED',
-      created_at: '2026-12-01T00:00:00Z', created_by: OWNER,
-      unique_key: 'L-001|2027-01|RENT', note: '',
-    }]);
+    seedSheet(ss, 'Charges', CHARGE_COLS, []);
     seedTemplates(ss);
   });
 
   const data = context.readLedgerSnapshot_();
   assert.equal((data.OutstandingRent || []).length, 0);
+  assert.equal((data.Charges || []).length, 0);
   const upcoming = preview(data, '2026-12-26').workflows.UPCOMING_RENT;
   const email = decisionFor(upcoming, 'T-001', 'EMAIL');
   assert.equal(email.decision, 'SEND_IN_DRY_RUN', JSON.stringify(email));
+  assert.equal(email.rent_period_or_lease_end, '2027-01');
   assert.equal(email.amount_snapshot_cents, 150000);
+  assert.equal((data.Charges || []).length, 0, 'the preview writes no rent charge');
 });
 
 test('countVacantUnits_ counts vacant tenants and property records with no tenant', () => {
