@@ -273,6 +273,8 @@ function loadUi(options = {}) {
       children: [],
       style: {},
       classList: { add() {}, remove() {}, contains() { return false; } },
+      setAttribute() {},
+      removeAttribute() {},
       appendChild(child) {
         this.children.push(child);
         this.options.push(child);
@@ -390,7 +392,7 @@ test('an unknown tenant status falls back to all instead of hiding tenants silen
   assert.equal(context.state.tenantFilter.activeStatus, 'all');
 });
 
-test('the System page renders missing or invalid audit times without throwing', () => {
+test('settings reports full version and renders audit times defensively', () => {
   const { context, calls, document } = loadUi({
     responses: {
       getAuditLog: [
@@ -401,15 +403,37 @@ test('the System page renders missing or invalid audit times without throwing', 
     },
   });
 
-  assert.doesNotThrow(() => context.loadSystemInfo());
+  assert.doesNotThrow(() => context.openSettings());
+  assert.equal(document.getElementById('settings-modal').style.display, 'flex');
+  assert.equal(document.getElementById('settings-version').textContent, '0.0.0-inc02');
+  assert.equal(document.getElementById('settings-env').textContent, 'DEV');
   assert.ok(calls.some(call => call.method === 'getAuditLog'));
 
   const tbody = document.getElementById('audit-body');
   assert.equal(tbody.children.length, 3);
-  // The page renders newest-first, so the array is reversed here.
+  // The newest entry is rendered first, so the array is reversed here.
   assert.ok(tbody.children[0].innerHTML.includes('11/20/2026, 12:00 PM'));
   assert.ok(tbody.children[1].innerHTML.includes('—'), 'invalid time uses the placeholder');
   assert.ok(tbody.children[2].innerHTML.includes('—'), 'missing time uses the placeholder');
+});
+
+test('the primary navigation has exactly the four simplified tabs plus Settings', () => {
+  const html = readFileSync(`${root}src/ui/Index.html`, 'utf8');
+  const navStart = html.indexOf('<nav aria-label="Primary">');
+  const navEnd = html.indexOf('</nav>', navStart);
+  const nav = html.slice(navStart, navEnd);
+  const pages = [...nav.matchAll(/data-page="([^"]+)"/g)].map(match => match[1]);
+  assert.deepEqual(pages, ['dashboard', 'tenants', 'outstanding', 'notifications']);
+  for (const label of ['Dashboard', 'Tenants &amp; Properties', 'Outstanding Rent', 'Reminders']) {
+    assert.ok(nav.includes(label), `nav label present: ${label}`);
+  }
+  for (const legacy of ['Rent &amp; Payments', 'Fees &amp; Recon', 'System', '>Notifications<']) {
+    assert.equal(nav.includes(legacy), false, `legacy nav entry removed: ${legacy}`);
+  }
+  assert.ok(html.includes('onclick="openSettings()"'), 'Settings is a discreet header control');
+  assert.ok(html.includes('id="env-indicator"'), 'header shows an environment indicator');
+  assert.equal(html.includes('Version <?= health.version ?>'), false,
+    'the primary header no longer shows the technical version');
 });
 
 test('the UI source no longer collapses inactive into a false activeOnly flag', () => {
@@ -543,104 +567,41 @@ test('B-02: the UI initializes both data sources before the tenant table load', 
   assert.ok(html.includes('var tenants = state.allTenants || [];'));
 });
 
-// =====================================================================
-// INC-03: rent ledger and payment interface
-// =====================================================================
-
-test('INC-03: the Rent page renders rent, fees, prior debt, credits and total due separately', () => {
-  const { context, document } = loadUi({
+test('Tenants & Properties combines tenant, unit and lease management on one screen', () => {
+  const { context, document, calls } = loadUi({
     responses: {
-      getOutstandingBalances: {
-        success: true,
-        period: '2026-12',
-        review_status: 'OPEN',
-        totals: {
-          current_rent_unpaid_cents: 40000,
-          approved_fee_cents: 5000,
-          prior_balance_cents: 1200,
-          unapplied_credit_cents: 1000,
-          unreconciled_payment_cents: 2500,
-          total_due_cents: 46200,
-        },
-        balances: [{
-          tenant_id: 'T-001',
-          name: 'Jordan Example',
-          current_rent_unpaid_cents: 40000,
-          approved_fee_cents: 5000,
-          prior_balance_cents: 1200,
-          unapplied_credit_cents: 1000,
-          unreconciled_payment_cents: 2500,
-          total_due_cents: 46200,
-        }],
-      },
+      listTenants: { tenants: [
+        { ...sampleTenants[0], property: 'Test Property', address_1: '100 Demo Street',
+          unit: 'Unit-1', occupancy: 'OCCUPIED', leaseCount: 1 },
+        { ...sampleTenants[2], property: 'Test Property', address_1: '100 Demo Street',
+          unit: 'Unit-2', occupancy: 'VACANT', leaseCount: 1 },
+      ] },
     },
   });
 
-  document.getElementById('rp-period').value = '2026-12';
-  context.loadRentPage();
+  context.showPage('tenants');
+  const rows = document.getElementById('tenant-table-body').children
+    .map(row => row.innerHTML).join(' ');
+  assert.ok(rows.includes('100 Demo Street'), 'the unit address is visible');
+  assert.ok(rows.includes('Unit-1'));
+  assert.ok(rows.includes('Occupied'));
+  assert.ok(rows.includes('Vacant unit'));
+  assert.ok(document.getElementById('tenant-occupancy-summary').textContent
+    .includes('1 occupied · 1 vacant'));
 
-  const summary = document.getElementById('rp-summary').innerHTML;
-  assert.ok(summary.includes('Current rent unpaid'));
-  assert.ok(summary.includes('$400.00'));
-  assert.ok(summary.includes('Approved fees'));
-  assert.ok(summary.includes('$50.00'));
-  assert.ok(summary.includes('Older balance'));
-  assert.ok(summary.includes('$12.00'));
-  assert.ok(summary.includes('Unapplied credit'));
-  assert.ok(summary.includes('$10.00'));
-  assert.ok(summary.includes('$462.00'));
+  context.showPropertiesView('leases');
+  assert.equal(document.getElementById('props-tenant-view').style.display, 'none');
+  assert.equal(document.getElementById('props-lease-view').style.display, 'block');
+  assert.ok(calls.some(call => call.method === 'listLeases'));
 
-  const body = document.getElementById('rp-balance-body');
-  assert.equal(body.children.length, 1);
-  assert.ok(body.children[0].innerHTML.includes('Jordan Example'));
-  assert.ok(body.children[0].innerHTML.includes('$400.00'));
-  assert.ok(body.children[0].innerHTML.includes('$462.00'));
-  assert.equal(context.state.rentPeriod, '2026-12');
+  context.showPropertiesView('tenants');
+  assert.equal(document.getElementById('props-tenant-view').style.display, 'block');
+  assert.equal(document.getElementById('props-lease-view').style.display, 'none');
 });
 
-test('INC-03: unreconciled payments expose reconcile, reverse and replace actions', () => {
-  const { context, document } = loadUi({
-    responses: {
-      listPayments: {
-        payments: [{
-          payment_id: 'PMT-00190',
-          tenant_id: 'T-001',
-          tenant_name: 'Jordan Example',
-          received_date: '2026-12-04',
-          amount_cents: 110000,
-          reference: 'TEST-REF-1',
-          status: 'UNRECONCILED',
-          allocated_cents: 110000,
-          unapplied_cents: 0,
-          periods: ['2026-12'],
-        }],
-      },
-    },
-  });
-
-  context.renderPaymentTable([{
-    payment_id: 'PMT-00190',
-    tenant_id: 'T-001',
-    tenant_name: 'Jordan Example',
-    received_date: '2026-12-04',
-    amount_cents: 110000,
-    reference: 'TEST-REF-1',
-    status: 'UNRECONCILED',
-    allocated_cents: 110000,
-    unapplied_cents: 0,
-    periods: ['2026-12'],
-  }]);
-
-  const body = document.getElementById('rp-payment-body');
-  assert.equal(body.children.length, 1);
-  const html = body.children[0].innerHTML;
-  assert.ok(html.includes('PMT-00190'));
-  assert.ok(html.includes('Reconcile'));
-  assert.ok(html.includes('Reverse'));
-  assert.ok(html.includes('Replace'));
-  assert.ok(html.includes('$1100.00'));
-  assert.ok(html.includes('UNRECONCILED'));
-});
+// =====================================================================
+// Simplified MVP: shared money helpers
+// =====================================================================
 
 test('INC-05: dashboard money uses integer cents with thousands separators', () => {
   const { context } = loadUi();
@@ -650,140 +611,40 @@ test('INC-05: dashboard money uses integer cents with thousands separators', () 
   assert.equal(context.formatDashboardMoney(-120000), '-$1,200.00');
 });
 
-test('INC-03: dollars are converted to integer cents without floating-point drift', () => {
+test('outstanding-rent dollars convert to integer cents without drift', () => {
   const { context } = loadUi();
-  assert.equal(context.dollarsToCents('1100.00'), 110000);
-  assert.equal(context.dollarsToCents('400.01'), 40001);
-  assert.equal(context.dollarsToCents('0'), null);
-  assert.equal(context.dollarsToCents('-5'), null);
-  assert.equal(context.dollarsToCents('abc'), null);
-  assert.equal(context.formatMoney(40000), '$400.00');
-  assert.equal(context.formatMoney(5), '$0.05');
+  assert.equal(context.parseDollarsToCents('1100.00'), 110000);
+  assert.equal(context.parseDollarsToCents('400.01'), 40001);
+  assert.equal(context.parseDollarsToCents('0'), 0);
+  assert.equal(context.parseDollarsToCents('-5'), null);
+  assert.equal(context.parseDollarsToCents('abc'), null);
+  assert.equal(context.centsToDollars(40000), '400.00');
+  assert.equal(context.centsToDollars(5), '0.05');
 });
 
-test('INC-03: the UI source wires the ledger RPCs and never writes Unpaid Rent', () => {
+test('the simplified UI removes legacy accounting screens but keeps backend RPCs', () => {
   const html = readFileSync(`${root}src/ui/Index.html`, 'utf8');
   for (const marker of [
-    'data-page="rent"',
-    'generateRentCharges',
-    'generateNextMonthCharges',
-    'recordPayment',
-    'reconcilePayment',
-    'reversePayment',
-    'replacePayment',
-    'getOutstandingBalances',
-    'detectUnpaidRentDiscrepancies',
-    'getTenantAccount',
+    'data-page="rent"', 'data-page="fees"', 'data-page="health"',
+    'id="page-rent"', 'id="page-fees"', 'id="page-health"',
+    'id="payment-modal"', 'id="account-modal"',
+    'generateRentCharges', 'generateNextMonthCharges', 'recordPayment',
+    'reconcilePayment', 'reversePayment', 'replacePayment',
+    'generateLateFeeCandidates', 'approveLateFee', 'markPeriodReady',
+    'placeHold', 'clearHold', 'getOutstandingBalances',
   ]) {
-    assert.ok(html.includes(marker), `missing UI marker ${marker}`);
+    assert.equal(html.includes(marker), false,
+      `the simplified UI must not expose legacy marker ${marker}`);
   }
-  // The protected tab is read-only in INC-03; the client must never send it
-  // to a write path.
-  assert.equal(html.includes("setRows_('Unpaid Rent'"), false);
-  assert.equal(html.includes('saveUnpaidRent'), false);
-});
-
-// =====================================================================
-// INC-04: fees and reconciliation
-// =====================================================================
-
-test('INC-04: the Fees page renders reconciliation status, blockers and excluded accounts', () => {
-  const { context, document } = loadUi({
-    responses: {
-      getReconciliationStatus: {
-        success: true, period: '2026-12', status: 'OPEN', ready: false,
-        blockers: [{ type: 'UNRECONCILED_PAYMENT', detail: 'Unreconciled payments allocated to 2026-12: PMT-00190' }],
-        excludedAccounts: [{ tenant_id: 'T-012', reason: 'Payment dispute, November only', hold_id: 'HLD-001' }],
-        pendingFeeReviews: [],
-      },
-      listLateFeeCandidates: { candidates: [], totalCount: 0 },
-      listFeePolicies: [],
-      listHolds: { holds: [], totalCount: 0 },
-    },
-  });
-  document.getElementById('fr-period').value = '2026-12';
-  context.loadFeesPage();
-  const status = document.getElementById('fr-recon-status').innerHTML;
-  assert.ok(status.includes('OPEN'));
-  assert.ok(status.includes('PMT-00190'));
-  assert.ok(status.includes('T-012'));
-});
-
-test('INC-04: PROPOSED candidates expose approve, adjust and waive actions', () => {
-  const { context, document } = loadUi();
-  context.renderFeeCandidates({ candidates: [{
-    charge_id: 'C-00211', tenant_id: 'T-001', tenant_name: 'Jordan Example',
-    unpaid_rent_at_deadline_cents: 40000, amount_cents: 15000,
-    policy_id: 'FP-FIX150', status: 'PROPOSED',
-  }]});
-  const html = document.getElementById('fr-candidate-body').children[0].innerHTML;
-  assert.ok(html.includes('Approve'));
-  assert.ok(html.includes('Adjust'));
-  assert.ok(html.includes('Waive'));
-  assert.ok(html.includes('$150.00'));
-  assert.ok(html.includes('PROPOSED'));
-});
-
-test('INC-04: the Fees page wires the fee, hold and reconciliation RPCs', () => {
-  const html = readFileSync(`${root}src/ui/Index.html`, 'utf8');
-  for (const marker of [
-    'data-page="fees"', 'generateLateFeeCandidates', 'approveLateFee', 'waiveLateFee',
-    'adjustLateFee', 'placeHold', 'clearHold', 'markPeriodReady', 'getReconciliationStatus',
-    'listLateFeeCandidates', 'listFeePolicies',
+  // The accounting services remain in the backend; only the screens are gone.
+  const code = readFileSync(`${root}src/Code.gs`, 'utf8');
+  for (const rpc of [
+    'function recordPayment', 'function reconcilePayment',
+    'function generateLateFeeCandidates', 'function markPeriodReady',
   ]) {
-    assert.ok(html.includes(marker), `missing UI marker ${marker}`);
+    assert.ok(code.includes(rpc), `backend RPC still present: ${rpc}`);
   }
 });
-
-test('INC-04: the Fees page requests holds that apply to the selected period', () => {
-  const { context, document, calls } = loadUi({
-    responses: { listHolds: { holds: [], totalCount: 0, warnings: [] } },
-  });
-  document.getElementById('fr-period').value = '2026-12';
-  context.loadFeesPage();
-  const call = calls.find(entry => entry.method === 'listHolds');
-  assert.ok(call, 'the Fees page must load holds');
-  assert.deepEqual(JSON.parse(JSON.stringify(call.args[0])), { period: '2026-12' },
-    'holds are requested by period so lease-scoped holds covering the period are included');
-});
-
-test('INC-04: the holds table distinguishes period, lease and unrecognized scopes', () => {
-  const { context, document } = loadUi();
-  context.renderHolds([
-    {
-      hold_id: 'HLD-003', tenant_id: 'T-005', tenant_name: 'Jordan Example',
-      rent_period_or_lease_id: '2027-01', scope_kind: 'PERIOD', scope_warning: '',
-      reason: 'January dispute', active: true,
-    },
-    {
-      hold_id: 'HLD-004', tenant_id: 'T-005', tenant_name: 'Jordan Example',
-      rent_period_or_lease_id: 'L-005', scope_kind: 'LEASE', scope_warning: '',
-      reason: 'Lease dispute', active: true,
-    },
-    {
-      hold_id: 'HLD-005', tenant_id: 'T-006', tenant_name: 'Legacy Row',
-      rent_period_or_lease_id: '2027-01-15', scope_kind: 'INVALID',
-      scope_warning: 'Scope "2027-01-15" is not a YYYY-MM period or a known lease.',
-      reason: 'Legacy date', active: true,
-    },
-  ]);
-
-  const body = document.getElementById('fr-hold-body');
-  assert.equal(body.children.length, 3);
-  assert.equal(document.getElementById('fr-hold-wrap').style.display, 'block');
-
-  assert.ok(body.children[0].innerHTML.includes('2027-01'));
-  assert.ok(body.children[0].innerHTML.includes('period'));
-  assert.ok(body.children[1].innerHTML.includes('L-005'));
-  assert.ok(body.children[1].innerHTML.includes('lease'));
-  assert.ok(body.children[2].innerHTML.includes('2027-01-15'));
-  assert.ok(body.children[2].innerHTML.includes('unrecognized'));
-  assert.ok(body.children[0].innerHTML.includes('Clear'));
-});
-
-// =====================================================================
-// INC-05: dashboard and operator review
-// =====================================================================
 
 test('INC-05: the dashboard is the landing page and renders four summaries', () => {
   const { context, document, calls } = loadUi({
@@ -813,23 +674,26 @@ test('INC-05: the dashboard is the landing page and renders four summaries', () 
   assert.equal(kpis.includes('Next reminder'), false,
     'the simplified dashboard drops the reminder tile');
 
-  const readinessBadge = document.getElementById('dash-readiness-badge');
-  assert.equal(readinessBadge.textContent, 'Month review open');
-  assert.ok(readinessBadge.className.includes('badge-status'),
-    'OPEN stays visually distinct from READY and REVIEW NEEDED');
-  assert.equal(readinessBadge.className.includes('badge-active'), false);
   assert.equal(document.getElementById('dash-content').style.display, 'block');
   assert.equal(document.getElementById('dash-loading').style.display, 'none');
 
+  const attention = document.getElementById('dash-exceptions').innerHTML;
+  assert.equal(attention.includes('Month review'), false,
+    'reconciliation readiness is not a landlord-facing dashboard status');
+  assert.equal(attention.includes('not reconciled'), false,
+    'unreconciled payment detail is not shown in the simplified dashboard');
+
   const html = readFileSync(`${root}src/ui/Index.html`, 'utf8');
+  assert.equal(html.includes('id="dash-readiness-badge"'), false,
+    'reconciliation status is removed from the dashboard');
   assert.equal(html.includes('id="dash-tenant-body"'), false,
     'the dashboard does not render all tenant balances');
   assert.equal(html.includes('id="dash-payment-body"'), false,
-    'payment history lives on the Rent page');
+    'payment history is no longer a screen');
   assert.equal(html.includes('id="dash-run"'), false,
-    'run details live on the Notifications technical panel');
+    'run details live on the Reminders technical panel');
   assert.equal(html.includes('id="dash-quality"'), false,
-    'technical data-quality detail is summarised, not dumped');
+    'technical data-quality detail is not dumped');
 });
 
 test('INC-05: the dashboard total is the accountant snapshot, independent of charges', () => {
@@ -990,39 +854,48 @@ test('outstanding rent form refuses an empty amount without calling the server',
   assert.ok(document.getElementById('or-form-errors').textContent.includes('outstanding rent'));
 });
 
-test('INC-05: needs attention groups repeated warnings and routes to workflows', () => {
+test('INC-05: needs attention shows only actionable simplified issues', () => {
   const base = dashboardFixture();
-  const missingCharges = [1, 2, 3].map(index => ({
-    type: 'MISSING_RENT_CHARGE', severity: 'MEDIUM',
-    title: 'No rent charge for L-00' + index,
-    detail: 'An active lease has no rent charge', action_page: 'rent',
-    lease_id: 'L-00' + index, period: '2026-12',
-  }));
-  const fixture = dashboardFixture({ exceptions: base.exceptions.concat(missingCharges) });
-  const { context, document } = loadUi({ responses: { getDashboard: fixture } });
+  const fixture = dashboardFixture({
+    exceptions: base.exceptions.concat([
+      {
+        type: 'MISSING_RENT_CHARGE', severity: 'MEDIUM',
+        title: 'No rent charge for L-001',
+        detail: 'An active lease has no rent charge', action_page: 'rent',
+        lease_id: 'L-001', period: '2026-12',
+      },
+      {
+        type: 'NOTIFICATION_MISSED', severity: 'INFO',
+        title: 'Reminder date passed without a preview',
+        action_page: 'notifications', period: '2026-12',
+      },
+    ]),
+  });
+  const { context, document, calls } = loadUi({ responses: { getDashboard: fixture } });
 
   const attention = document.getElementById('dash-exceptions').innerHTML;
-  assert.ok(attention.includes(
-    '1 payment is not reconciled, so it is not counted as paid.'));
-  assert.ok(attention.includes(
-    '1 dispute hold suppressing reminders for affected tenants.'));
   assert.ok(attention.includes('1 lease expiring within 60 days.'));
-  assert.ok(attention.includes(
-    'Monthly rent charges have not been generated for 3 active leases.'),
-  'repeated "no rent charge" warnings collapse into one summary');
-  assert.equal(
-    (attention.match(/Monthly rent charges have not been generated/g) || []).length, 1);
-  assert.ok(attention.includes('Open rent'));
-  assert.ok(attention.includes('Review fees'));
-  assert.ok(attention.includes('Open leases'));
+  assert.ok(attention.includes('1 scheduled reminder date without a recorded preview.'));
+  assert.equal(attention.includes('not reconciled'), false,
+    'unreconciled payments are not a simplified-UI concern');
+  assert.equal(attention.includes('dispute hold'), false,
+    'fee-workflow holds are not surfaced on the dashboard');
+  assert.equal(attention.includes('rent charges'), false,
+    'charge-generation warnings are not surfaced');
+  assert.equal(attention.includes('Review fees'), false,
+    'no link to the removed fees screen');
+  assert.ok(attention.includes('View leases'));
+  assert.ok(attention.includes('Review reminders'));
   assert.equal(document.getElementById('dash-exception-count').textContent,
-    '4 item(s) need attention');
+    '2 item(s) need attention');
 
-  context.navigateDashboard('fees', '2026-12');
-  assert.equal(document.getElementById('fr-period').value, '2026-12');
+  context.navigateDashboard('leases', '2026-12');
+  assert.equal(document.getElementById('props-lease-view').style.display, 'block',
+    'the leases view opens inside Tenants & Properties');
+  assert.ok(calls.some(call => call.method === 'listLeases'));
 
-  context.navigateDashboard('rent', '2026-11');
-  assert.equal(document.getElementById('rp-period').value, '2026-11');
+  context.navigateDashboard('notifications', '2026-12');
+  assert.ok(calls.some(call => call.method === 'getNotificationScheduleStatus'));
 });
 
 test('INC-05: an empty dashboard says nothing needs attention', () => {
@@ -1040,86 +913,6 @@ test('INC-05: an empty dashboard says nothing needs attention', () => {
     'Nothing needs your attention right now.'));
   assert.equal(document.getElementById('dash-exception-count').textContent,
     'Nothing needs attention');
-});
-
-test('INC-05: READY with no blockers stays green', () => {
-  const base = dashboardFixture();
-  const ready = dashboardFixture({
-    readiness: {
-      status: 'READY', stored_status: 'READY', display_status: 'READY',
-      review_required: false, effective_ready: true, ready: true, revision: 108,
-      marked_ready_at_display: '12/06/2026, 08:00 AM',
-      blockers: [], affected_tenants: [], excluded_accounts: [],
-    },
-    kpis: {
-      ...base.kpis,
-      readiness_status: 'READY', readiness_stored_status: 'READY',
-      readiness_review_required: false, readiness_revision: 108,
-    },
-  });
-  const { context, document } = loadUi({ responses: { getDashboard: ready } });
-  context.loadDashboard();
-
-  const badge = document.getElementById('dash-readiness-badge');
-  assert.equal(badge.textContent, 'Month ready');
-  assert.ok(badge.className.includes('badge-active'));
-  assert.equal(badge.className.includes('badge-warning'), false);
-
-  const kpis = document.getElementById('dash-kpis').innerHTML;
-  assert.equal(kpis.includes('Month readiness'), false,
-    'technical readiness metrics are not dashboard summaries');
-  assert.equal(kpis.includes('Ledger revision'), false);
-});
-
-test('INC-05: READY with active blockers displays REVIEW REQUIRED and names affected tenants', () => {
-  const base = dashboardFixture();
-  const readyWithHold = dashboardFixture({
-    readiness: {
-      status: 'READY', stored_status: 'READY', display_status: 'REVIEW REQUIRED',
-      review_required: true, effective_ready: false, ready: false, revision: 91,
-      marked_ready_at_display: '11/20/2026, 06:00 PM',
-      blockers: [{
-        type: 'ACTIVE_HOLD',
-        detail: 'Active dispute holds block 2026-11: HLD-001',
-        holdIds: ['HLD-001'],
-        affected_tenants: [{tenant_id: 'T-012', tenant_name: 'Jamie Trial'}],
-      }],
-      affected_tenants: [{tenant_id: 'T-012', tenant_name: 'Jamie Trial'}],
-      excluded_accounts: [{
-        tenant_id: 'T-012', hold_id: 'HLD-001', scope: '2026-11',
-        reason: 'Payment dispute, November only',
-      }],
-    },
-    kpis: {
-      ...base.kpis,
-      readiness_status: 'REVIEW REQUIRED', readiness_stored_status: 'READY',
-      readiness_review_required: true, readiness_revision: 91,
-    },
-    exceptions: [{
-      type: 'MONTH_REVIEW_REQUIRED', severity: 'HIGH',
-      title: '2026-11 needs review before it is operational',
-      detail: 'Stored reconciliation status is READY, but current blockers invalidate its operational readiness: ACTIVE_HOLD',
-      action_page: 'fees', period: '2026-11',
-    }],
-  });
-  const { context, document } = loadUi({ responses: { getDashboard: readyWithHold } });
-  context.loadDashboard();
-
-  const badge = document.getElementById('dash-readiness-badge');
-  assert.equal(badge.textContent, 'Review needed');
-  assert.ok(badge.className.includes('badge-warning'));
-  assert.equal(badge.className.includes('badge-active'), false,
-    'REVIEW REQUIRED must never be shown as green READY');
-
-  const kpis = document.getElementById('dash-kpis').innerHTML;
-  assert.equal(kpis.includes('Month readiness'), false);
-
-  const attention = document.getElementById('dash-exceptions').innerHTML;
-  assert.ok(attention.includes(
-    'The ledger for this month changed after review; review it again if you use reconciliation.'));
-  assert.ok(attention.includes('Review fees'));
-  assert.equal(attention.includes('hlD-001'), false,
-    'technical blocker ids stay on the Fees screen');
 });
 
 test('INC-05: a failed dashboard load shows an error state instead of a blank page', () => {
@@ -1332,15 +1125,31 @@ test('INC-06: preview follows the selected schedule and explains exclusions', ()
   assert.ok(document.getElementById('nt-content').style.display, 'content is visible');
 
   const body = document.getElementById('nt-recipient-body');
-  assert.equal(body.children.length, 4, 'email and SMS are shown per tenant');
+  assert.equal(body.children.length, 1,
+    'only eligible recipients occupy the main table');
   const rows = body.children.map(row => row.innerHTML).join(' ');
   assert.ok(rows.includes('Test Property · Unit-1'), 'property and unit are shown');
-  assert.ok(rows.includes('No outstanding balance'), 'paid rent is explained plainly');
-  assert.ok(rows.includes('SMS permission not confirmed'),
+  assert.ok(rows.includes('Alpha Tenant'));
+  assert.ok(rows.includes('Email'));
+  assert.equal(rows.includes('No outstanding balance'),
+    false, 'excluded tenants are not listed in the main table');
+
+  const exclusions = document.getElementById('nt-exclusions');
+  assert.equal(exclusions.style.display, 'block', 'exclusions are available but collapsed');
+  const exclusionList = document.getElementById('nt-exclusion-list').innerHTML;
+  assert.ok(exclusionList.includes('No outstanding balance'),
+    'paid rent is explained plainly');
+  assert.ok(exclusionList.includes('SMS permission not confirmed'),
     'a channel without consent is explained plainly');
-  assert.ok(rows.includes('Tenant opted out'), 'an opt-out is explained plainly');
-  assert.equal(rows.includes('SMS_NO_CONSENT_OPTOUT_OR_NUMBER'), false,
+  assert.ok(exclusionList.includes('Tenant opted out'), 'an opt-out is explained plainly');
+  assert.equal(exclusionList.includes('SMS_NO_CONSENT_OPTOUT_OR_NUMBER'), false,
     'raw reason codes are not the landlord-facing explanation');
+  assert.ok(document.getElementById('nt-exclusion-summary').textContent
+    .includes('not included'));
+  assert.equal(document.getElementById('nt-exclusions').tagName, undefined,
+    'the exclusion container is a collapsible details element in the markup');
+  assert.ok(readFileSync(`${root}src/ui/Index.html`, 'utf8')
+    .includes('<details class="exclusion-panel" id="nt-exclusions"'));
   assert.ok(document.getElementById('nt-readiness').innerHTML.includes(
     'PREVIEW ONLY — NOTHING IS SENT'));
 
