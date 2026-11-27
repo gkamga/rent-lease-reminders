@@ -854,6 +854,76 @@ test('outstanding rent form refuses an empty amount without calling the server',
   assert.ok(document.getElementById('or-form-errors').textContent.includes('outstanding rent'));
 });
 
+test('outstanding rent form controls stay inside their card at phone widths', () => {
+  // Regression: a grid track defaulting to `minmax(auto, 1fr)` takes the
+  // select's widest option as its minimum, so the tenant selector, amount and
+  // date inputs overflowed the card at 320, 375 and 390px. The tracks must be
+  // shrinkable and the controls must fill (not widen) them.
+  const html = readFileSync(`${root}src/ui/Index.html`, 'utf8');
+
+  const grid = cssRule(html, '.form-grid');
+  assert.match(grid, /grid-template-columns:\s*minmax\(0,\s*1fr\)\s+minmax\(0,\s*1fr\)/,
+    'form tracks must be allowed to shrink below their content width');
+
+  const group = cssRule(html, '.form-group');
+  assert.match(group, /min-width:\s*0/, 'grid items must be allowed to shrink');
+
+  const controls = cssRule(
+    html, '.form-group input:not([type="checkbox"]):not([type="radio"]), .form-group select'
+  );
+  assert.match(controls, /width:\s*100%/, 'controls must fill the shrunken track');
+  assert.match(controls, /min-width:\s*0/, 'controls must not force a minimum width');
+
+  const mobileFormGrid = mediaRule(html, 640, '.form-grid');
+  assert.match(mobileFormGrid, /grid-template-columns:\s*minmax\(0,\s*1fr\)/,
+    'the phone layout must keep shrinkable tracks');
+  assert.equal(/(?:^|;)\s*grid-template-columns:\s*1fr\s*;/.test(mobileFormGrid), false,
+    'a bare 1fr track reintroduces the overflow');
+
+  for (const id of ['or-tenant', 'or-amount', 'or-as-of']) {
+    const wrapper = id === 'or-tenant' ? 'form-group full' : 'form-group';
+    assert.ok(
+      new RegExp(`<div class="${wrapper}">\\s*<label for="${id}">`).test(html),
+      `${id} must stay inside a .${wrapper} wrapper for the shrink rules to apply`
+    );
+  }
+});
+
+/** Return the declarations of the first rule whose selector matches exactly. */
+function cssRule(html, selector) {
+  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const match = html.match(new RegExp(`^\\s*${escaped}\\s*\\{([^}]*)\\}`, 'm'));
+  assert.ok(match, `missing CSS rule for ${selector}`);
+  return match[1];
+}
+
+/** Return the $selector rule inside the @media (max-width: $width) block. */
+function mediaRule(html, width, selector) {
+  const escapedSelector = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const marker = `@media (max-width: ${width}px) {`;
+  let index = html.indexOf(marker);
+  while (index !== -1) {
+    const block = balancedBlock(html, index + marker.length);
+    const match = block.match(new RegExp(`^\\s*${escapedSelector}\\s*\\{([^}]*)\\}`, 'm'));
+    if (match) { return match[1]; }
+    index = html.indexOf(marker, index + marker.length);
+  }
+  assert.fail(`missing ${selector} rule in @media (max-width: ${width}px)`);
+}
+
+/** Extract a brace-delimited block starting at $start (just past its open brace). */
+function balancedBlock(text, start) {
+  let depth = 1;
+  for (let i = start; i < text.length; i++) {
+    if (text[i] === '{') { depth++; }
+    else if (text[i] === '}') {
+      depth--;
+      if (depth === 0) { return text.slice(start, i); }
+    }
+  }
+  assert.fail('unbalanced CSS block');
+}
+
 test('INC-05: needs attention shows only actionable simplified issues', () => {
   const base = dashboardFixture();
   const fixture = dashboardFixture({
