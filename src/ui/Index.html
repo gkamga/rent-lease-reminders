@@ -3109,9 +3109,12 @@
               return;
             }
             state.editingFeePolicyId = '';
+            var unlinkedCount = (result.unlinked_lease_ids || []).length;
             message.innerHTML = '<div class="success-msg">Saved ' +
               escapeHtml(result.policy_id) + ' and applied it to ' +
-              (result.applied_lease_ids || []).length + ' lease(s). No fee was posted.</div>';
+              (result.applied_lease_ids || []).length + ' lease(s)' +
+              (unlinkedCount > 0 ? ', removed it from ' + unlinkedCount + ' lease(s)' : '') +
+              '. No fee was posted.</div>';
             loadLateFeeSettings();
           },
           failure: function (err) {

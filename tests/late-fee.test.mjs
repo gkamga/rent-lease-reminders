@@ -1178,6 +1178,39 @@ test('saveFeePolicy_ supports a percentage for one lease and leaves others alone
   assert.equal(leases.find(l => l.lease_id === 'L-002').late_fee_policy_id, saved.policy_id);
 });
 
+test('saveFeePolicy_ narrowing an existing policy unlinks leases no longer in scope', () => {
+  const {context} = setupMinimal({
+    leases: [
+      leaseRow({lease_id: 'L-001', tenant_id: 'T-001', late_fee_policy_id: 'FP-001'}),
+      leaseRow({lease_id: 'L-002', tenant_id: 'T-002', late_fee_policy_id: 'FP-001'}),
+    ],
+    tenants: [tenantRow(), tenantRow({tenant_id: 'T-002', name: 'Second Tenant'})],
+    feePolicies: [feePolicyRow({
+      policy_id: 'FP-001', lease_id_or_scope: 'ALL_ACTIVE_LEASES',
+    })],
+  });
+
+  const saved = context.saveFeePolicy_({
+    policy_id: 'FP-001',
+    lease_id_or_scope: 'L-002',
+    type: 'FIXED',
+    amount_or_rate: '6000',
+    effective_from: '2026-01-01',
+  });
+  assert.equal(saved.success, true, JSON.stringify(saved.errors));
+  assert.equal(saved.unlinked_lease_ids.length, 1);
+  assert.equal(saved.unlinked_lease_ids[0], 'L-001',
+    'the lease outside the narrowed scope is reported as unlinked');
+  const leases = readTab(context, 'Leases');
+  assert.equal(leases.find(l => l.lease_id === 'L-001').late_fee_policy_id, '',
+    'a lease removed from scope no longer authorizes the fee');
+  assert.equal(leases.find(l => l.lease_id === 'L-002').late_fee_policy_id, 'FP-001');
+  assert.equal(readTab(context, 'Charges').length, 1,
+    'narrowing scope never posts or removes a fee charge');
+  const actions = context.getAuditLog({}).map(entry => entry.action);
+  assert.ok(actions.includes('FEE_POLICY_UPDATED'));
+});
+
 test('saveFeePolicy_ updates an existing policy and audits the change', () => {
   const {context} = setupMinimal();
   const saved = context.saveFeePolicy_({

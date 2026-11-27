@@ -182,28 +182,36 @@ function saveFeePolicy_(data) {
 
     // Apply only by linking leases to the policy. Verification remains the
     // single authority that decides whether a fee is shown in a reminder.
+    // When an existing policy's scope is narrowed, a lease still linked to it
+    // but no longer inside the new scope is unlinked so the policy's stated
+    // scope and the leases that actually authorize it cannot diverge.
     var applied = [];
-    if (active) {
-      for (var l = 0; l < leases.length; l++) {
-        var lease = leases[l];
-        var inScope = scope === FEE_POLICY_SCOPE_ALL_
-          ? String(lease.status || '').toUpperCase() === 'ACTIVE'
-          : lease.lease_id === scope;
-        if (!inScope) {continue;}
-        if (String(lease.late_fee_policy_id || '') === policyId) {continue;}
+    var unlinked = [];
+    for (var l = 0; l < leases.length; l++) {
+      var lease = leases[l];
+      var linked = String(lease.late_fee_policy_id || '') === policyId;
+      var inScope = scope === FEE_POLICY_SCOPE_ALL_
+        ? String(lease.status || '').toUpperCase() === 'ACTIVE'
+        : lease.lease_id === scope;
+      if (active && inScope && !linked) {
         lease.late_fee_policy_id = policyId;
         lease.updated_at = now;
         applied.push(lease.lease_id);
+      } else if (existing && !inScope && linked) {
+        lease.late_fee_policy_id = '';
+        lease.updated_at = now;
+        unlinked.push(lease.lease_id);
       }
-      if (applied.length > 0) {setRows_('Leases', leases);}
     }
+    if (applied.length > 0 || unlinked.length > 0) {setRows_('Leases', leases);}
 
     recordAuditUnderLock_(
       existing ? 'FEE_POLICY_UPDATED' : 'FEE_POLICY_CREATED',
       'FEE_POLICY', policyId, before, JSON.stringify(row),
       'Late-fee policy ' + amount.type + ' ' + amount.stored +
         ' for ' + (scope === FEE_POLICY_SCOPE_ALL_ ? 'all active leases' : scope) +
-        '; applied to ' + applied.length + ' lease(s)'
+        '; applied to ' + applied.length + ' lease(s)' +
+        (unlinked.length > 0 ? '; unlinked ' + unlinked.join(', ') : '')
     );
 
     return {
@@ -211,6 +219,7 @@ function saveFeePolicy_(data) {
       policy_id: policyId,
       policy: decorateFeePolicy_(row),
       applied_lease_ids: applied,
+      unlinked_lease_ids: unlinked,
       posted_fee: false,
       errors: [],
     };
