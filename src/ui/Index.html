@@ -3348,7 +3348,7 @@
         if (code === 'UNIT_VACANT') return 'Unit is marked vacant';
         if (code === 'FEE_ONLY_DISABLED') return 'Fee-only reminders are turned off';
         if (code === 'NO_CURRENT_RENT_CHARGE') return 'No current rent charge';
-        if (code === 'NO_NEXT_RENT_CHARGE') return 'No upcoming rent charge';
+        if (code === 'INVALID_LEASE_RENT') return 'Lease rent is missing or invalid';
         if (code === 'TENANT_HOLD') return 'Reminders suppressed by a dispute hold';
         if (code === 'PERIOD_NOT_READY' || code === 'PERIOD_REVIEW_REQUIRED') {
           return 'This month is not ready for overdue reminders';
@@ -3357,7 +3357,6 @@
         if (code === 'INACTIVE') return 'Tenant is inactive';
         if (code === 'NO_ELIGIBLE_LEASE') return 'No active lease';
         if (code === 'CONFLICTING_ACTIVE_LEASE') return 'More than one active lease';
-        if (code === 'DUPLICATE_RENT_CHARGE') return 'Duplicate rent charge';
         if (code === 'ALREADY_SUBMITTED' || code === 'DUPLICATE_SENDLOG_KEY') {
           return 'A reminder was already recorded';
         }

@@ -803,7 +803,7 @@ function buildNotificationDashboardExceptions_(data, period, today) {
       'NOTIFICATION_DATA_CONFLICT', 'MEDIUM',
       'Duplicate rent charge for ' + key.split('|')[0],
       'Charges ' + rentChargeCounts[key].join(', ') + ' both post rent for ' + key +
-        '; upcoming-rent decisions are suppressed as DUPLICATE_RENT_CHARGE.',
+        '; upcoming-rent reminders use the lease rent and are not affected.',
       'notifications',
       { lease_id: key.split('|')[0], rent_period: key.split('|')[1], period: period }
     ));

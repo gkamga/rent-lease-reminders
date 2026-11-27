@@ -29,6 +29,8 @@ Provide basic authorized access for landlord and accountant. The accountant shou
 
 Dates use the property's time zone and calendar arithmetic. Examples: November 25 → December rent reminder; December 6 → December overdue notice; June 30 lease expiration → April 30 renewal reminder.
 
+**Upcoming-rent amount:** the monthly rent recorded on the covering lease for the target period. The app does not require, generate, post or reconcile a rent charge for this reminder. A covering lease without a valid rent amount is excluded with a clear reason rather than guessed.
+
 **Channels:** Send both email and SMS independently **where permitted**. SMS requires verified affirmative consent; honor opt-outs, STOP requests, invalid contacts and paused reminders. Missing SMS permission must not block an authorized email. Prevent duplicate sends for the same tenant, channel and reminder cycle.
 
 ## 4. Landlord's outstanding-rent workflow
@@ -91,6 +93,7 @@ The landlord-facing UI must use familiar terms, not internal database fields. Th
 | Test | Expected result |
 |---|---|
 | Month-end dates vary (28/29/30/31 days) | Upcoming reminder occurs exactly 5 calendar days before month-end. |
+| Upcoming rent with no generated rent charge | Preview uses the covering lease's monthly rent; no charge is created, posted or required. |
 | No outstanding-rent entry for the month | No overdue reminder, no warning and no late-tenant count for that tenant. |
 | Landlord enters $500 outstanding; approved fee $50 | December 6 overdue preview shows **$550**; no payment transaction entry needed. |
 | Landlord corrects a $400 balance to $0 | The overdue reminder is suppressed. |

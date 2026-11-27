@@ -16,12 +16,16 @@
  *  - PD-12: a corrected lease end date creates a new event key, but a prior
  *    delivery under a different end date holds the repeat for owner review.
  *
- * Simplified MVP 1.2 amendment (2026-11-26):
+ * Simplified MVP 1.2 amendments (2026-11-26):
  *  - The landlord enters only unpaid rent. A tenant with no current-month
  *    outstanding-rent entry is not reported late and receives no overdue
  *    reminder. Missing is neither evidence of payment nor a data-quality
  *    warning; it is simply not a positive reported balance. A positive but
  *    stale or invalid entry still holds for review.
+ *  - An upcoming-rent reminder is decided from active tenant/lease data and
+ *    the monthly rent recorded on the covering lease. It never requires,
+ *    generates, posts or reconciles a RENT charge; a lease with no valid rent
+ *    amount is suppressed as INVALID_LEASE_RENT rather than guessed.
  */
 
 var NOTIFICATION_WORKFLOW_HOLD_REASONS_ = [
@@ -73,60 +77,6 @@ function primaryLeaseForTenant_(tenantLeases) {
   if (active.length > 0) {return active[0];}
   if (future.length > 0) {return future[0];}
   return (tenantLeases || []).length > 0 ? tenantLeases[0] : null;
-}
-
-function postedRentChargesForLeasePeriod_(charges, leaseId, period) {
-  var rows = [];
-  for (var i = 0; i < (charges || []).length; i++) {
-    var charge = charges[i];
-    if (charge.category !== 'RENT') {continue;}
-    if (charge.status !== CHARGE_STATUS_POSTED_) {continue;}
-    if (charge.lease_id !== leaseId || charge.rent_period !== period) {continue;}
-    rows.push(charge);
-  }
-  return rows;
-}
-
-/**
- * Every POSTED RENT charge for a tenant-period, regardless of lease. Rent is
- * billed once per tenant-period: when a superseded predecessor holds the
- * charge and the eligible successor holds none, the notice must still see the
- * one authoritative charge instead of suppressing the reminder (F1).
- */
-function postedRentChargesForTenantPeriod_(charges, tenantId, period) {
-  var rows = [];
-  for (var i = 0; i < (charges || []).length; i++) {
-    var charge = charges[i];
-    if (charge.category !== 'RENT') {continue;}
-    if (charge.status !== CHARGE_STATUS_POSTED_) {continue;}
-    if (charge.tenant_id !== tenantId || charge.rent_period !== period) {continue;}
-    rows.push(charge);
-  }
-  return rows;
-}
-
-/**
- * Resolve the authoritative POSTED rent charge(s) for a decision.
- *
- * The eligible lease's own charge wins. Only when it has none does the search
- * widen to the whole tenant-period, so a billed predecessor never suppresses a
- * notice for its accepted successor. The fallback never merges charges across
- * leases; more than one tenant-period charge is still a duplicate conflict.
- */
-function resolvePeriodRentCharges_(charges, tenantId, lease, period) {
-  // Always look at the whole tenant-period first so a legacy duplicate under a
-  // different lease is surfaced even when the eligible lease has its own
-  // charge. A single charge is authoritative; the billed lease may differ from
-  // the eligible one after a supersession.
-  var tenantCharges = postedRentChargesForTenantPeriod_(charges, tenantId, period);
-  if (tenantCharges.length > 1) {
-    return { posted: tenantCharges, crossLease: true };
-  }
-  if (tenantCharges.length === 1) {
-    var ownLease = !!lease && tenantCharges[0].lease_id === lease.lease_id;
-    return { posted: tenantCharges, crossLease: !ownLease };
-  }
-  return { posted: [], crossLease: false };
 }
 
 /** Per-channel contact/consent eligibility. Channels are independent. */
@@ -660,49 +610,23 @@ function buildUpcomingRentWorkflow_(context, runDate) {
 
     var amountCents = 0;
     var dueDate = '';
-    var resolved = { posted: [], crossLease: false };
-    var posted = resolved.posted;
 
+    // Simplified MVP 1.2: the amount comes from the covering lease's recorded
+    // monthly rent. The Charges tab is never consulted, and no RENT charge is
+    // required, generated, posted or reconciled for this reminder.
     if (reasonCode === 'ELIGIBLE') {
-      resolved = resolvePeriodRentCharges_(
-        context.data.Charges || [], tenant.tenant_id, lease, period
-      );
-      posted = resolved.posted;
-      if (posted.length === 0) {
-        reasonCode = 'NO_NEXT_RENT_CHARGE';
-        reasonDetail = 'No POSTED rent charge exists for ' + period + '.';
-      } else if (posted.length > 1) {
-        reasonCode = 'DUPLICATE_RENT_CHARGE';
-        reasonDetail = 'More than one POSTED rent charge exists for ' + period + '.';
-        warningsForTenant.push({
-          type: 'DUPLICATE_RENT_CHARGE', lease_id: lease ? lease.lease_id : '',
-          charge_ids: posted.map(function (item) { return item.charge_id; }),
-        });
-      }
-    }
-
-    if (resolved.crossLease && posted.length > 0) {
-      warningsForTenant.push({
-        type: 'RENT_CHARGE_ON_SUPERSEDED_LEASE',
-        detail: 'The POSTED rent charge for ' + period + ' is billed under lease ' +
-          posted[0].lease_id + ', not the eligible lease ' +
-          (lease ? lease.lease_id : '') + '; the billed charge is authoritative.',
-      });
-    }
-
-    if (posted.length === 1) {
-      amountCents = parseInt(posted[0].amount_cents, 10) || 0;
-      dueDate = normalizeDateOnlyValue_(posted[0].due_date);
-      var leaseRent = parseInt(lease && lease.rent_cents, 10) || 0;
-      if (lease && leaseRent > 0 && amountCents !== leaseRent) {
-        warningsForTenant.push({
-          type: 'RENT_CHARGE_MISMATCH',
-          detail: 'The POSTED charge (' + amountCents + ' cents) differs from the lease rent (' +
-            leaseRent + ' cents); the billed charge is authoritative.',
-        });
+      var leaseRentCents = parsePositiveCents_(lease ? lease.rent_cents : null);
+      if (leaseRentCents === null) {
+        reasonCode = 'INVALID_LEASE_RENT';
+        reasonDetail = 'Lease ' + (lease && lease.lease_id ? lease.lease_id : '') +
+          ' has no valid monthly rent amount for ' + period + '.';
+      } else {
+        amountCents = leaseRentCents;
+        dueDate = dueDateForPeriod_(period, lease.due_day) || '';
       }
     } else if (lease) {
-      amountCents = parseInt(lease.rent_cents, 10) || 0;
+      // Suppressed rows still carry the lease rent as preview evidence.
+      amountCents = parsePositiveCents_(lease.rent_cents) || 0;
       dueDate = dueDateForPeriod_(period, lease.due_day) || '';
     }
 
