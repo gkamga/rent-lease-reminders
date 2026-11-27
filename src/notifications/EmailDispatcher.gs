@@ -277,7 +277,7 @@ function validateEmailEventBeforeSend_(item, config, guardData, guardPreview, no
   }
 
   if (item.notice_type === 'OVERDUE_RENT') {
-    // Simplified MVP 1.1: the overdue amount is the accountant-confirmed
+    // Simplified MVP 1.2: the overdue amount is the landlord-entered
     // snapshot, not the reconciliation ledger. The fresh guardPreview above
     // re-assessed the snapshot (missing/stale/invalid/paid/fee) and the amount
     // equality check above rejects a changed amount. Only the tenant hold is

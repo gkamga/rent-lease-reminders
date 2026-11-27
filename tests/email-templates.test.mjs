@@ -103,3 +103,19 @@ test('the payload digest is stable and changes with any payload field', () => {
     assert.notEqual(value, first);
   }
 });
+
+test('overdue templates describe landlord records, not reconciliation, and keep the breakdown', () => {
+  const overdue = TEMPLATES.filter(template => template.notice_type === 'OVERDUE_RENT');
+  assert.ok(overdue.length > 0);
+  for (const template of overdue) {
+    const text = String(template.subject || '') + ' ' + String(template.body || '');
+    assert.equal(/reconciled/i.test(text), false,
+      'overdue copy must not describe reconciliation');
+    assert.ok(/\{\{unpaid_rent\}\}|\{\{period_balance\}\}/.test(text),
+      'the overdue copy keeps the unpaid-rent amount');
+    assert.ok(/\{\{unpaid_fee\}\}/.test(text), 'the overdue copy keeps the fee amount');
+  }
+  const email = overdue.find(template => template.channel === 'EMAIL');
+  assert.ok(/\{\{as_of_date\}\}/.test(String(email.body)),
+    'the email copy keeps the as-of date');
+});

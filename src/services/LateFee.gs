@@ -41,6 +41,191 @@ function listFeePolicies_() {
   return (data.FeePolicies || []).map(decorateFeePolicy_);
 }
 
+var FEE_POLICY_SCOPE_ALL_ = 'ALL_ACTIVE_LEASES';
+var FEE_POLICY_DEFAULT_GRACE_RULE_ = 'Assess on the 6th, after grace through the 5th';
+
+function feePolicyBool_(value) {
+  return value === true || value === 'True' || value === 'true';
+}
+
+/**
+ * Normalize a landlord-friendlier policy amount. FIXED is a positive integer
+ * cents value. PERCENT is a decimal rate in (0, 1], matching
+ * `resolveLateFeeAmount_`; the UI converts a percentage such as 5 into 0.05.
+ */
+function normalizeFeePolicyAmount_(type, value) {
+  var upper = String(type || '').trim().toUpperCase();
+  if (upper === 'FIXED') {
+    var cents = parsePositiveCents_(value);
+    if (cents === null || cents > LEDGER_MAX_AMOUNT_CENTS_) {return null;}
+    return { type: 'FIXED', stored: String(cents) };
+  }
+  if (upper === 'PERCENT') {
+    var text = String(value === undefined || value === null ? '' : value).trim();
+    if (!text) {return null;}
+    var rate = Number(text);
+    if (!isFinite(rate) || rate <= 0 || rate > 1) {return null;}
+    return { type: 'PERCENT', stored: String(rate) };
+  }
+  return null;
+}
+
+/**
+ * Create, update and apply a landlord-approved late-fee policy.
+ *
+ * The policy is an ordinary FeePolicies row; the calculation engine is
+ * unchanged. Applying the policy only links it to the chosen lease(s) through
+ * `late_fee_policy_id` so the existing per-lease verification decides whether
+ * a fee is authorized. No charge is posted, no fee is generated and
+ * `FEE_AUTO_POST_ENABLED` is untouched.
+ */
+function saveFeePolicy_(data) {
+  requireOwner_();
+  if (!data || typeof data !== 'object') {
+    throw new Error('Fee policy data is required.');
+  }
+
+  var policyId = String(data.policy_id === undefined || data.policy_id === null
+    ? '' : data.policy_id).trim();
+  if (policyId && !isValidId_('policy_id', policyId)) {
+    return { success: false, errors: ['policy_id must start with FP-.'], policy_id: null };
+  }
+
+  var scope = String(data.lease_id_or_scope === undefined || data.lease_id_or_scope === null
+    ? '' : data.lease_id_or_scope).trim();
+  if (!scope) {
+    return {
+      success: false,
+      errors: ['Choose all active leases or one lease for this policy.'],
+      policy_id: null,
+    };
+  }
+  if (scope !== FEE_POLICY_SCOPE_ALL_ && !isValidId_('lease_id', scope)) {
+    return { success: false, errors: ['lease_id_or_scope must be a lease in L-### format.'], policy_id: null };
+  }
+
+  var amount = normalizeFeePolicyAmount_(data.type, data.amount_or_rate);
+  if (!amount) {
+    return {
+      success: false,
+      errors: ['Enter a fixed fee greater than $0 or a percentage greater than 0 and at most 100.'],
+      policy_id: null,
+    };
+  }
+
+  var effectiveFrom = normalizeDateOnlyValue_(data.effective_from);
+  if (!effectiveFrom) {
+    effectiveFrom = localDateString_(new Date(), getConfiguredTimeZone_());
+  }
+  if (!isValidDate_(effectiveFrom)) {
+    return { success: false, errors: ['effective_from must be a valid YYYY-MM-DD date.'], policy_id: null };
+  }
+
+  var notes = String(data.notes === undefined || data.notes === null ? '' : data.notes).trim();
+  if (notes.length > 500) {
+    return { success: false, errors: ['Notes must be 500 characters or fewer.'], policy_id: null };
+  }
+  var active = data.active === undefined || data.active === null
+    ? true : feePolicyBool_(data.active);
+
+  return withLock_(function () {
+    var snapshot = readLedgerSnapshot_();
+    var policies = snapshot.FeePolicies || [];
+    var leases = snapshot.Leases || [];
+    var actor = currentActor_();
+    var now = ledgerNowIso_();
+
+    if (scope !== FEE_POLICY_SCOPE_ALL_) {
+      var scopeExists = false;
+      for (var s = 0; s < leases.length; s++) {
+        if (leases[s].lease_id === scope) {scopeExists = true; break;}
+      }
+      if (!scopeExists) {
+        return { success: false, errors: ['Lease ' + scope + ' not found.'], policy_id: null };
+      }
+    }
+
+    var existing = null;
+    var index = -1;
+    if (policyId) {
+      for (var p = 0; p < policies.length; p++) {
+        if (String(policies[p].policy_id) === policyId) {
+          existing = policies[p];
+          index = p;
+          break;
+        }
+      }
+      if (!existing) {
+        return { success: false, errors: ['Fee policy ' + policyId + ' not found.'], policy_id: null };
+      }
+    } else {
+      var existingIds = [];
+      for (var id = 0; id < policies.length; id++) {existingIds.push(policies[id].policy_id);}
+      policyId = nextLedgerId_('FP-', 3, existingIds);
+    }
+
+    var before = existing ? JSON.stringify(existing) : null;
+    var row = existing || {};
+    row.policy_id = policyId;
+    row.lease_id_or_scope = scope;
+    row.type = amount.type;
+    row.amount_or_rate = amount.stored;
+    row.base = 'UNPAID_RENT';
+    row.effective_from = effectiveFrom;
+    row.grace_rule = FEE_POLICY_DEFAULT_GRACE_RULE_;
+    row.approved_by = actor;
+    row.active = active ? 'True' : 'False';
+    row.notes = notes;
+
+    if (index === -1) {policies.push(row);} else {policies[index] = row;}
+    setRows_('FeePolicies', policies);
+
+    // Apply only by linking leases to the policy. Verification remains the
+    // single authority that decides whether a fee is shown in a reminder.
+    // When an existing policy's scope is narrowed, a lease still linked to it
+    // but no longer inside the new scope is unlinked so the policy's stated
+    // scope and the leases that actually authorize it cannot diverge.
+    var applied = [];
+    var unlinked = [];
+    for (var l = 0; l < leases.length; l++) {
+      var lease = leases[l];
+      var linked = String(lease.late_fee_policy_id || '') === policyId;
+      var inScope = scope === FEE_POLICY_SCOPE_ALL_
+        ? String(lease.status || '').toUpperCase() === 'ACTIVE'
+        : lease.lease_id === scope;
+      if (active && inScope && !linked) {
+        lease.late_fee_policy_id = policyId;
+        lease.updated_at = now;
+        applied.push(lease.lease_id);
+      } else if (existing && !inScope && linked) {
+        lease.late_fee_policy_id = '';
+        lease.updated_at = now;
+        unlinked.push(lease.lease_id);
+      }
+    }
+    if (applied.length > 0 || unlinked.length > 0) {setRows_('Leases', leases);}
+
+    recordAuditUnderLock_(
+      existing ? 'FEE_POLICY_UPDATED' : 'FEE_POLICY_CREATED',
+      'FEE_POLICY', policyId, before, JSON.stringify(row),
+      'Late-fee policy ' + amount.type + ' ' + amount.stored +
+        ' for ' + (scope === FEE_POLICY_SCOPE_ALL_ ? 'all active leases' : scope) +
+        '; applied to ' + applied.length + ' lease(s)' +
+        (unlinked.length > 0 ? '; unlinked ' + unlinked.join(', ') : '')
+    );
+
+    return {
+      success: true,
+      policy_id: policyId,
+      policy: decorateFeePolicy_(row),
+      applied_lease_ids: applied,
+      unlinked_lease_ids: unlinked,
+      posted_fee: false,
+      errors: [],
+    };
+  });
+}
+
 /**
  * A lease is verified to authorize a late fee only when it links to an active
  * policy by `late_fee_policy_id`. Unverified leases must never post a fee.

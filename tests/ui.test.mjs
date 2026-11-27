@@ -1093,50 +1093,53 @@ function notificationStatusFixture() {
   };
 }
 
-test('INC-06/INC-07: the Notifications page exposes dry-run and email controls', () => {
+test('Simplified 1.2: the Reminders page is three cards plus recent history', () => {
   const html = readFileSync(`${root}src/ui/Index.html`, 'utf8');
+  const notifStart = html.indexOf('id="page-notifications"');
+  const tenantModal = html.indexOf('<!-- ======== Tenant Form Modal');
+  assert.ok(notifStart > -1 && tenantModal > notifStart);
+  const remindersMarkup = html.slice(notifStart, tenantModal);
+
   for (const marker of [
-    'data-page="notifications"',
-    'id="page-notifications" class="page"',
     'PREVIEW ONLY — NOTHING IS SENT',
-    'id="nt-date"',
-    'aria-label="Notification run date"',
-    'id="nt-preview"',
-    'id="nt-record"',
-    'id="nt-schedule-note"',
-    'id="nt-type-upcoming"',
-    'id="nt-type-overdue"',
-    'id="nt-type-renewal"',
-    'id="nt-recipient-wrap"',
-    'id="nt-recipient-body"',
-    'id="nt-message-select"',
-    'id="nt-message-preview"',
-    'id="nt-review-banner"',
-    'id="nt-review-note"',
+    'id="nt-card-upcoming"', 'id="nt-card-overdue"', 'id="nt-card-renewal"',
+    'Preview Reminder',
+    'id="nt-date"', 'aria-label="Notification run date"',
+    'id="nt-preview"', 'id="nt-schedule-note"',
+    'id="nt-recipient-wrap"', 'id="nt-recipient-body"',
+    'id="nt-message-select"', 'id="nt-message-preview"',
+    'id="nt-review-banner"', 'id="nt-review-note"',
     'This preview sends nothing and changes nothing',
-    'id="nt-last-run"',
-    'id="nt-technical"',
-    'id="nt-run-status"',
-    'class="table-wrap"',
-    'id="nt-email-card"',
-    'id="nt-delivery-badge"',
-    'id="nt-kill-banner"',
-    'id="nt-test-controls"',
-    'id="nt-recovery-controls"',
-    'id="nt-email-exception-body"',
-    'id="nt-email-plan-body"',
-    'ACCEPTED means accepted by Google',
+    'id="nt-exclusions"', 'id="nt-history-card"', 'id="nt-history-body"',
   ]) {
-    assert.ok(html.includes(marker), `missing notifications marker ${marker}`);
+    assert.ok(remindersMarkup.includes(marker), `missing reminders marker ${marker}`);
   }
   for (const removed of [
+    'id="nt-type-upcoming"', 'id="nt-type-overdue"', 'id="nt-type-renewal"',
+    'id="nt-technical"', 'id="nt-record"', 'id="nt-email-card"', 'id="nt-sms-card"',
     'id="nt-filter-type"', 'id="nt-filter-channel"',
     'id="nt-filter-decision"', 'id="nt-filter-reason"',
     'id="nt-decision-body"', 'id="nt-detail"',
   ]) {
-    assert.equal(html.includes(removed), false,
-      `the simplified flow removed technical control ${removed}`);
+    assert.equal(remindersMarkup.includes(removed), false,
+      `the landlord-facing reminders page does not expose ${removed}`);
   }
+
+  const settingsStart = html.indexOf('id="settings-modal"');
+  assert.ok(settingsStart > -1);
+  for (const marker of [
+    'Advanced delivery diagnostics and owner tools', 'id="nt-technical"',
+    'id="nt-record"', 'id="nt-run-status"', 'id="nt-email-card"',
+    'id="nt-delivery-badge"', 'id="nt-kill-banner"', 'id="nt-test-controls"',
+    'id="nt-recovery-controls"', 'id="nt-email-exception-body"',
+    'id="nt-email-plan-body"', 'ACCEPTED means accepted by Google',
+    'id="nt-sms-card"', 'id="nt-poll-sms"',
+    'id="late-fees-section"', 'id="lf-policy-save"',
+  ]) {
+    assert.ok(html.indexOf(marker) > settingsStart,
+      `advanced control ${marker} lives in Settings`);
+  }
+
   const start = html.indexOf('// Notifications (INC-06 dry run; simplified preview flow)');
   const end = html.indexOf('// Utility');
   assert.ok(start > -1 && end > start, 'notification script block must be identifiable');
@@ -1144,6 +1147,7 @@ test('INC-06/INC-07: the Notifications page exposes dry-run and email controls',
   assert.ok(script.includes("serverCall('previewNotifications'"));
   assert.ok(script.includes("serverCall('runNotificationDryRun'"));
   assert.ok(script.includes("serverCall('getNotificationScheduleStatus'"));
+  assert.ok(script.includes("serverCall('getRecentReminders'"));
   for (const forbidden of [
     'sendNotification', 'retryNotification', 'postLateFee', 'MailApp', 'GmailApp',
     'UrlFetchApp', 'ScriptApp', 'approveLateFee', 'markPeriodReady',
@@ -1173,9 +1177,7 @@ test('INC-06: preview follows the selected schedule and explains exclusions', ()
   assert.ok(document.getElementById('nt-schedule-note').textContent.includes(
     'Upcoming rent is scheduled for Dec 26, 2026'));
 
-  document.getElementById('nt-type-upcoming').checked = false;
-  document.getElementById('nt-type-overdue').checked = true;
-  context.selectNotificationType();
+  context.selectNotificationType('OVERDUE_RENT');
   assert.equal(document.getElementById('nt-date').value, '2026-12-06');
   context.previewNotificationDryRun();
 
@@ -1200,7 +1202,9 @@ test('INC-06: preview follows the selected schedule and explains exclusions', ()
   const rows = body.children.map(row => row.innerHTML).join(' ');
   assert.ok(rows.includes('Test Property · Unit-1'), 'property and unit are shown');
   assert.ok(rows.includes('Alpha Tenant'));
-  assert.ok(rows.includes('Email'));
+  assert.ok(rows.includes('Ready'), 'the eligible email channel is shown');
+  assert.ok(rows.includes('SMS permission not confirmed'),
+    'SMS eligibility is shown beside the eligible email');
   assert.equal(rows.includes('No outstanding balance'),
     false, 'excluded tenants are not listed in the main table');
 
@@ -1209,8 +1213,6 @@ test('INC-06: preview follows the selected schedule and explains exclusions', ()
   const exclusionList = document.getElementById('nt-exclusion-list').innerHTML;
   assert.ok(exclusionList.includes('No outstanding balance'),
     'paid rent is explained plainly');
-  assert.ok(exclusionList.includes('SMS permission not confirmed'),
-    'a channel without consent is explained plainly');
   assert.ok(exclusionList.includes('Tenant opted out'), 'an opt-out is explained plainly');
   assert.equal(exclusionList.includes('SMS_NO_CONSENT_OPTOUT_OR_NUMBER'), false,
     'raw reason codes are not the landlord-facing explanation');
@@ -1252,9 +1254,7 @@ test('INC-06: recording a dry run states that no message was sent', () => {
     },
   });
   context.showPage('notifications');
-  document.getElementById('nt-type-upcoming').checked = false;
-  document.getElementById('nt-type-overdue').checked = true;
-  context.selectNotificationType();
+  context.selectNotificationType('OVERDUE_RENT');
   context.recordNotificationDryRun();
 
   const recordCalls = calls.filter(call => call.method === 'runNotificationDryRun');
@@ -1277,7 +1277,7 @@ test('INC-06: a failed preview shows an error state instead of a blank page', ()
   assert.ok(document.getElementById('nt-error').textContent.includes('Error previewing'));
 });
 
-test('INC-06: the notifications technical panel shows the latest recorded run', () => {
+test('INC-06: the advanced diagnostics show the latest recorded run', () => {
   const { context, document } = loadUi({
     responses: { getNotificationScheduleStatus: notificationStatusFixture() },
   });
@@ -1288,8 +1288,8 @@ test('INC-06: the notifications technical panel shows the latest recorded run', 
   const html = readFileSync(`${root}src/ui/Index.html`, 'utf8');
   assert.equal(html.includes('id="dash-run"'), false,
     'execution details moved off the landlord dashboard');
-  assert.ok(html.includes('id="nt-technical"'),
-    'technical delivery details remain available on Notifications');
+  assert.ok(html.indexOf('id="nt-technical"') > html.indexOf('id="settings-modal"'),
+    'technical delivery details live in Settings, not the Reminders page');
 });
 
 test('INC-05: the dashboard source is accessible, mobile-ready and read-only', () => {
@@ -1361,7 +1361,7 @@ test('INC-07: the delivery panel shows mode-specific controls and a kill-switch 
       getEmailDeliveryStatus: emailDeliveryFixture(),
     },
   });
-  testUi.context.showPage('notifications');
+  testUi.context.openSettings();
   assert.equal(testUi.document.getElementById('nt-delivery-badge').textContent, 'TEST');
   assert.equal(testUi.document.getElementById('nt-test-controls').style.display, 'block');
   assert.equal(testUi.document.getElementById('nt-recovery-controls').style.display, 'none');
@@ -1373,7 +1373,7 @@ test('INC-07: the delivery panel shows mode-specific controls and a kill-switch 
       getEmailDeliveryStatus: emailDeliveryFixture({ mode: 'LIVE' }),
     },
   });
-  liveUi.context.showPage('notifications');
+  liveUi.context.openSettings();
   assert.equal(liveUi.document.getElementById('nt-test-controls').style.display, 'none');
   assert.equal(liveUi.document.getElementById('nt-recovery-controls').style.display, 'block');
 
@@ -1383,7 +1383,7 @@ test('INC-07: the delivery panel shows mode-specific controls and a kill-switch 
       getEmailDeliveryStatus: emailDeliveryFixture({ mode: 'LIVE', kill_switch: true }),
     },
   });
-  killed.context.showPage('notifications');
+  killed.context.openSettings();
   assert.equal(killed.document.getElementById('nt-kill-banner').style.display, 'block');
   assert.equal(killed.document.getElementById('nt-test-controls').style.display, 'none');
   assert.equal(killed.document.getElementById('nt-recovery-controls').style.display, 'none');
@@ -1405,7 +1405,7 @@ test('INC-07: delivery exceptions are rendered masked and escape HTML', () => {
       }),
     },
   });
-  context.showPage('notifications');
+  context.openSettings();
   const body = document.getElementById('nt-email-exception-body');
   assert.equal(body.children.length, 1);
   const rendered = body.children[0].innerHTML;
@@ -1439,7 +1439,7 @@ test('INC-07: owner email actions send the exact RPC arguments and confirmations
       resolveUnknownEmailEvent: { success: true, resolution: 'CONFIRMED_SENT' },
     },
   });
-  context.showPage('notifications');
+  context.openSettings();
 
   document.getElementById('nt-test-notice-type').value = 'OVERDUE_RENT';
   document.getElementById('nt-test-confirm').value = 'SEND TEST EMAIL';
@@ -1525,7 +1525,7 @@ test('INC-08 PR-C: the SMS panel renders health, masked events and exceptions', 
     },
   });
 
-  context.showPage('notifications');
+  context.openSettings();
   assert.equal(document.getElementById('nt-sms-badge').textContent, 'LIVE');
   assert.equal(document.getElementById('nt-sms-kill-banner').style.display, 'none');
   const summary = document.getElementById('nt-sms-summary').innerHTML;
@@ -1560,6 +1560,135 @@ test('INC-08 PR-C: the SMS kill-switch banner is shown from health', () => {
     },
   });
 
-  context.showPage('notifications');
+  context.openSettings();
   assert.equal(document.getElementById('nt-sms-kill-banner').style.display, 'block');
+});
+
+test('Simplified 1.2: reminder cards show the schedule and drive the preview date', () => {
+  const { context, document } = loadUi({
+    responses: { getNotificationScheduleStatus: notificationStatusFixture() },
+  });
+  context.showPage('notifications');
+
+  assert.ok(document.getElementById('nt-card-status-upcoming').textContent
+    .includes('Dec 26, 2026'));
+  assert.ok(document.getElementById('nt-card-status-overdue').textContent
+    .includes('Dec 6, 2026'));
+
+  context.selectNotificationType('OVERDUE_RENT');
+  assert.equal(context.state.reminderType, 'OVERDUE_RENT');
+  assert.equal(document.getElementById('nt-date').value, '2026-12-06');
+  assert.ok(document.getElementById('nt-schedule-note').textContent
+    .includes('Overdue rent is scheduled for Dec 6, 2026'));
+  assert.ok(document.getElementById('nt-card-status-renewal').textContent
+    .includes('Nov 30, 2026'));
+});
+
+test('Simplified 1.2: recent reminders history shows recorded sends and the latest run', () => {
+  const { context, document } = loadUi({
+    responses: {
+      getRecentReminders: {
+        success: true,
+        events: [
+          { event_key: 'OVERDUE_RENT|T-001|2026-12|EMAIL', notice_type: 'OVERDUE_RENT',
+            channel: 'EMAIL', tenant_id: 'T-001', tenant_name: 'Alpha Tenant',
+            status: 'ACCEPTED', at: '2026-12-06T12:00:00Z' },
+          { event_key: 'LEASE_RENEWAL|L-001|2027-01-20|SMS', notice_type: 'LEASE_RENEWAL',
+            channel: 'SMS', tenant_id: 'T-001', tenant_name: 'Alpha Tenant',
+            status: 'FAILED', error_code: 'SMS_PROVIDER_REJECTED',
+            at: '2026-11-20T12:00:00Z' },
+        ],
+        runs: [{
+          run_id: 'RUN-20261206-OVERDUE_RENT', job_name: 'OVERDUE_RENT',
+          scheduled_for: '2026-12-06', status: 'DRY_RUN_COMPLETE',
+          eligible_count: 3, sent_count: 0, held_count: 2, failed_count: 0,
+        }],
+      },
+    },
+  });
+  context.showPage('notifications');
+
+  const body = document.getElementById('nt-history-body');
+  assert.equal(body.children.length, 2);
+  const rendered = body.children.map(row => row.innerHTML).join(' ');
+  assert.ok(rendered.includes('Alpha Tenant'));
+  assert.ok(rendered.includes('Accepted'));
+  assert.ok(rendered.includes('Failed'));
+  assert.ok(rendered.includes('sms provider rejected'),
+    'a failed send explains why in plain language');
+  assert.equal(rendered.includes('2026-12-06T12:00:00Z'), false,
+    'timestamps are formatted, not dumped');
+  const runs = document.getElementById('nt-history-runs').textContent;
+  assert.ok(runs.includes('eligible 3'));
+  assert.ok(runs.includes('held 2'));
+});
+
+test('Simplified 1.2: Settings saves a fixed or percentage late-fee policy', () => {
+  const { context, document, calls } = loadUi({
+    responses: {
+      getAuditLog: [],
+      listFeePolicies: [{
+        policy_id: 'FP-FIX50', lease_id_or_scope: 'ALL_ACTIVE_LEASES', type: 'FIXED',
+        amount_or_rate: '5000', effective_from: '2026-01-01', active: true,
+      }],
+      listLeases: [{
+        lease_id: 'L-001', tenant_name: 'Alpha Tenant', rent_dollars: '$1,500.00',
+        rent_cents: 150000, status: 'ACTIVE',
+      }],
+      saveFeePolicy: { success: true, policy_id: 'FP-001', applied_lease_ids: ['L-001'] },
+    },
+  });
+  context.openSettings();
+
+  assert.ok(document.getElementById('late-fee-list').innerHTML.includes('FP-FIX50'));
+  assert.ok(document.getElementById('late-fee-list').innerHTML.includes('All active leases'));
+  assert.ok(document.getElementById('lf-policy-scope').innerHTML.includes('Alpha Tenant'));
+
+  document.getElementById('lf-policy-scope').value = 'ALL_ACTIVE_LEASES';
+  document.getElementById('lf-policy-type').value = 'FIXED';
+  document.getElementById('lf-policy-amount').value = '50.00';
+  document.getElementById('lf-policy-effective').value = '2026-01-01';
+  context.saveLateFeePolicy();
+
+  const saved = calls.filter(call => call.method === 'saveFeePolicy').pop();
+  assert.equal(saved.args[0].amount_or_rate, '5000');
+  assert.equal(saved.args[0].type, 'FIXED');
+  assert.equal(saved.args[0].lease_id_or_scope, 'ALL_ACTIVE_LEASES');
+  assert.ok(document.getElementById('late-fee-msg').innerHTML
+    .includes('No fee was posted'));
+
+  document.getElementById('lf-policy-type').value = 'PERCENT';
+  document.getElementById('lf-policy-amount').value = '5';
+  context.saveLateFeePolicy();
+  const percent = calls.filter(call => call.method === 'saveFeePolicy').pop();
+  assert.equal(percent.args[0].amount_or_rate, '0.05');
+  assert.equal(percent.args[0].type, 'PERCENT');
+
+  document.getElementById('lf-policy-type').value = 'FIXED';
+  document.getElementById('lf-policy-amount').value = '0';
+  context.saveLateFeePolicy();
+  assert.ok(document.getElementById('lf-policy-errors').textContent
+    .includes('greater than $0'));
+});
+
+test('Simplified 1.2: an unverified fee policy is flagged and stays rent-only', () => {
+  const fixture = notificationFixture();
+  fixture.workflows.OVERDUE_RENT.warnings = [{
+    type: 'FEE_POLICY_NOT_AUTHORIZED',
+    detail: 'Lease L-001 does not authorize an active fee policy; the overdue reminder is rent-only.',
+  }];
+  const { context, document } = loadUi({
+    responses: {
+      getNotificationScheduleStatus: notificationStatusFixture(),
+      previewNotifications: fixture,
+    },
+  });
+  context.showPage('notifications');
+  context.selectNotificationType('OVERDUE_RENT');
+  context.previewNotificationDryRun();
+
+  assert.ok(document.getElementById('nt-readiness').innerHTML
+    .includes('no authorized late-fee policy'));
+  assert.ok(document.getElementById('nt-readiness').innerHTML
+    .includes('Review the late-fee policy in Settings'));
 });

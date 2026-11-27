@@ -539,11 +539,26 @@ test('OV-02: an unpaid tenant with no active fee policy is rent-only, never a fe
   assert.ok(email.warnings.some(warning => warning.type === 'FEE_POLICY_NOT_AUTHORIZED'));
 });
 
-test('OV-03: a missing snapshot is held, never guessed', () => {
+test('OV-03: a missing snapshot produces no overdue reminder and no warning', () => {
   const data = syntheticData({ OutstandingRent: [] });
+  const workflow = preview(data, '2026-12-06').workflows.OVERDUE_RENT;
+  const email = decisionFor(workflow, 'EMAIL');
+  assert.equal(email.reason_code, 'NO_OUTSTANDING_BALANCE');
+  assert.equal(email.decision, 'SUPPRESS',
+    'a tenant with no unpaid-rent entry is not reported late');
+  assert.equal(email.amount_snapshot_cents, 0);
+  assert.equal(workflow.warnings.length, 0);
+});
+
+test('OV-03b: a previous-month entry never carries into the current month', () => {
+  const data = syntheticData({
+    OutstandingRent: [outstandingRow({
+      rent_period: '2026-11', as_of_date: '2026-11-20',
+    })],
+  });
   const email = decisionFor(preview(data, '2026-12-06').workflows.OVERDUE_RENT, 'EMAIL');
   assert.equal(email.reason_code, 'NO_OUTSTANDING_BALANCE');
-  assert.equal(email.decision, 'HOLD');
+  assert.equal(email.decision, 'SUPPRESS');
   assert.equal(email.amount_snapshot_cents, 0);
 });
 
@@ -1100,4 +1115,27 @@ test('buildNotificationPreview_ is JSON-safe', () => {
   const result = preview(FIXTURE, '2026-12-06');
   assert.doesNotThrow(() => JSON.stringify(result));
   assert.equal(result.success, true);
+});
+
+test('getRecentReminders reports masked, read-only reminder history', () => {
+  const { context, ss, shared } = createWorkbookRuntime();
+  const sendLogBefore = rowsOf(ss, 'SendLog').length;
+  const runLogBefore = rowsOf(ss, 'RunLog').length;
+  shared.writes = 0;
+
+  const history = context.getRecentReminders(4);
+  assert.equal(history.success, true, JSON.stringify(history.errors));
+  assert.ok(history.events.length <= 4);
+  for (const event of history.events) {
+    assert.equal(Object.prototype.hasOwnProperty.call(event, 'recipient'), false,
+      'raw recipients are never returned');
+    assert.equal(Object.prototype.hasOwnProperty.call(event, 'recipient_masked'), false,
+      'the history does not expose even masked contact data');
+    assert.ok(event.event_key);
+    assert.ok(event.status);
+  }
+  assert.ok(history.runs.length <= 5);
+  assert.equal(rowsOf(ss, 'SendLog').length, sendLogBefore);
+  assert.equal(rowsOf(ss, 'RunLog').length, runLogBefore);
+  assert.equal(shared.writes, 0, 'history is read-only');
 });
