@@ -143,10 +143,10 @@
       /* Forms */
       .form-grid {
         display: grid;
-        grid-template-columns: 1fr 1fr;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
         gap: .75rem;
       }
-      .form-group { display: flex; flex-direction: column; gap: .25rem; }
+      .form-group { display: flex; flex-direction: column; gap: .25rem; min-width: 0; }
       .form-group.full { grid-column: 1 / -1; }
       .form-group label { font-size: .82rem; font-weight: 500; color: var(--text-muted); }
       .form-group input, .form-group select {
@@ -155,6 +155,10 @@
         border-radius: var(--radius);
         font-size: .85rem;
         background: var(--surface);
+      }
+      .form-group input:not([type="checkbox"]):not([type="radio"]), .form-group select {
+        width: 100%;
+        min-width: 0;
       }
       .form-group input:focus, .form-group select:focus {
         outline: 2px solid var(--primary);
@@ -401,7 +405,8 @@
       }
 
       @media (max-width: 640px) {
-        .form-grid, .detail-grid { grid-template-columns: 1fr; }
+        .form-grid { grid-template-columns: minmax(0, 1fr); }
+        .detail-grid { grid-template-columns: 1fr; }
         .app-header { flex-direction: column; align-items: flex-start; }
         nav ul { gap: .15rem; }
         nav a { padding: .5rem .8rem; font-size: .82rem; }
