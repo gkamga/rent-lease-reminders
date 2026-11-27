@@ -272,8 +272,13 @@ export default [
         CHARGE_STATUS_PROPOSED_: 'readonly',
         CHARGE_STATUS_WAIVED_: 'readonly',
         FEE_CATEGORY_LATE_FEE_: 'readonly',
+        FEE_POLICY_SCOPE_ALL_: 'readonly',
+        FEE_POLICY_DEFAULT_GRACE_RULE_: 'readonly',
+        feePolicyBool_: 'readonly',
+        normalizeFeePolicyAmount_: 'readonly',
         decorateFeePolicy_: 'readonly',
         listFeePolicies_: 'readonly',
+        saveFeePolicy_: 'readonly',
         leaseFeeVerification_: 'readonly',
         decorateFeeCharge_: 'readonly',
         listLateFeeCandidates_: 'readonly',
@@ -407,6 +412,12 @@ export default [
         buildNotificationPreview_: 'readonly',
         // INC-06 dry-run dispatcher
         NOTIFICATION_EVIDENCE_MAX_CELL_: 'readonly',
+        RECENT_REMINDER_EVENT_LIMIT_: 'readonly',
+        RECENT_REMINDER_RUN_LIMIT_: 'readonly',
+        RECENT_REMINDER_MAX_LIMIT_: 'readonly',
+        recentReminderTimestampMs_: 'readonly',
+        compareRecentReminderRows_: 'readonly',
+        getRecentReminders_: 'readonly',
         redactContactText_: 'readonly',
         safeGetRows_: 'readonly',
         notificationTimezoneSources_: 'readonly',
@@ -760,7 +771,7 @@ export default [
     rules: {
       // In Apps Script, trailing-underscore functions are shared across .gs files
       // and RPC handlers are called by name from the client.
-      'no-unused-vars': ['error', { argsIgnorePattern: '^_', caughtErrors: 'none', varsIgnorePattern: '^(_|.*_$|doGet|getHealth|getSchemaVersion|validateId|validateEventKey|importData|initializeTabs|verifyTabs|getReconciliationReport|createBackup|verifyBackup|exportAllData|getTenantBalance|getAuditLog|testLock|listTenants|getTenant|listProperties|saveTenant|deactivateTenant|authorizeTenantSms|authorizeTenantsSms|disableTenantSms|reconcileSmsStop|listLeases|getLease|saveLease|getLeaseSupersessionReport|generateRentCharges|generateNextMonthCharges|listCharges|getCharge|recordPayment|reconcilePayment|reversePayment|replacePayment|listPayments|getPayment|getTenantAccount|getOutstandingBalances|getUnpaidRentProjection|detectUnpaidRentDiscrepancies|listFeePolicies|listLateFeeCandidates|generateLateFeeCandidates|approveLateFee|waiveLateFee|adjustLateFee|placeHold|clearHold|listHolds|markPeriodReady|getReconciliationStatus|getDashboard|saveOutstandingRent|listOutstandingRent|previewNotifications|runNotificationDryRun|getNotificationScheduleStatus|getEmailDeliveryStatus|previewEmailDispatch|sendTestEmail|runTestEmailDispatch|retryFailedEmailEvent|resolveUnknownEmailEvent|runTestSmsDispatch|getSmsDeliveryStatus|pollSmsDeliveryStatus|SHEET_CACHE_DURATION_MS_|TAB_SCHEMAS_|PROTECTED_TABS_|ID_PATTERNS_|EVENT_KEY_PATTERN_|SCHEMA_VERSION_)$' }],
+      'no-unused-vars': ['error', { argsIgnorePattern: '^_', caughtErrors: 'none', varsIgnorePattern: '^(_|.*_$|doGet|getHealth|getSchemaVersion|validateId|validateEventKey|importData|initializeTabs|verifyTabs|getReconciliationReport|createBackup|verifyBackup|exportAllData|getTenantBalance|getAuditLog|testLock|listTenants|getTenant|listProperties|saveTenant|deactivateTenant|authorizeTenantSms|authorizeTenantsSms|disableTenantSms|reconcileSmsStop|listLeases|getLease|saveLease|getLeaseSupersessionReport|generateRentCharges|generateNextMonthCharges|listCharges|getCharge|recordPayment|reconcilePayment|reversePayment|replacePayment|listPayments|getPayment|getTenantAccount|getOutstandingBalances|getUnpaidRentProjection|detectUnpaidRentDiscrepancies|listFeePolicies|saveFeePolicy|listLateFeeCandidates|generateLateFeeCandidates|approveLateFee|waiveLateFee|adjustLateFee|placeHold|clearHold|listHolds|markPeriodReady|getReconciliationStatus|getDashboard|saveOutstandingRent|listOutstandingRent|previewNotifications|runNotificationDryRun|getNotificationScheduleStatus|getRecentReminders|getEmailDeliveryStatus|previewEmailDispatch|sendTestEmail|runTestEmailDispatch|retryFailedEmailEvent|resolveUnknownEmailEvent|runTestSmsDispatch|getSmsDeliveryStatus|pollSmsDeliveryStatus|SHEET_CACHE_DURATION_MS_|TAB_SCHEMAS_|PROTECTED_TABS_|ID_PATTERNS_|EVENT_KEY_PATTERN_|SCHEMA_VERSION_)$' }],
     },
   },
 ];

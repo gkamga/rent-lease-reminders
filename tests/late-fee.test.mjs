@@ -167,6 +167,7 @@ const SOURCE_FILES = [
   'src/services/LedgerMath.gs',
   'src/services/RentLedger.gs',
   'src/services/LateFee.gs',
+  'src/services/OutstandingRent.gs',
   'src/services/Reconciliation.gs',
 ];
 
@@ -1111,4 +1112,127 @@ test('every late-fee mutation writes an audit entry and stays inside the lock', 
   }
   assert.equal(shared.writesOutsideLock, 0, 'no financial write may occur outside the lock');
   assert.equal(shared.reentrantLockAttempts, 0, 'mutations must not nest lock acquisition');
+});
+
+// =====================================================================
+// Simplified MVP 1.2: landlord-facing fee policy configuration
+// =====================================================================
+
+test('saveFeePolicy_ creates a fixed policy and links all active leases without posting a fee', () => {
+  const {context, shared} = setupMinimal({
+    leases: [leaseRow({late_fee_policy_id: ''})],
+    feePolicies: [],
+  });
+  const chargesBefore = readTab(context, 'Charges').length;
+
+  const saved = context.saveFeePolicy_({
+    lease_id_or_scope: 'ALL_ACTIVE_LEASES',
+    type: 'FIXED',
+    amount_or_rate: '5000',
+    effective_from: '2026-01-01',
+    notes: '$50 approved late fee',
+  });
+
+  assert.equal(saved.success, true, JSON.stringify(saved.errors));
+  assert.equal(saved.policy_id, 'FP-001');
+  assert.equal(saved.applied_lease_ids.length, 1);
+  assert.equal(saved.posted_fee, false);
+  assert.equal(saved.policy.type, 'FIXED');
+  assert.equal(saved.policy.amount_or_rate, '5000');
+  assert.equal(saved.policy.active, true);
+
+  const policies = readTab(context, 'FeePolicies');
+  assert.equal(policies.length, 1);
+  assert.equal(policies[0].policy_id, 'FP-001');
+  assert.equal(readTab(context, 'Leases')[0].late_fee_policy_id, 'FP-001');
+  assert.equal(readTab(context, 'Charges').length, chargesBefore,
+    'saving a policy never creates a fee charge');
+
+  const actions = context.getAuditLog({}).map(entry => entry.action);
+  assert.ok(actions.includes('FEE_POLICY_CREATED'));
+  assert.equal(shared.writesOutsideLock, 0);
+  assert.equal(shared.reentrantLockAttempts, 0);
+});
+
+test('saveFeePolicy_ supports a percentage for one lease and leaves others alone', () => {
+  const {context} = setupMinimal({
+    leases: [
+      leaseRow({lease_id: 'L-001', tenant_id: 'T-001', late_fee_policy_id: ''}),
+      leaseRow({lease_id: 'L-002', tenant_id: 'T-002', late_fee_policy_id: ''}),
+    ],
+    tenants: [tenantRow(), tenantRow({tenant_id: 'T-002', name: 'Second Tenant'})],
+    feePolicies: [],
+  });
+
+  const saved = context.saveFeePolicy_({
+    lease_id_or_scope: 'L-002',
+    type: 'PERCENT',
+    amount_or_rate: '0.05',
+    effective_from: '2026-01-01',
+  });
+  assert.equal(saved.success, true, JSON.stringify(saved.errors));
+  assert.equal(saved.policy.type, 'PERCENT');
+  assert.equal(saved.policy.amount_or_rate, '0.05');
+  const leases = readTab(context, 'Leases');
+  assert.equal(leases.find(l => l.lease_id === 'L-001').late_fee_policy_id, '');
+  assert.equal(leases.find(l => l.lease_id === 'L-002').late_fee_policy_id, saved.policy_id);
+});
+
+test('saveFeePolicy_ updates an existing policy and audits the change', () => {
+  const {context} = setupMinimal();
+  const saved = context.saveFeePolicy_({
+    policy_id: 'FP-FIX150',
+    lease_id_or_scope: 'L-001',
+    type: 'FIXED',
+    amount_or_rate: '7500',
+    effective_from: '2026-01-01',
+  });
+  assert.equal(saved.success, true, JSON.stringify(saved.errors));
+  assert.equal(saved.policy_id, 'FP-FIX150');
+  const policy = readTab(context, 'FeePolicies').find(row => row.policy_id === 'FP-FIX150');
+  assert.equal(policy.amount_or_rate, '7500');
+  const actions = context.getAuditLog({}).map(entry => entry.action);
+  assert.ok(actions.includes('FEE_POLICY_UPDATED'));
+});
+
+test('saveFeePolicy_ fails closed on a missing scope, bad amount or unknown policy', () => {
+  const {context} = setupMinimal();
+  assert.equal(context.saveFeePolicy_({type: 'FIXED', amount_or_rate: '5000'}).success, false);
+  assert.equal(context.saveFeePolicy_({
+    lease_id_or_scope: 'ALL_ACTIVE_LEASES', type: 'FIXED', amount_or_rate: '0',
+  }).success, false);
+  assert.equal(context.saveFeePolicy_({
+    lease_id_or_scope: 'ALL_ACTIVE_LEASES', type: 'PERCENT', amount_or_rate: '5',
+  }).success, false, 'a percentage is stored as a rate in (0, 1]');
+  assert.equal(context.saveFeePolicy_({
+    lease_id_or_scope: 'L-999', type: 'FIXED', amount_or_rate: '5000',
+  }).success, false);
+  assert.equal(context.saveFeePolicy_({
+    policy_id: 'FP-NOPE', lease_id_or_scope: 'L-001', type: 'FIXED', amount_or_rate: '5000',
+  }).success, false);
+  assert.equal(readTab(context, 'FeePolicies').length, 1, 'no partial write survives a refusal');
+});
+
+test('a saved $50 policy feeds the overdue reminder fee calculation', () => {
+  const {context} = setupMinimal({
+    leases: [leaseRow({late_fee_policy_id: ''})],
+    feePolicies: [],
+    charges: [],
+  });
+  const saved = context.saveFeePolicy_({
+    lease_id_or_scope: 'L-001',
+    type: 'FIXED',
+    amount_or_rate: '5000',
+    effective_from: '2026-01-01',
+  });
+  assert.equal(saved.success, true, JSON.stringify(saved.errors));
+
+  const lease = readTab(context, 'Leases')[0];
+  const fee = context.overdueFeeForLease_(
+    lease, readTab(context, 'FeePolicies'), [], '2026-12');
+  assert.equal(fee.authorized, true);
+  assert.equal(fee.fee_cents, 5000);
+  assert.equal(fee.source, 'POLICY');
+  assert.equal(readTab(context, 'Charges').length, 0,
+    'the reminder never posts a fee charge');
 });

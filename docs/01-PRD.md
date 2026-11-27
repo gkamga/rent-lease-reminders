@@ -1,9 +1,9 @@
 # Product Requirements Document — Rent & Lease Reminder Manager
 
-**Version:** Simplified MVP 1.1  
+**Version:** Simplified MVP 1.2
 **Updated:** November 26, 2026  
-**Status:** Approved direction for product simplification; implementation changes pending  
-**Replaces:** MVP 1.0 scope in the November 19, 2026 PRD
+**Status:** Approved direction for product simplification
+**Replaces:** Simplified MVP 1.1 and the MVP 1.0 scope in the November 19, 2026 PRD
 
 ## 1. Product goal
 
@@ -24,37 +24,39 @@ Provide basic authorized access for landlord and accountant. The accountant shou
 | Type | When | Who receives it | Content |
 |---|---|---|---|
 | **Upcoming rent** | **Five calendar days before the last day of every month** | All active tenants whose leases cover the next rent month, on each authorized channel | Next rent due date, monthly rent, property/unit, payment instructions |
-| **Overdue rent** | **6th of every month** | Tenants with a **positive, current, accountant-confirmed outstanding rent amount** | Unpaid rent, applicable approved late fee, total due, as-of date, payment/contact instructions |
+| **Overdue rent** | **6th of every month** | Tenants with a **positive, current, landlord-entered outstanding rent amount** for that month. A tenant with no entry receives no overdue reminder. | Unpaid rent, applicable approved late fee, total due, as-of date, payment/contact instructions |
 | **Lease renewal** | **Two calendar months before lease expiration** | Active tenants with leases not already renewed/ended | Lease end date and request to discuss renewal |
 
 Dates use the property's time zone and calendar arithmetic. Examples: November 25 → December rent reminder; December 6 → December overdue notice; June 30 lease expiration → April 30 renewal reminder.
 
 **Channels:** Send both email and SMS independently **where permitted**. SMS requires verified affirmative consent; honor opt-outs, STOP requests, invalid contacts and paused reminders. Missing SMS permission must not block an authorized email. Prevent duplicate sends for the same tenant, channel and reminder cycle.
 
-## 4. Accountant's outstanding-rent workflow
+## 4. Landlord's outstanding-rent workflow
+
+**Authoritative rule:** The landlord enters **only unpaid rent**. No outstanding-rent entry for a tenant in the applicable month means the tenant is **not reported late** and receives **no overdue reminder**. A missing entry is **not** proof of payment and must not be interpreted as one. The landlord does not need to enter $0 for every tenant who paid.
 
 1. Open **Outstanding Rent** in the web app.
 2. Search/select the **tenant**, confirming the **property address and unit/apartment**. Standalone houses have no unit number.
-3. Enter the **remaining unpaid rent**, as determined from the accountant's existing records, and its **as-of date**. The app uses the current rent month by default. The accountant may enter **$0** when paid in full.
-4. Save. The latest confirmed entry **replaces** the previous snapshot; it is not an additional rent charge.
-5. On the 6th, the system reads that snapshot, adds an **applicable, landlord-approved late fee**, and sends the overdue reminder if unpaid rent is positive.
+3. Enter the **remaining unpaid rent**, as determined from the landlord's existing records, and its **as-of date**. The app uses the current rent month by default. Entering **$0** is supported when the landlord wants to record that a previously outstanding balance is now paid in full.
+4. Save. The latest entry **replaces** the previous snapshot for that tenant and month; it is not an additional rent charge.
+5. On the 6th, the system considers only tenants with a **positive current-month entry**, adds an **applicable, landlord-approved late fee**, and sends the overdue reminder.
 
-**Formula:** `Amount in overdue reminder = accountant-entered outstanding rent + applicable approved late fee`.
+**Formula:** `Amount in overdue reminder = landlord-entered outstanding rent + applicable approved late fee`.
 
-**Example:** Rent $1,500; accountant knows $1,000 was paid and enters **$500 unpaid rent**. If an approved $50 late fee applies, the reminder states **$500 + $50 = $550 due**. The accountant **does not enter the $1,000 payment** into this application.
+**Example:** Rent $1,500; the landlord knows $1,000 was paid and enters **$500 unpaid rent**. If an approved $50 late fee applies, the reminder states **$500 + $50 = $550 due**. The landlord **does not enter the $1,000 payment** into this application.
 
-Safeguards: A missing or stale accountant entry is **unknown**, not automatically $0 or unpaid; do not send an overdue reminder with an invented amount. Fees are configured per applicable lease/policy, applied only after its grace period, and never doubled by repeat runs or edited balances. If fee authorization is uncertain, do not invent a fee; flag it for review. Accountant balances **exclude** late fees to avoid double-counting.
+Safeguards: A missing entry produces no overdue reminder, no warning and no late-tenant count. A positive but **stale or invalid** entry is never guessed: no automatic reminder is sent and the entry is surfaced for review. Previous-month entries never carry into the current month. Fees are configured per applicable lease/policy, applied only after the grace period, and never doubled by repeat runs or edited balances. If fee authorization is uncertain, do not invent a fee; show the reminder rent-only and flag the policy for review. Landlord balances **exclude** late fees to avoid double-counting. A reminder never posts a fee charge.
 
 ## 5. Dashboard — only four cards
 
 | Metric | Definition |
 |---|---|
-| **Total outstanding rent** | Sum of the latest confirmed outstanding rent amounts, **excluding late fees** (fees are added only when computing an overdue notice), with no duplicate amounts. |
-| **Late tenants** | Count of tenants with **positive confirmed unpaid rent**. |
+| **Total outstanding rent** | Sum of the latest landlord-entered outstanding rent amounts for the month, **excluding late fees** (fees are added only when computing an overdue notice), with no duplicate amounts. Missing entries add nothing. |
+| **Late tenants** | Count of tenants with a **positive landlord-entered unpaid rent** for the month. Missing entries are **not** counted as late. |
 | **Vacant properties/units** | Count of individual rentable units marked **Vacant**. One unit per property record, including separate apartments at the same address. |
 | **Expiring leases** | Count of active, unrenewed leases ending within the **next two calendar months**. |
 
-Optionally display a short **Needs attention** notice for missing balance updates, upcoming renewals or delivery failures. Do **not** display financial ledgers, reconciliation metrics, payment histories, extensive technical logs, repeated navigation buttons or large tables on the dashboard.
+Optionally display a short **Needs attention** notice for stale or invalid balance entries, upcoming renewals or delivery failures. It must **not** warn about tenants with no balance entry. Do **not** display financial ledgers, reconciliation metrics, payment histories, extensive technical logs, repeated navigation buttons or large tables on the dashboard.
 
 ## 6. Minimal web-app screens
 
@@ -64,8 +66,8 @@ Optionally display a short **Needs attention** notice for missing balance update
 | Tenants & Properties | Add/edit tenants and rentable units; link tenant to address/unit; mark **Occupied/Vacant**; maintain contact permissions. |
 | Leases | Monthly rent, due date, start/end dates, renewal status and approved late-fee rule. |
 | Outstanding Rent | Fast accountant entry of latest unpaid-rent amount and as-of date by selected tenant/property. |
-| Notifications | Choose reminder type; preview real eligible recipients and personalized email/SMS; show skipped reasons and basic delivery outcomes. |
-| Settings | Authorized users, sender/contact information, late-fee policy, templates and delivery on/off. |
+| Notifications (Reminders) | Three reminder cards (upcoming rent, overdue rent, lease renewal); preview eligible tenants, email/SMS eligibility, the personalized message, collapsed exclusion reasons and a small recent-reminders history. Advanced delivery diagnostics live in Settings. |
+| Settings | Authorized users, sender/contact information, a simple late-fee policy (fixed or percentage, effective date, applicable lease), templates and delivery on/off. |
 
 The landlord-facing UI must use familiar terms, not internal database fields. The initial onboarding workbook remains a **one-time seed-data source**; ongoing work is done in the web app.
 
@@ -74,9 +76,10 @@ The landlord-facing UI must use familiar terms, not internal database fields. Th
 **Required (P0):**
 
 - Accurate tenant–property/unit–lease records, with separate first/middle/last name fields and a unit-level **Occupied/Vacant** status.
-- Accountant enters the latest unpaid rent directly; system does **not** need a payment transaction ledger in the MVP workflow.
-- Approved late-fee calculation without duplicate fees; three scheduled notification types; independent email/SMS eligibility.
-- Four dashboard metrics; simple read-only notification preview and understandable skipped-recipient reasons.
+- Landlord enters the latest unpaid rent directly; no entry means no reported arrears. The system does **not** need a payment transaction ledger in the MVP workflow.
+- A simple Settings late-fee policy (fixed amount or percentage, effective date and applicable lease) using the existing approved-fee calculation, without duplicate fees or automatic posting.
+- Three scheduled notification types; independent email/SMS eligibility.
+- Four dashboard metrics; simple read-only notification preview with email/SMS eligibility, personalized messages and understandable skipped-recipient reasons.
 - Minimal history of sent/failed/unknown notices; error visibility, duplicate prevention, access protection, and dry-run safeguards.
 
 **Deferred, not forbidden:** Detailed payment ledgers, allocation, reconciliation screens, dispute management, fee-approval queues, bank feeds, accounting integration, advanced collections, tenant portal, AI and complex financial dashboards. Existing internal safeguards may remain, but must not force the landlord or accountant through those workflows to send ordinary reminders.
@@ -88,20 +91,23 @@ The landlord-facing UI must use familiar terms, not internal database fields. Th
 | Test | Expected result |
 |---|---|
 | Month-end dates vary (28/29/30/31 days) | Upcoming reminder occurs exactly 5 calendar days before month-end. |
-| Accountant enters $500 outstanding; approved fee $50 | December 6 overdue preview shows **$550**; no payment transaction entry needed. |
-| Accountant enters $0 or no current balance | $0: no overdue reminder; missing/stale: flag for review, never guess the balance. |
+| No outstanding-rent entry for the month | No overdue reminder, no warning and no late-tenant count for that tenant. |
+| Landlord enters $500 outstanding; approved fee $50 | December 6 overdue preview shows **$550**; no payment transaction entry needed. |
+| Landlord corrects a $400 balance to $0 | The overdue reminder is suppressed. |
+| Positive entry is stale or invalid | No automatic overdue reminder; the entry is flagged for review, never guessed. |
+| Only the previous month has an entry | No current-month overdue reminder is produced. |
 | Tenant/contact lacks SMS consent | SMS excluded; authorized email may proceed. |
 | Reminder runs twice | No duplicate email, SMS or late fee for the same cycle. |
 | Lease expires in two months; another was renewed | Only the active unrenewed tenant receives a renewal reminder. |
 | One apartment becomes vacant | Vacancy count increases by one; that unit's former tenant does not receive new rent reminders. |
-| Mixed synthetic test data | Dashboard shows exactly four correct primary metrics. |
+| Mixed synthetic test data | Dashboard shows exactly four correct primary metrics and counts only positive current-month entries as late. |
 | DEV mode | Preview does not send messages, post fees or install triggers. |
-| Accountant access | Can update balances but cannot manage sender settings or activate delivery. |
+| Balance access | Can update balances but cannot manage sender settings or activate delivery. |
 
-## 9. Technical approach and next implementation step
+## 9. Technical approach
 
 **Retain the existing affordable stack:** Google Apps Script web app, Google Sheets storage, existing email adapter and Twilio SMS. No new platform or architecture is necessary.
 
-The current INC-08 application already has much more accounting/reconciliation functionality than this PRD requires. **Do not rewrite or delete those internals wholesale.** Align the web app and eligibility inputs with the simplified accountant-entered balance workflow, add a simple unit vacancy indicator, and retain notification safety. The known paused-reminder requests for synthetic tenants **T-007 and T-016** must be enforced before enabling actual delivery.
+The current application already has much more accounting/reconciliation functionality than this PRD requires. **Do not rewrite or delete those internals wholesale.** The simplified workflow uses the existing outstanding-rent snapshot, fee-policy and notification-eligibility services rather than a parallel engine. Preserve notification safety, consent, opt-out, suppression and duplicate prevention. The known paused-reminder requests for synthetic tenants **T-007 and T-016** must be enforced before enabling actual delivery.
 
-**Next step:** Review the implementation gaps against this revised PRD and make one focused, minimal change set. Preserve the existing 20-tenant DEV dataset; no new importer, database, infrastructure or production activation is authorized by this document.
+**Boundaries:** Preserve the existing 20-tenant DEV dataset; no new importer, database, infrastructure or production activation is authorized by this document. A reminder preview or dry run never sends a message, posts a fee charge or installs a trigger.

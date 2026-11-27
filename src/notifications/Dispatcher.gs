@@ -392,6 +392,11 @@ function runNotificationDryRun(runDate, options) {
   return buildNotificationPreviewFromWorkbook_(runDate, options, true);
 }
 
+/** Owner-only recent reminder activity for the Reminders page. Read-only. */
+function getRecentReminders(limit) {
+  return getRecentReminders_(limit);
+}
+
 /** Owner-only due/missed schedule summary. Read-only. */
 function getNotificationScheduleStatus(runDate) {
   requireOwner_();
@@ -468,6 +473,83 @@ function getNotificationScheduleStatus(runDate) {
       : 'Scheduler not installed; dry run only.',
     errors: [],
   };
+}
+
+var RECENT_REMINDER_EVENT_LIMIT_ = 12;
+var RECENT_REMINDER_RUN_LIMIT_ = 5;
+var RECENT_REMINDER_MAX_LIMIT_ = 25;
+
+function recentReminderTimestampMs_(value) {
+  var normalized = normalizeTimestampValue_(value);
+  if (!normalized) {return -Infinity;}
+  var ms = Date.parse(normalized);
+  return isNaN(ms) ? -Infinity : ms;
+}
+
+/** Newest-first comparator for SendLog and RunLog rows. */
+function compareRecentReminderRows_(left, right) {
+  var leftMs = recentReminderTimestampMs_(
+    (left && (left.updated_at || left.attempted_at || left.started_at)) || ''
+  );
+  var rightMs = recentReminderTimestampMs_(
+    (right && (right.updated_at || right.attempted_at || right.started_at)) || ''
+  );
+  if (leftMs !== rightMs) {return rightMs > leftMs ? 1 : -1;}
+  return String((left && (left.event_key || left.run_id)) || '') <
+    String((right && (right.event_key || right.run_id)) || '') ? -1 : 1;
+}
+
+/**
+ * Small owner-only history of recorded reminder activity. Reads SendLog and
+ * RunLog only; it never sends, retries or writes. Recipient values stay masked
+ * because SendLog already stores only `recipient_masked`.
+ */
+function getRecentReminders_(limit) {
+  requireOwner_();
+  var data = readLedgerSnapshot_();
+  var tenantMap = ledgerIndex_(data.Tenants || [], 'tenant_id');
+
+  var max = parseInt(limit, 10);
+  if (!isFinite(max) || max <= 0) {max = RECENT_REMINDER_EVENT_LIMIT_;}
+  if (max > RECENT_REMINDER_MAX_LIMIT_) {max = RECENT_REMINDER_MAX_LIMIT_;}
+
+  var sendLog = (data.SendLog || []).slice().sort(compareRecentReminderRows_);
+  var events = [];
+  for (var i = 0; i < sendLog.length && events.length < max; i++) {
+    var row = sendLog[i];
+    var tenant = tenantMap[String(row.tenant_id || '')] || null;
+    events.push({
+      event_key: row.event_key || '',
+      notice_type: row.notice_type || '',
+      channel: String(row.channel || '').toUpperCase(),
+      tenant_id: row.tenant_id || '',
+      tenant_name: tenant ? tenant.name || '' : '',
+      rent_period: row.rent_period || '',
+      amount_cents: parseInt(row.amount_snapshot_cents, 10) || 0,
+      status: String(row.status || '').toUpperCase(),
+      error_code: row.error_code || '',
+      at: normalizeTimestampValue_(row.updated_at || row.attempted_at),
+    });
+  }
+
+  var runRows = (data.RunLog || []).slice().sort(compareRecentReminderRows_);
+  var runs = [];
+  for (var r = 0; r < runRows.length && runs.length < RECENT_REMINDER_RUN_LIMIT_; r++) {
+    var run = runRows[r];
+    runs.push({
+      run_id: run.run_id || '',
+      job_name: run.job_name || '',
+      scheduled_for: normalizeDateOnlyValue_(run.scheduled_for),
+      status: String(run.status || ''),
+      eligible_count: parseInt(run.eligible_count, 10) || 0,
+      sent_count: parseInt(run.sent_count, 10) || 0,
+      held_count: parseInt(run.held_count, 10) || 0,
+      failed_count: parseInt(run.failed_count, 10) || 0,
+      at: normalizeTimestampValue_(run.started_at || run.ended_at),
+    });
+  }
+
+  return { success: true, events: events, runs: runs, errors: [] };
 }
 
 /**

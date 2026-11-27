@@ -430,7 +430,7 @@ function countVacantUnits_(tenants, properties) {
 
 /**
  * The exactly-four Simplified MVP 1.1 dashboard metrics. The outstanding total
- * and late-tenant count come from the accountant-confirmed snapshots and
+ * and late-tenant count come from the landlord-entered snapshots and
  * exclude late fees (fees are added only when computing an overdue notice).
  * Vacancy and the two-month lease window come from occupancy and lease data.
  *
@@ -463,23 +463,17 @@ function buildPrimaryMetrics_(data, period, today) {
 
 /**
  * Freshness of the outstanding-rent snapshots behind the dashboard metrics.
- * This is deliberately NOT a fifth metric; it explains whether the four
+ * This is deliberately NOT a fifth metric; it explains whether the
  * snapshot-derived numbers are confirmed current values or need review.
  *
- * A missing snapshot for an active, occupied tenant with an eligible lease is
- * reported too: the overdue workflow holds that tenant, so the dashboard must
- * not let a zero silently stand for "paid".
+ * Under Simplified MVP 1.2 the landlord enters only unpaid rent, so a tenant
+ * with no entry for the month is simply not reported late. A missing entry is
+ * neither proof of payment nor a warning, and it never increases the late
+ * tenant count. Stale and invalid positive entries still need review.
  */
 function buildOutstandingRentStatus_(data, period, runDate) {
   var tenants = data.Tenants || [];
-  var leases = data.Leases || [];
   var latest = latestOutstandingRentByTenant_(data.OutstandingRent || [], period);
-
-  var eligibleTenantIds = {};
-  var eligible = eligibleLeasesForPeriod_(leases, tenants, period);
-  for (var e = 0; e < eligible.length; e++) {
-    eligibleTenantIds[eligible[e].tenant_id] = true;
-  }
 
   var counts = {
     recorded: 0, current: 0, paid: 0, stale: 0, invalid: 0, missing: 0,
@@ -488,13 +482,7 @@ function buildOutstandingRentStatus_(data, period, runDate) {
     var tenant = tenants[i];
     var tenantId = String(tenant.tenant_id || '');
     var snap = latest[tenantId];
-    if (!snap) {
-      var active = tenant.active === true ||
-        String(tenant.active || '').trim().toLowerCase() === 'true';
-      var occupied = normalizeOccupancy_(tenant.occupancy) !== 'VACANT';
-      if (active && occupied && eligibleTenantIds[tenantId]) {counts.missing++;}
-      continue;
-    }
+    if (!snap) {continue;}
     counts.recorded++;
     var assessment = outstandingSnapshotAssessment_(snap, period, runDate);
     if (assessment.status === OUTSTANDING_STATUS_CURRENT_) {counts.current++;}
@@ -503,7 +491,7 @@ function buildOutstandingRentStatus_(data, period, runDate) {
     else if (assessment.status === OUTSTANDING_STATUS_INVALID_) {counts.invalid++;}
   }
 
-  var needsUpdate = counts.stale + counts.invalid + counts.missing > 0;
+  var needsUpdate = counts.stale + counts.invalid > 0;
   var status = needsUpdate ? 'NEEDS_UPDATE'
     : (counts.recorded === 0 ? 'NO_BALANCES' : 'CURRENT');
 
@@ -512,10 +500,6 @@ function buildOutstandingRentStatus_(data, period, runDate) {
     message = 'No outstanding balances have been recorded for ' + period + ' yet.';
   } else if (needsUpdate) {
     var reasons = [];
-    if (counts.missing > 0) {
-      reasons.push(counts.missing + ' tenant' + (counts.missing === 1 ? '' : 's') +
-        ' with no balance recorded');
-    }
     if (counts.stale > 0) {
       reasons.push(counts.stale + ' stale balance' + (counts.stale === 1 ? '' : 's'));
     }
@@ -749,7 +733,7 @@ function sortDashboardExceptions_(exceptions) {
  * INC-06 operator exceptions. Read-only: it inspects the same snapshot the
  * dashboard already read and never plans a send or mutates a row. Period-level
  * reconciliation readiness is intentionally not consulted: under Simplified
- * MVP 1.1 an ordinary overdue notice is driven by the accountant-confirmed
+ * MVP 1.2 an ordinary overdue notice is driven by the landlord-entered
  * snapshot, not the payment ledger.
  */
 function buildNotificationDashboardExceptions_(data, period, today) {

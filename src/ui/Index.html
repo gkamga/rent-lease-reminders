@@ -339,30 +339,50 @@
       .scope-note { color: var(--text-muted); font-size: .78rem; }
       .stacked-badges { display: inline-flex; gap: .2rem; flex-wrap: wrap; }
       .dash-count { font-size: .8rem; color: var(--text-muted); margin: .25rem 0 .5rem; }
-      .reminder-choice {
+      .reminder-cards {
         display: grid;
         grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
-        gap: .5rem;
+        gap: .75rem;
         margin-bottom: .75rem;
       }
-      .reminder-option {
+      .reminder-card {
         display: flex;
+        flex-direction: column;
         align-items: flex-start;
-        gap: .6rem;
-        padding: .75rem;
+        gap: .3rem;
+        padding: 1rem;
         border: 1px solid var(--border);
         border-radius: var(--radius);
         background: var(--surface);
+        color: var(--text);
+        font: inherit;
+        text-align: left;
         cursor: pointer;
       }
-      .reminder-option:hover { background: #f8fafb; }
-      .reminder-option:has(input:checked) {
-        border-color: var(--primary);
-        background: #f4f9fd;
+      .reminder-card:hover { background: #f8fafb; border-color: var(--primary); }
+      .reminder-card.active { border-color: var(--primary); background: #f4f9fd; }
+      .reminder-card-name { font-weight: 600; }
+      .reminder-card-schedule { font-size: .82rem; color: var(--text-muted); }
+      .reminder-card-status { font-size: .8rem; color: var(--primary); }
+      .reminder-card-action {
+        margin-top: .35rem;
+        font-size: .82rem;
+        font-weight: 600;
+        color: var(--primary);
       }
-      .reminder-option input { margin-top: .2rem; }
-      .reminder-option strong { display: block; font-size: .9rem; }
-      .reminder-option small { color: var(--text-muted); font-size: .78rem; }
+      .fee-policy-item {
+        display: flex;
+        flex-wrap: wrap;
+        gap: .35rem .75rem;
+        align-items: baseline;
+        padding: .6rem 0;
+        border-bottom: 1px solid var(--border);
+        font-size: .85rem;
+      }
+      .fee-policy-item:last-child { border-bottom: 0; }
+      .fee-policy-item .policy-id { font-weight: 600; }
+      .settings-section { margin-top: 1rem; }
+      .settings-section h3 { margin-bottom: .5rem; }
       .message-preview {
         border: 1px solid var(--border);
         border-radius: var(--radius);
@@ -416,6 +436,24 @@
         #nt-recipient-wrap td:first-child { width: 36%; }
         #nt-recipient-wrap th:nth-child(2),
         #nt-recipient-wrap td:nth-child(2) { width: 24%; }
+        #nt-history-wrap table,
+        #nt-history-wrap tbody,
+        #nt-history-wrap tr,
+        #nt-history-wrap td { display: block; }
+        #nt-history-wrap thead { display: none; }
+        #nt-history-wrap tr {
+          padding: .55rem 0;
+          border-bottom: 1px solid var(--border);
+        }
+        #nt-history-wrap td {
+          border: 0;
+          padding: .1rem 0;
+          font-size: .82rem;
+        }
+        #nt-history-wrap td::before {
+          content: attr(data-label) ": ";
+          color: var(--text-muted);
+        }
       }
     </style>
   </head>
@@ -653,20 +691,25 @@
             <span class="badge badge-warning">PREVIEW ONLY — NOTHING IS SENT</span>
           </div>
 
-          <h3 class="section-title">1. Choose a reminder</h3>
-          <div class="reminder-choice" role="radiogroup" aria-label="Reminder type">
-            <label class="reminder-option" for="nt-type-upcoming">
-              <input type="radio" name="nt-type" id="nt-type-upcoming" value="UPCOMING_RENT" checked onchange="selectNotificationType()">
-              <span><strong>Upcoming rent</strong><small>Five days before the month ends.</small></span>
-            </label>
-            <label class="reminder-option" for="nt-type-overdue">
-              <input type="radio" name="nt-type" id="nt-type-overdue" value="OVERDUE_RENT" onchange="selectNotificationType()">
-              <span><strong>Overdue rent</strong><small>On the sixth day of the month.</small></span>
-            </label>
-            <label class="reminder-option" for="nt-type-renewal">
-              <input type="radio" name="nt-type" id="nt-type-renewal" value="LEASE_RENEWAL" onchange="selectNotificationType()">
-              <span><strong>Lease renewal</strong><small>Two calendar months before the lease ends.</small></span>
-            </label>
+          <div class="reminder-cards" id="nt-cards" aria-label="Choose a reminder">
+            <button type="button" class="reminder-card" id="nt-card-upcoming" data-type="UPCOMING_RENT" onclick="previewReminder('UPCOMING_RENT')">
+              <span class="reminder-card-name">Upcoming Rent</span>
+              <span class="reminder-card-schedule">5 days before month-end</span>
+              <span class="reminder-card-status" id="nt-card-status-upcoming">Checking schedule…</span>
+              <span class="reminder-card-action">Preview Reminder</span>
+            </button>
+            <button type="button" class="reminder-card" id="nt-card-overdue" data-type="OVERDUE_RENT" onclick="previewReminder('OVERDUE_RENT')">
+              <span class="reminder-card-name">Overdue Rent</span>
+              <span class="reminder-card-schedule">6th of each month</span>
+              <span class="reminder-card-status" id="nt-card-status-overdue">Checking schedule…</span>
+              <span class="reminder-card-action">Preview Reminder</span>
+            </button>
+            <button type="button" class="reminder-card" id="nt-card-renewal" data-type="LEASE_RENEWAL" onclick="previewReminder('LEASE_RENEWAL')">
+              <span class="reminder-card-name">Lease Renewal</span>
+              <span class="reminder-card-schedule">2 calendar months before expiration</span>
+              <span class="reminder-card-status" id="nt-card-status-renewal">Checking schedule…</span>
+              <span class="reminder-card-action">Preview Reminder</span>
+            </button>
           </div>
           <label class="sr-only" for="nt-date">Notification run date</label>
           <input type="date" id="nt-date" class="sr-only" aria-label="Notification run date" tabindex="-1">
@@ -679,12 +722,12 @@
           <div id="nt-error" class="error-state" style="display:none"></div>
 
           <div id="nt-content" style="display:none">
-            <h3 class="section-title">2. Recipients and message</h3>
+            <h3 class="section-title">Preview</h3>
             <div class="summary-grid" id="nt-summary"></div>
             <div id="nt-readiness"></div>
 
             <div class="dashboard-section-head">
-              <h3 class="section-title">Who would receive it</h3>
+              <h3 class="section-title">Eligible tenants</h3>
               <span id="nt-count" class="dash-count"></span>
             </div>
             <div class="table-wrap" id="nt-recipient-wrap" style="display:none">
@@ -692,8 +735,8 @@
                 <thead>
                   <tr>
                     <th>Tenant</th>
-                    <th>Channel</th>
-                    <th>Why</th>
+                    <th>Email</th>
+                    <th>SMS</th>
                   </tr>
                 </thead>
                 <tbody id="nt-recipient-body"></tbody>
@@ -713,7 +756,7 @@
             </div>
             <div id="nt-message-preview"></div>
 
-            <h3 class="section-title">3. Review — no sending</h3>
+            <h3 class="section-title">Review — no sending</h3>
             <div id="nt-review-banner" class="success-msg"></div>
             <div id="nt-review-note" class="scope-note" style="margin-top:.5rem">
               This preview sends nothing and changes nothing. Email and SMS delivery
@@ -723,198 +766,30 @@
           </div>
         </div>
 
-        <details class="technical-panel" id="nt-technical">
-          <summary>Technical delivery status and owner tools</summary>
-          <div class="card" id="nt-owner-tools">
-            <div class="card-header"><h2>Owner evidence tools</h2></div>
-            <div class="scope-note">
-              Recording preview evidence writes RunLog and AuditLog only. It sends no
-              message and changes no financial row.
-            </div>
-            <div class="search-bar" style="margin-top:.75rem">
-              <button class="btn" id="nt-record" onclick="recordNotificationDryRun()">Record preview evidence</button>
-            </div>
-            <div id="nt-run-status" class="scope-note" style="margin-top:.5rem"></div>
-          </div>
-
-        <div class="card" id="nt-email-card">
+        <div class="card" id="nt-history-card">
           <div class="card-header">
-            <h2>Email delivery</h2>
-            <span class="badge badge-status" id="nt-delivery-badge">Checking mode…</span>
+            <h2>Recent Reminders</h2>
+            <span class="scope-note">Recorded sends only; skips and holds stay in the preview.</span>
           </div>
-          <div id="nt-kill-banner" class="error-state" style="display:none">
-            EMAIL KILL SWITCH ACTIVE — no email is submitted.
-          </div>
-          <div class="scope-note">
-            ACCEPTED means accepted by Google — delivery is not confirmed. There is no live
-            batch control here; a LIVE batch runs only from the scheduled trigger.
-          </div>
-          <div id="nt-email-error" class="error-state" style="display:none"></div>
-          <div class="summary-grid" id="nt-email-summary"></div>
-          <div id="nt-email-msg" aria-live="polite"></div>
-
-          <div class="dashboard-section-head">
-            <h3 class="section-title">Delivery exceptions</h3>
-            <span id="nt-email-exception-count" class="dash-count"></span>
-          </div>
-          <div class="table-wrap" id="nt-email-exception-wrap" style="display:none">
+          <div id="nt-history-loading" class="loading" style="display:none">Loading recent reminders…</div>
+          <div id="nt-history-error" class="error-state" style="display:none"></div>
+          <div id="nt-history-empty" class="empty-state" style="display:none">No reminders have been recorded yet.</div>
+          <div class="table-wrap" id="nt-history-wrap" style="display:none">
             <table>
               <thead>
                 <tr>
-                  <th>Event key</th>
-                  <th>Workflow</th>
-                  <th>Recipient</th>
-                  <th>Amount</th>
+                  <th>When</th>
+                  <th>Reminder</th>
+                  <th>Tenant</th>
+                  <th>Channel</th>
                   <th>Status</th>
-                  <th>Error</th>
                 </tr>
               </thead>
-              <tbody id="nt-email-exception-body"></tbody>
+              <tbody id="nt-history-body"></tbody>
             </table>
           </div>
-          <div id="nt-email-exception-empty" class="empty-state">No delivery exceptions.</div>
-
-          <div id="nt-email-plan-wrap" class="table-wrap" style="display:none">
-            <table>
-              <thead>
-                <tr>
-                  <th>Planned event</th>
-                  <th>Workflow</th>
-                  <th>Recipient</th>
-                  <th>Amount</th>
-                  <th>Payload digest</th>
-                </tr>
-              </thead>
-              <tbody id="nt-email-plan-body"></tbody>
-            </table>
-          </div>
-
-          <div id="nt-test-controls" style="display:none">
-            <h3 class="section-title">TEST controls — DEV only, allowlisted recipients</h3>
-            <div class="search-bar">
-              <label class="sr-only" for="nt-test-notice-type">Test notice type</label>
-              <select id="nt-test-notice-type">
-                <option value="UPCOMING_RENT">Upcoming rent</option>
-                <option value="OVERDUE_RENT">Overdue rent</option>
-                <option value="LEASE_RENEWAL">Lease renewal</option>
-              </select>
-              <label class="sr-only" for="nt-test-confirm">Test send confirmation</label>
-              <input id="nt-test-confirm" placeholder="Type SEND TEST EMAIL">
-              <button class="btn btn-primary" id="nt-send-test" onclick="sendTestEmailAction()">Send test email</button>
-            </div>
-            <div class="search-bar">
-              <label class="sr-only" for="nt-test-date">Test dispatch date</label>
-              <input type="date" id="nt-test-date">
-              <label class="sr-only" for="nt-test-dispatch-max">Maximum test sends</label>
-              <input type="number" id="nt-test-dispatch-max" min="1" max="3" value="1">
-              <label class="sr-only" for="nt-test-dispatch-confirm">Test dispatch confirmation</label>
-              <input id="nt-test-dispatch-confirm" placeholder="Type RUN TEST DISPATCH">
-              <button class="btn" id="nt-run-test-dispatch" onclick="runTestDispatchAction()">Run test dispatch</button>
-            </div>
-          </div>
-
-          <div id="nt-recovery-controls" style="display:none">
-            <h3 class="section-title">Event recovery — one event at a time</h3>
-            <div class="search-bar">
-              <label class="sr-only" for="nt-retry-event-key">Retry event key</label>
-              <input id="nt-retry-event-key" placeholder="Event key">
-              <label class="sr-only" for="nt-retry-digest">Retry payload digest</label>
-              <input id="nt-retry-digest" placeholder="Payload digest">
-              <label class="sr-only" for="nt-retry-reason">Retry reason</label>
-              <input id="nt-retry-reason" placeholder="Reason">
-              <label class="sr-only" for="nt-retry-confirm">Retry confirmation</label>
-              <input id="nt-retry-confirm" placeholder="Type RETRY FAILED EMAIL">
-              <button class="btn" id="nt-retry" onclick="retryFailedEmailAction()">Retry failed</button>
-            </div>
-            <div class="search-bar">
-              <label class="sr-only" for="nt-resolve-event-key">Resolve event key</label>
-              <input id="nt-resolve-event-key" placeholder="Event key">
-              <label class="sr-only" for="nt-resolve-resolution">Resolution</label>
-              <select id="nt-resolve-resolution">
-                <option value="CONFIRMED_SENT">Confirmed sent</option>
-                <option value="CONFIRMED_NOT_SENT">Confirmed not sent</option>
-              </select>
-              <label class="sr-only" for="nt-resolve-evidence">Evidence note</label>
-              <input id="nt-resolve-evidence" placeholder="Evidence (for example, checked Gmail Sent)">
-              <label class="sr-only" for="nt-resolve-reason">Resolution reason</label>
-              <input id="nt-resolve-reason" placeholder="Reason">
-              <label class="sr-only" for="nt-resolve-confirm">Resolution confirmation</label>
-              <input id="nt-resolve-confirm" placeholder="Type RESOLVE UNKNOWN EMAIL">
-              <button class="btn" id="nt-resolve" onclick="resolveUnknownEmailAction()">Resolve unknown</button>
-            </div>
-          </div>
-
-          <div class="search-bar">
-            <button class="btn" id="nt-plan-preview" onclick="previewEmailPlan()">Preview email plan</button>
-            <button class="btn" id="nt-refresh-email" onclick="loadEmailDelivery()">Refresh delivery status</button>
-          </div>
+          <div id="nt-history-runs" class="scope-note" style="margin-top:.75rem"></div>
         </div>
-
-        <div class="card" id="nt-sms-card">
-          <div class="card-header">
-            <h2>SMS delivery</h2>
-            <span class="badge badge-status" id="nt-sms-badge">Checking mode…</span>
-          </div>
-          <div id="nt-sms-kill-banner" class="error-state" style="display:none">
-            SMS KILL SWITCH ACTIVE — no SMS is submitted.
-          </div>
-          <div class="scope-note">
-            ACCEPTED means accepted by the provider — delivery is not confirmed until a
-            status poll records DELIVERED or UNDELIVERED. There is no live batch control
-            here; LIVE SMS runs only from the scheduled trigger. TEST runs use allowlisted
-            recipients and never write SendLog.
-          </div>
-          <div id="nt-sms-error" class="error-state" style="display:none"></div>
-          <div class="summary-grid" id="nt-sms-summary"></div>
-          <div id="nt-sms-msg" aria-live="polite"></div>
-
-          <div class="dashboard-section-head">
-            <h3 class="section-title">Delivery exceptions</h3>
-            <span id="nt-sms-exception-count" class="dash-count"></span>
-          </div>
-          <div class="table-wrap" id="nt-sms-exception-wrap" style="display:none">
-            <table>
-              <thead>
-                <tr>
-                  <th>Event key</th>
-                  <th>Workflow</th>
-                  <th>Recipient</th>
-                  <th>Status</th>
-                  <th>Error</th>
-                  <th>Updated</th>
-                </tr>
-              </thead>
-              <tbody id="nt-sms-exception-body"></tbody>
-            </table>
-          </div>
-          <div id="nt-sms-exception-empty" class="empty-state">No SMS delivery exceptions.</div>
-
-          <div class="dashboard-section-head">
-            <h3 class="section-title">Recent SMS events</h3>
-          </div>
-          <div class="table-wrap" id="nt-sms-row-wrap" style="display:none">
-            <table>
-              <thead>
-                <tr>
-                  <th>Event key</th>
-                  <th>Workflow</th>
-                  <th>Status</th>
-                  <th>Recipient</th>
-                  <th>Provider</th>
-                  <th>Updated</th>
-                </tr>
-              </thead>
-              <tbody id="nt-sms-row-body"></tbody>
-            </table>
-          </div>
-          <div id="nt-sms-row-empty" class="empty-state">No SMS events recorded.</div>
-
-          <div class="search-bar">
-            <button class="btn" id="nt-refresh-sms" onclick="loadSmsDelivery()">Refresh SMS status</button>
-            <button class="btn" id="nt-poll-sms" onclick="pollSmsStatuses()">Poll provider statuses</button>
-          </div>
-        </div>
-        </details>
       </div>
 
     </main>
@@ -1155,6 +1030,53 @@
           Reminder delivery is disabled by default. Configuration is managed in the
           script's owner settings; this page only reports the active state.
         </div>
+
+        <div class="card settings-section" id="late-fees-section">
+          <div class="card-header">
+            <h3>Late fees</h3>
+            <span class="badge badge-status" id="late-fee-status">—</span>
+          </div>
+          <div class="scope-note">
+            A late fee appears in the overdue reminder only when the lease authorizes an
+            active policy and a positive outstanding rent was entered for the month.
+            It becomes applicable on the 6th, after a grace period through the 5th.
+            Saving a policy never posts a charge or a fee.
+          </div>
+          <div id="late-fee-msg" aria-live="polite"></div>
+          <div id="late-fee-list" class="detail-grid" style="margin-top:.5rem"></div>
+          <div class="search-bar" style="margin-top:.5rem">
+            <button class="btn btn-sm" onclick="resetFeePolicyForm()">New policy</button>
+          </div>
+          <div class="form-grid" style="margin-top:.5rem">
+            <div class="form-group">
+              <label for="lf-policy-scope">Applies to</label>
+              <select id="lf-policy-scope"></select>
+            </div>
+            <div class="form-group">
+              <label for="lf-policy-type">Fee type</label>
+              <select id="lf-policy-type" onchange="updateFeePolicyAmountLabel()">
+                <option value="FIXED">Fixed amount</option>
+                <option value="PERCENT">Percentage of monthly rent</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label for="lf-policy-amount" id="lf-policy-amount-label">Fee amount (dollars)</label>
+              <input id="lf-policy-amount" inputmode="decimal" placeholder="50.00">
+            </div>
+            <div class="form-group">
+              <label for="lf-policy-effective">Effective from</label>
+              <input id="lf-policy-effective" type="date">
+            </div>
+            <div class="form-group full">
+              <label for="lf-policy-notes">Notes (optional)</label>
+              <input id="lf-policy-notes" maxlength="500">
+            </div>
+          </div>
+          <div id="lf-policy-errors" class="error-text"></div>
+          <div class="form-actions">
+            <button class="btn btn-primary" onclick="saveLateFeePolicy()" id="lf-policy-save">Save late-fee policy</button>
+          </div>
+        </div>
         <details class="technical-panel" style="margin-top:1rem">
           <summary>Recent activity</summary>
           <div id="audit-table-wrap">
@@ -1166,6 +1088,199 @@
               </table>
             </div>
           </div>
+        </details>
+        <details class="technical-panel" id="nt-technical">
+          <summary>Advanced delivery diagnostics and owner tools</summary>
+          <div class="scope-note">Provider configuration, delivery evidence and owner tools. Recording preview evidence uses the reminder currently selected on the Reminders page; nothing here sends.</div>
+          <div class="card" id="nt-owner-tools">
+            <div class="card-header"><h2>Owner evidence tools</h2></div>
+            <div class="scope-note">
+              Recording preview evidence writes RunLog and AuditLog only. It sends no
+              message and changes no financial row.
+            </div>
+            <div class="search-bar" style="margin-top:.75rem">
+              <button class="btn" id="nt-record" onclick="recordNotificationDryRun()">Record preview evidence</button>
+            </div>
+            <div id="nt-run-status" class="scope-note" style="margin-top:.5rem"></div>
+          </div>
+
+        <div class="card" id="nt-email-card">
+          <div class="card-header">
+            <h2>Email delivery</h2>
+            <span class="badge badge-status" id="nt-delivery-badge">Checking mode…</span>
+          </div>
+          <div id="nt-kill-banner" class="error-state" style="display:none">
+            EMAIL KILL SWITCH ACTIVE — no email is submitted.
+          </div>
+          <div class="scope-note">
+            ACCEPTED means accepted by Google — delivery is not confirmed. There is no live
+            batch control here; a LIVE batch runs only from the scheduled trigger.
+          </div>
+          <div id="nt-email-error" class="error-state" style="display:none"></div>
+          <div class="summary-grid" id="nt-email-summary"></div>
+          <div id="nt-email-msg" aria-live="polite"></div>
+
+          <div class="dashboard-section-head">
+            <h3 class="section-title">Delivery exceptions</h3>
+            <span id="nt-email-exception-count" class="dash-count"></span>
+          </div>
+          <div class="table-wrap" id="nt-email-exception-wrap" style="display:none">
+            <table>
+              <thead>
+                <tr>
+                  <th>Event key</th>
+                  <th>Workflow</th>
+                  <th>Recipient</th>
+                  <th>Amount</th>
+                  <th>Status</th>
+                  <th>Error</th>
+                </tr>
+              </thead>
+              <tbody id="nt-email-exception-body"></tbody>
+            </table>
+          </div>
+          <div id="nt-email-exception-empty" class="empty-state">No delivery exceptions.</div>
+
+          <div id="nt-email-plan-wrap" class="table-wrap" style="display:none">
+            <table>
+              <thead>
+                <tr>
+                  <th>Planned event</th>
+                  <th>Workflow</th>
+                  <th>Recipient</th>
+                  <th>Amount</th>
+                  <th>Payload digest</th>
+                </tr>
+              </thead>
+              <tbody id="nt-email-plan-body"></tbody>
+            </table>
+          </div>
+
+          <div id="nt-test-controls" style="display:none">
+            <h3 class="section-title">TEST controls — DEV only, allowlisted recipients</h3>
+            <div class="search-bar">
+              <label class="sr-only" for="nt-test-notice-type">Test notice type</label>
+              <select id="nt-test-notice-type">
+                <option value="UPCOMING_RENT">Upcoming rent</option>
+                <option value="OVERDUE_RENT">Overdue rent</option>
+                <option value="LEASE_RENEWAL">Lease renewal</option>
+              </select>
+              <label class="sr-only" for="nt-test-confirm">Test send confirmation</label>
+              <input id="nt-test-confirm" placeholder="Type SEND TEST EMAIL">
+              <button class="btn btn-primary" id="nt-send-test" onclick="sendTestEmailAction()">Send test email</button>
+            </div>
+            <div class="search-bar">
+              <label class="sr-only" for="nt-test-date">Test dispatch date</label>
+              <input type="date" id="nt-test-date">
+              <label class="sr-only" for="nt-test-dispatch-max">Maximum test sends</label>
+              <input type="number" id="nt-test-dispatch-max" min="1" max="3" value="1">
+              <label class="sr-only" for="nt-test-dispatch-confirm">Test dispatch confirmation</label>
+              <input id="nt-test-dispatch-confirm" placeholder="Type RUN TEST DISPATCH">
+              <button class="btn" id="nt-run-test-dispatch" onclick="runTestDispatchAction()">Run test dispatch</button>
+            </div>
+          </div>
+
+          <div id="nt-recovery-controls" style="display:none">
+            <h3 class="section-title">Event recovery — one event at a time</h3>
+            <div class="search-bar">
+              <label class="sr-only" for="nt-retry-event-key">Retry event key</label>
+              <input id="nt-retry-event-key" placeholder="Event key">
+              <label class="sr-only" for="nt-retry-digest">Retry payload digest</label>
+              <input id="nt-retry-digest" placeholder="Payload digest">
+              <label class="sr-only" for="nt-retry-reason">Retry reason</label>
+              <input id="nt-retry-reason" placeholder="Reason">
+              <label class="sr-only" for="nt-retry-confirm">Retry confirmation</label>
+              <input id="nt-retry-confirm" placeholder="Type RETRY FAILED EMAIL">
+              <button class="btn" id="nt-retry" onclick="retryFailedEmailAction()">Retry failed</button>
+            </div>
+            <div class="search-bar">
+              <label class="sr-only" for="nt-resolve-event-key">Resolve event key</label>
+              <input id="nt-resolve-event-key" placeholder="Event key">
+              <label class="sr-only" for="nt-resolve-resolution">Resolution</label>
+              <select id="nt-resolve-resolution">
+                <option value="CONFIRMED_SENT">Confirmed sent</option>
+                <option value="CONFIRMED_NOT_SENT">Confirmed not sent</option>
+              </select>
+              <label class="sr-only" for="nt-resolve-evidence">Evidence note</label>
+              <input id="nt-resolve-evidence" placeholder="Evidence (for example, checked Gmail Sent)">
+              <label class="sr-only" for="nt-resolve-reason">Resolution reason</label>
+              <input id="nt-resolve-reason" placeholder="Reason">
+              <label class="sr-only" for="nt-resolve-confirm">Resolution confirmation</label>
+              <input id="nt-resolve-confirm" placeholder="Type RESOLVE UNKNOWN EMAIL">
+              <button class="btn" id="nt-resolve" onclick="resolveUnknownEmailAction()">Resolve unknown</button>
+            </div>
+          </div>
+
+          <div class="search-bar">
+            <button class="btn" id="nt-plan-preview" onclick="previewEmailPlan()">Preview email plan</button>
+            <button class="btn" id="nt-refresh-email" onclick="loadEmailDelivery()">Refresh delivery status</button>
+          </div>
+        </div>
+
+        <div class="card" id="nt-sms-card">
+          <div class="card-header">
+            <h2>SMS delivery</h2>
+            <span class="badge badge-status" id="nt-sms-badge">Checking mode…</span>
+          </div>
+          <div id="nt-sms-kill-banner" class="error-state" style="display:none">
+            SMS KILL SWITCH ACTIVE — no SMS is submitted.
+          </div>
+          <div class="scope-note">
+            ACCEPTED means accepted by the provider — delivery is not confirmed until a
+            status poll records DELIVERED or UNDELIVERED. There is no live batch control
+            here; LIVE SMS runs only from the scheduled trigger. TEST runs use allowlisted
+            recipients and never write SendLog.
+          </div>
+          <div id="nt-sms-error" class="error-state" style="display:none"></div>
+          <div class="summary-grid" id="nt-sms-summary"></div>
+          <div id="nt-sms-msg" aria-live="polite"></div>
+
+          <div class="dashboard-section-head">
+            <h3 class="section-title">Delivery exceptions</h3>
+            <span id="nt-sms-exception-count" class="dash-count"></span>
+          </div>
+          <div class="table-wrap" id="nt-sms-exception-wrap" style="display:none">
+            <table>
+              <thead>
+                <tr>
+                  <th>Event key</th>
+                  <th>Workflow</th>
+                  <th>Recipient</th>
+                  <th>Status</th>
+                  <th>Error</th>
+                  <th>Updated</th>
+                </tr>
+              </thead>
+              <tbody id="nt-sms-exception-body"></tbody>
+            </table>
+          </div>
+          <div id="nt-sms-exception-empty" class="empty-state">No SMS delivery exceptions.</div>
+
+          <div class="dashboard-section-head">
+            <h3 class="section-title">Recent SMS events</h3>
+          </div>
+          <div class="table-wrap" id="nt-sms-row-wrap" style="display:none">
+            <table>
+              <thead>
+                <tr>
+                  <th>Event key</th>
+                  <th>Workflow</th>
+                  <th>Status</th>
+                  <th>Recipient</th>
+                  <th>Provider</th>
+                  <th>Updated</th>
+                </tr>
+              </thead>
+              <tbody id="nt-sms-row-body"></tbody>
+            </table>
+          </div>
+          <div id="nt-sms-row-empty" class="empty-state">No SMS events recorded.</div>
+
+          <div class="search-bar">
+            <button class="btn" id="nt-refresh-sms" onclick="loadSmsDelivery()">Refresh SMS status</button>
+            <button class="btn" id="nt-poll-sms" onclick="pollSmsStatuses()">Poll provider statuses</button>
+          </div>
+        </div>
         </details>
       </div>
     </div>
@@ -1193,13 +1308,18 @@
         // client only filters and formats it.
         dashboard: null,
         dashboardPeriod: '',
-        // Simplified MVP 1.1 accountant-confirmed outstanding rent.
+        // Simplified MVP 1.2 landlord-entered outstanding rent.
         outstandingPeriod: '',
         outstandingSnapshots: [],
         // INC-06 notification dry-run state.
         notifications: null,
         notificationDate: '',
         notificationDecisions: [],
+        reminderType: 'UPCOMING_RENT',
+        // Simplified MVP 1.2 late-fee settings.
+        feePolicies: [],
+        lateFeeLeases: [],
+        editingFeePolicyId: '',
         searchTimers: {},
         health: <?!= JSON.stringify(health).replace(/</g, '\\u003c') ?>,
       };
@@ -1223,7 +1343,10 @@
         if (name === 'dashboard') loadDashboard();
         else if (name === 'tenants') loadTenants();
         else if (name === 'outstanding') loadOutstandingPage();
-        else if (name === 'notifications') { loadNotificationScheduleStatus(); loadEmailDelivery(); loadSmsDelivery(); }
+        else if (name === 'notifications') {
+          loadNotificationScheduleStatus();
+          loadRecentReminders();
+        }
       }
 
       /** Switch between the tenant list and the lease list on one screen. */
@@ -1435,8 +1558,7 @@
         var status = data.outstanding_rent_status || {};
         var needsUpdate = status.needs_update === true;
         var statusCount = (parseInt(status.stale_count, 10) || 0) +
-          (parseInt(status.invalid_count, 10) || 0) +
-          (parseInt(status.missing_count, 10) || 0);
+          (parseInt(status.invalid_count, 10) || 0);
 
         var html = '';
         html += dashboardTile('Total outstanding rent', formatDashboardMoney(total),
@@ -2773,6 +2895,11 @@
       function openSettings() {
         showModal('settings-modal');
         loadSettingsInfo();
+        loadLateFeeSettings();
+        loadNotificationScheduleStatus();
+        loadRecentReminders();
+        loadEmailDelivery();
+        loadSmsDelivery();
       }
 
       function loadSettingsInfo() {
@@ -2820,12 +2947,214 @@
 
 
       // ============================================================
+      // Late-fee settings (Simplified MVP 1.2)
+      // ============================================================
+      function feePolicyAmountLabel(policy) {
+        if (!policy) return '';
+        if (policy.type === 'PERCENT') {
+          return (Number(policy.amount_or_rate) * 100).toFixed(2) + '% of monthly rent';
+        }
+        return formatDashboardMoney(parseInt(policy.amount_or_rate, 10) || 0);
+      }
+
+      function feePolicyScopeLabel(policy) {
+        if (!policy) return '';
+        if (policy.lease_id_or_scope === 'ALL_ACTIVE_LEASES') return 'All active leases';
+        return policy.lease_id_or_scope || '—';
+      }
+
+      function renderFeePolicyList() {
+        var target = document.getElementById('late-fee-list');
+        var badge = document.getElementById('late-fee-status');
+        var policies = state.feePolicies || [];
+        if (badge) {
+          badge.textContent = policies.length +
+            (policies.length === 1 ? ' policy' : ' policies');
+        }
+        if (policies.length === 0) {
+          target.innerHTML = '<div class="scope-note">No late-fee policy is configured. ' +
+            'Overdue reminders show outstanding rent only.</div>';
+          return;
+        }
+        var html = '';
+        policies.forEach(function (policy) {
+          html += '<div class="fee-policy-item">' +
+            '<span class="policy-id">' + escapeHtml(policy.policy_id) + '</span>' +
+            '<span>' + escapeHtml(feePolicyAmountLabel(policy)) + '</span>' +
+            '<span>' + escapeHtml(feePolicyScopeLabel(policy)) + '</span>' +
+            '<span class="badge ' + (policy.active ? 'badge-active' : 'badge-inactive') + '">' +
+              (policy.active ? 'Active' : 'Inactive') + '</span>' +
+            '<button class="btn btn-sm" onclick="editFeePolicy(\'' +
+              escapeHtml(policy.policy_id) + '\')">Edit</button>' +
+            '</div>';
+        });
+        target.innerHTML = html;
+      }
+
+      function populateFeePolicyScopes() {
+        var select = document.getElementById('lf-policy-scope');
+        if (!select) return;
+        var previous = select.value;
+        var html = '<option value="ALL_ACTIVE_LEASES">All active leases</option>';
+        (state.lateFeeLeases || []).forEach(function (lease) {
+          if (lease.status !== 'ACTIVE' && lease.status !== 'FUTURE') return;
+          var label = lease.lease_id +
+            (lease.tenant_name ? ' · ' + lease.tenant_name : '') +
+            (lease.rent_dollars ? ' · ' + lease.rent_dollars + '/mo' : '') +
+            (lease.status !== 'ACTIVE' ? ' · ' + lease.status.toLowerCase() : '');
+          html += '<option value="' + escapeHtml(lease.lease_id) + '">' +
+            escapeHtml(label) + '</option>';
+        });
+        select.innerHTML = html;
+        if (previous && optionExists(select, previous)) select.value = previous;
+      }
+
+      function updateFeePolicyAmountLabel() {
+        var type = document.getElementById('lf-policy-type').value;
+        var label = document.getElementById('lf-policy-amount-label');
+        var input = document.getElementById('lf-policy-amount');
+        if (type === 'PERCENT') {
+          label.textContent = 'Rate (% of monthly rent)';
+          input.placeholder = '5';
+        } else {
+          label.textContent = 'Fee amount (dollars)';
+          input.placeholder = '50.00';
+        }
+      }
+
+      function resetFeePolicyForm() {
+        state.editingFeePolicyId = '';
+        document.getElementById('lf-policy-type').value = 'FIXED';
+        document.getElementById('lf-policy-amount').value = '';
+        document.getElementById('lf-policy-effective').value = todayDateString();
+        document.getElementById('lf-policy-notes').value = '';
+        document.getElementById('lf-policy-errors').textContent = '';
+        document.getElementById('late-fee-msg').innerHTML = '';
+        var scope = document.getElementById('lf-policy-scope');
+        if (scope) scope.value = 'ALL_ACTIVE_LEASES';
+        updateFeePolicyAmountLabel();
+      }
+
+      function editFeePolicy(policyId) {
+        var policy = null;
+        (state.feePolicies || []).forEach(function (candidate) {
+          if (String(candidate.policy_id) === String(policyId)) policy = candidate;
+        });
+        if (!policy) return;
+        state.editingFeePolicyId = policy.policy_id;
+        document.getElementById('lf-policy-type').value = policy.type || 'FIXED';
+        document.getElementById('lf-policy-amount').value = policy.type === 'PERCENT'
+          ? String(Math.round(Number(policy.amount_or_rate) * 10000) / 100)
+          : (parseInt(policy.amount_or_rate, 10) / 100).toFixed(2);
+        document.getElementById('lf-policy-effective').value = policy.effective_from || '';
+        document.getElementById('lf-policy-notes').value = policy.notes || '';
+        document.getElementById('lf-policy-errors').textContent = '';
+        document.getElementById('late-fee-msg').innerHTML =
+          '<div class="scope-note">Editing ' + escapeHtml(policy.policy_id) + '.</div>';
+        var scope = document.getElementById('lf-policy-scope');
+        if (scope) {
+          var value = policy.lease_id_or_scope || 'ALL_ACTIVE_LEASES';
+          if (!optionExists(scope, value)) {
+            var option = document.createElement('option');
+            option.value = value;
+            option.textContent = value;
+            scope.appendChild(option);
+          }
+          scope.value = value;
+        }
+        updateFeePolicyAmountLabel();
+      }
+
+      function saveLateFeePolicy() {
+        var errors = document.getElementById('lf-policy-errors');
+        var message = document.getElementById('late-fee-msg');
+        errors.textContent = '';
+        message.innerHTML = '';
+        var type = document.getElementById('lf-policy-type').value;
+        var raw = String(document.getElementById('lf-policy-amount').value || '').trim();
+        var amountOrRate = '';
+        if (type === 'PERCENT') {
+          var percent = Number(raw.replace('%', '').trim());
+          if (!isFinite(percent) || percent <= 0 || percent > 100) {
+            errors.textContent = 'Enter a percentage greater than 0 and at most 100.';
+            return;
+          }
+          amountOrRate = String(percent / 100);
+        } else {
+          var cents = parseDollarsToCents(raw);
+          if (cents === null || cents <= 0) {
+            errors.textContent = 'Enter a fixed fee greater than $0.';
+            return;
+          }
+          amountOrRate = String(cents);
+        }
+
+        var payload = {
+          policy_id: state.editingFeePolicyId || '',
+          lease_id_or_scope: document.getElementById('lf-policy-scope').value,
+          type: type,
+          amount_or_rate: amountOrRate,
+          effective_from: document.getElementById('lf-policy-effective').value,
+          active: true,
+          notes: document.getElementById('lf-policy-notes').value,
+        };
+        var button = document.getElementById('lf-policy-save');
+        button.disabled = true;
+        serverCall('saveFeePolicy', [payload], {
+          success: function (result) {
+            button.disabled = false;
+            if (!result || result.success === false) {
+              errors.textContent = ((result && result.errors) || ['Could not save the late-fee policy.'])
+                .join(' ');
+              return;
+            }
+            state.editingFeePolicyId = '';
+            message.innerHTML = '<div class="success-msg">Saved ' +
+              escapeHtml(result.policy_id) + ' and applied it to ' +
+              (result.applied_lease_ids || []).length + ' lease(s). No fee was posted.</div>';
+            loadLateFeeSettings();
+          },
+          failure: function (err) {
+            button.disabled = false;
+            errors.textContent = 'Could not save the late-fee policy: ' + err;
+          },
+        });
+      }
+
+      function loadLateFeeSettings() {
+        var target = document.getElementById('late-fee-list');
+        if (!target) return;
+        target.innerHTML = '<div class="scope-note">Loading late-fee policies…</div>';
+        serverCall('listFeePolicies', [], {
+          success: function (policies) {
+            state.feePolicies = Array.isArray(policies) ? policies : [];
+            renderFeePolicyList();
+          },
+          failure: function (err) {
+            target.innerHTML = '<div class="error-text">Could not load late-fee policies: ' +
+              escapeHtml(err) + '</div>';
+          },
+        });
+        serverCall('listLeases', [{}], {
+          success: function (leases) {
+            state.lateFeeLeases = Array.isArray(leases) ? leases : [];
+            populateFeePolicyScopes();
+          },
+          failure: function () {
+            state.lateFeeLeases = [];
+            populateFeePolicyScopes();
+          },
+        });
+        document.getElementById('lf-policy-effective').value =
+          document.getElementById('lf-policy-effective').value || todayDateString();
+        updateFeePolicyAmountLabel();
+      }
+
+      // ============================================================
       // Notifications (INC-06 dry run; simplified preview flow)
       // ============================================================
       function notificationSelectedType() {
-        if (document.getElementById('nt-type-overdue').checked) return 'OVERDUE_RENT';
-        if (document.getElementById('nt-type-renewal').checked) return 'LEASE_RENEWAL';
-        return 'UPCOMING_RENT';
+        return state.reminderType || 'UPCOMING_RENT';
       }
 
       function notificationSelectedTypes() {
@@ -2851,20 +3180,56 @@
         return dates[type] || '';
       }
 
-      function selectNotificationType() {
-        var type = notificationSelectedType();
-        var date = notificationScheduleDate(type);
+      function reminderCardId(type) {
+        if (type === 'OVERDUE_RENT') return 'nt-card-overdue';
+        if (type === 'LEASE_RENEWAL') return 'nt-card-renewal';
+        return 'nt-card-upcoming';
+      }
+
+      function reminderCardStatusId(type) {
+        if (type === 'OVERDUE_RENT') return 'nt-card-status-overdue';
+        if (type === 'LEASE_RENEWAL') return 'nt-card-status-renewal';
+        return 'nt-card-status-upcoming';
+      }
+
+      function updateReminderCardStatuses() {
+        ['UPCOMING_RENT', 'OVERDUE_RENT', 'LEASE_RENEWAL'].forEach(function (type) {
+          var target = document.getElementById(reminderCardStatusId(type));
+          if (!target) return;
+          var date = notificationScheduleDate(type);
+          target.textContent = date
+            ? 'Next preview: ' + formatDashboardDate(date)
+            : 'No date in the next 12 months';
+        });
+      }
+
+      function selectNotificationType(type) {
+        if (type) state.reminderType = type;
+        var selected = notificationSelectedType();
+        ['UPCOMING_RENT', 'OVERDUE_RENT', 'LEASE_RENEWAL'].forEach(function (candidate) {
+          var card = document.getElementById(reminderCardId(candidate));
+          if (!card) return;
+          if (candidate === selected) card.classList.add('active');
+          else card.classList.remove('active');
+          card.setAttribute('aria-pressed', candidate === selected ? 'true' : 'false');
+        });
+        var date = notificationScheduleDate(selected);
         document.getElementById('nt-date').value = date;
         var note = document.getElementById('nt-schedule-note');
         if (date) {
-          note.textContent = notificationTypeForLabel(type) + ' is scheduled for ' +
+          note.textContent = notificationTypeForLabel(selected) + ' is scheduled for ' +
             formatDashboardDate(date) + '. The preview uses that date.';
         } else {
-          note.textContent = 'No ' + notificationTypeForLabel(type).toLowerCase() +
+          note.textContent = 'No ' + notificationTypeForLabel(selected).toLowerCase() +
             ' date is scheduled in the next 12 months.';
         }
         var button = document.getElementById('nt-preview');
         if (button) button.disabled = !date;
+      }
+
+      function previewReminder(type) {
+        selectNotificationType(type);
+        if (notificationDateValue()) previewNotificationDryRun();
       }
 
       function showNotificationError(message) {
@@ -2884,6 +3249,12 @@
             }
             state.notificationSchedule = result;
             state.notificationDate = result.today || state.notificationDate;
+            updateReminderCardStatuses();
+            if (!notificationScheduleDate(notificationSelectedType())) {
+              var available = ['UPCOMING_RENT', 'OVERDUE_RENT', 'LEASE_RENEWAL'].filter(
+                function (type) { return !!notificationScheduleDate(type); });
+              if (available.length > 0) state.reminderType = available[0];
+            }
             selectNotificationType();
             var msg = 'Preview dates follow the reminder schedule.';
             if ((result.missed || []).length > 0) {
@@ -3012,6 +3383,17 @@
         return excluded;
       }
 
+      function notificationEntityKey(decision, type) {
+        return type === 'LEASE_RENEWAL'
+          ? String(decision.lease_id || '') : String(decision.tenant_id || '');
+      }
+
+      function notificationChannelCell(decision) {
+        if (!decision) return '—';
+        if (decision.decision === 'SEND_IN_DRY_RUN') return 'Ready';
+        return notificationPlainReason(decision);
+      }
+
       function renderNotificationRecipients(decisions, type) {
         var body = document.getElementById('nt-recipient-body');
         var wrap = document.getElementById('nt-recipient-wrap');
@@ -3029,11 +3411,31 @@
           return;
         }
 
+        var entities = {};
+        var order = [];
+        decisions.forEach(function (decision) {
+          var key = notificationEntityKey(decision, type);
+          if (!entities[key]) {
+            entities[key] = {
+              key: key,
+              name: decision.tenant_name || decision.tenant_id || key,
+              property: decision.property_unit || '',
+              lease_id: decision.lease_id || '',
+              email: null,
+              sms: null,
+              sendable: false,
+            };
+            order.push(key);
+          }
+          if (decision.channel === 'SMS') entities[key].sms = decision;
+          else entities[key].email = decision;
+          if (decision.decision === 'SEND_IN_DRY_RUN') entities[key].sendable = true;
+        });
+
         var eligible = [];
         var excluded = [];
-        decisions.forEach(function (decision) {
-          if (decision.decision === 'SEND_IN_DRY_RUN') eligible.push(decision);
-          else excluded.push(decision);
+        order.forEach(function (key) {
+          (entities[key].sendable ? eligible : excluded).push(entities[key]);
         });
 
         if (eligible.length === 0) {
@@ -3043,51 +3445,44 @@
         } else {
           wrap.style.display = 'block';
           empty.style.display = 'none';
-          eligible.forEach(function (decision) {
-            var name = decision.tenant_name || decision.tenant_id || '';
-            var leaseNote = type === 'LEASE_RENEWAL' && decision.lease_id
-              ? ' · ' + escapeHtml(decision.lease_id) : '';
-            var propertyNote = decision.property_unit
-              ? '<br><small>' + escapeHtml(decision.property_unit) + '</small>' : '';
+          eligible.forEach(function (entity) {
+            var leaseNote = type === 'LEASE_RENEWAL' && entity.lease_id
+              ? ' · ' + escapeHtml(entity.lease_id) : '';
+            var propertyNote = entity.property
+              ? '<br><small>' + escapeHtml(entity.property) + '</small>' : '';
             var tr = document.createElement('tr');
             tr.innerHTML =
-              '<td>' + escapeHtml(name) + leaseNote + propertyNote + '</td>' +
-              '<td>' + escapeHtml(decision.channel === 'SMS' ? 'SMS' : 'Email') + '</td>' +
-              '<td>' + escapeHtml(notificationPlainReason(decision)) + '</td>';
+              '<td>' + escapeHtml(entity.name) + leaseNote + propertyNote + '</td>' +
+              '<td>' + escapeHtml(notificationChannelCell(entity.email)) + '</td>' +
+              '<td>' + escapeHtml(notificationChannelCell(entity.sms)) + '</td>';
             body.appendChild(tr);
           });
         }
 
-        // Exclusions are summarised in a collapsed list so the eligible
-        // recipients stay the main thing on the page.
-        var seen = {};
+        // Exclusions stay collapsed so eligible tenants remain the focus.
         var exclusionHtml = '';
         var exclusionCount = 0;
-        excluded.forEach(function (decision) {
-          var name = decision.tenant_name || decision.tenant_id || '';
-          var channel = decision.channel === 'SMS' ? 'SMS' : 'Email';
-          var reason = notificationPlainReason(decision);
-          var key = name + '|' + channel + '|' + reason;
-          if (seen[key]) return;
-          seen[key] = true;
+        excluded.forEach(function (entity) {
+          var parts = [];
+          if (entity.email) parts.push('Email: ' + notificationPlainReason(entity.email));
+          if (entity.sms) parts.push('SMS: ' + notificationPlainReason(entity.sms));
           exclusionCount++;
-          exclusionHtml += '<li><strong>' + escapeHtml(name) + '</strong> · ' +
-            escapeHtml(channel) + ' — ' + escapeHtml(reason) + '</li>';
+          exclusionHtml += '<li><strong>' + escapeHtml(entity.name) + '</strong> · ' +
+            escapeHtml(parts.join(' · ')) + '</li>';
         });
         if (exclusionCount > 0) {
           exclusions.style.display = 'block';
           document.getElementById('nt-exclusion-summary').textContent =
-            'Why ' + exclusionCount + ' tenant/channel combination' +
-            (exclusionCount === 1 ? ' is' : 's are') + ' not included';
+            'Why ' + exclusionCount + ' tenant' + (exclusionCount === 1 ? ' is' : 's are') +
+            ' not included';
           exclusionList.innerHTML = exclusionHtml;
         } else {
           exclusions.style.display = 'none';
         }
 
-        var excludedEntities = notificationExcludedTenantCount(decisions, type);
         document.getElementById('nt-count').textContent =
-          eligible.length + ' ready to preview' +
-          (excludedEntities > 0 ? ' · ' + excludedEntities + ' tenant(s) excluded' : '');
+          eligible.length + ' tenant' + (eligible.length === 1 ? '' : 's') + ' ready' +
+          (excluded.length > 0 ? ' · ' + excluded.length + ' excluded' : '');
       }
 
       function renderNotificationMessagePreview() {
@@ -3200,14 +3595,105 @@
           excluded > 0 ? 'pending' : 'good');
         document.getElementById('nt-summary').innerHTML = summary;
 
-        document.getElementById('nt-readiness').innerHTML =
-          '<span class="badge badge-warning">PREVIEW ONLY — NOTHING IS SENT</span>';
+        var readiness = '<span class="badge badge-warning">PREVIEW ONLY — NOTHING IS SENT</span>';
+        var warnings = workflow.warnings || [];
+        for (var w = 0; w < warnings.length; w++) {
+          if (warnings[w].type === 'FEE_POLICY_NOT_AUTHORIZED') {
+            readiness += '<div class="scope-note" style="margin-top:.5rem">Some tenants ' +
+              'have no authorized late-fee policy; their reminder shows outstanding rent only. ' +
+              'Review the late-fee policy in Settings.</div>';
+            break;
+          }
+        }
+        document.getElementById('nt-readiness').innerHTML = readiness;
 
         renderNotificationRecipients(decisions, type);
         renderNotificationMessagePreview();
         renderNotificationReview(result, recorded);
         document.getElementById('nt-error').style.display = 'none';
         document.getElementById('nt-content').style.display = 'block';
+      }
+
+      // ============================================================
+      // Recent reminders (read-only history)
+      // ============================================================
+      function recentReminderStatusLabel(status) {
+        var code = String(status || '').toUpperCase();
+        var labels = {
+          ACCEPTED: 'Accepted', DELIVERED: 'Delivered', UNDELIVERED: 'Undelivered',
+          FAILED: 'Failed', UNKNOWN_REVIEW: 'Needs review', SUPPRESSED: 'Skipped',
+          HELD: 'Held', RESERVED: 'In progress', SUBMITTING: 'In progress',
+          BLOCKED: 'Blocked', TEST_SENT: 'Test sent', DRY_RUN_COMPLETE: 'Preview recorded',
+        };
+        return labels[code] || (code ? code.replace(/_/g, ' ').toLowerCase() : '—');
+      }
+
+      function loadRecentReminders() {
+        var loading = document.getElementById('nt-history-loading');
+        var error = document.getElementById('nt-history-error');
+        if (!loading || !error) return;
+        loading.style.display = 'block';
+        error.style.display = 'none';
+        serverCall('getRecentReminders', [8], {
+          success: function (result) {
+            loading.style.display = 'none';
+            if (!result || result.success === false) {
+              error.style.display = 'block';
+              error.textContent = 'Unable to load recent reminders.';
+              return;
+            }
+            renderRecentReminders(result);
+          },
+          failure: function (err) {
+            loading.style.display = 'none';
+            error.style.display = 'block';
+            error.textContent = 'Error loading recent reminders: ' + err;
+          },
+        });
+      }
+
+      function renderRecentReminders(result) {
+        var events = (result && result.events) || [];
+        var wrap = document.getElementById('nt-history-wrap');
+        var empty = document.getElementById('nt-history-empty');
+        var body = document.getElementById('nt-history-body');
+        body.innerHTML = '';
+        if (events.length === 0) {
+          wrap.style.display = 'none';
+          empty.style.display = 'block';
+        } else {
+          wrap.style.display = 'block';
+          empty.style.display = 'none';
+          events.forEach(function (event) {
+            var when = event.at ? formatDashboardDate(String(event.at).slice(0, 10)) : '—';
+            var statusText = recentReminderStatusLabel(event.status);
+            if (event.error_code) {
+              statusText += ' · ' + String(event.error_code).replace(/_/g, ' ').toLowerCase();
+            }
+            var tr = document.createElement('tr');
+            tr.innerHTML =
+              '<td data-label="When">' + escapeHtml(when) + '</td>' +
+              '<td data-label="Reminder">' + escapeHtml(notificationTypeForLabel(event.notice_type)) + '</td>' +
+              '<td data-label="Tenant">' + escapeHtml(event.tenant_name || event.tenant_id || '—') + '</td>' +
+              '<td data-label="Channel">' + escapeHtml(event.channel === 'SMS' ? 'SMS' : 'Email') + '</td>' +
+              '<td data-label="Status">' + escapeHtml(statusText) + '</td>';
+            body.appendChild(tr);
+          });
+        }
+
+        var runs = (result && result.runs) || [];
+        var runsTarget = document.getElementById('nt-history-runs');
+        if (runs.length === 0) {
+          runsTarget.textContent = '';
+          return;
+        }
+        var latest = runs[0];
+        runsTarget.textContent = 'Latest recorded run: ' +
+          notificationTypeForLabel(latest.job_name) + ' on ' +
+          formatDashboardDate(latest.scheduled_for) + ' · ' +
+          recentReminderStatusLabel(latest.status) + ' · eligible ' +
+          latest.eligible_count + ', sent ' + latest.sent_count + ', held ' +
+          latest.held_count + ', failed ' + latest.failed_count + '.';
       }
 
       // ============================================================

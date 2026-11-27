@@ -227,6 +227,8 @@ test('overdue: positive fresh snapshot + applicable fee is eligible', () => {
   const wf = result.workflows.OVERDUE_RENT;
   const email = decisionFor(wf, 'T-001', 'EMAIL');
   assert.equal(email.decision, 'SEND_IN_DRY_RUN', JSON.stringify(email));
+  assert.equal(wf.counts.eligible_tenants, 1,
+    'only the tenant with a positive current-month entry is eligible');
   assert.equal(email.amount_snapshot_cents, 45000);
   assert.equal(email.amount_breakdown.unpaid_rent_cents, 40000);
   assert.equal(email.amount_breakdown.unpaid_fee_cents, 5000);
@@ -236,12 +238,14 @@ test('overdue: positive fresh snapshot + applicable fee is eligible', () => {
     'the rendered body states the snapshot as-of date');
 });
 
-test('overdue: missing snapshot is held (never guessed)', () => {
+test('overdue: missing snapshot produces no reminder and no warning', () => {
   const data = overdueFixture({ outstanding: [] });
   const wf = preview(data).workflows.OVERDUE_RENT;
   const email = decisionFor(wf, 'T-001', 'EMAIL');
-  assert.equal(email.decision, 'HOLD');
+  assert.equal(email.decision, 'SUPPRESS');
   assert.equal(email.reason_code, 'NO_OUTSTANDING_BALANCE');
+  assert.equal(email.amount_snapshot_cents, 0);
+  assert.equal(wf.warnings.length, 0);
 });
 
 test('overdue: $0 snapshot suppresses the reminder', () => {
@@ -402,11 +406,33 @@ const TENANT_COLS = ['tenant_id', 'name', 'first_name', 'last_name', 'property',
   'sms_opt_out', 'preferred_channel', 'occupancy', 'updated_at'];
 const LEASE_COLS = ['lease_id', 'tenant_id', 'start_date', 'end_date', 'rent_cents', 'due_day',
   'status', 'renewal_status', 'superseded_by_lease_id', 'late_fee_policy_id', 'updated_at'];
+const CHARGE_COLS = ['charge_id', 'lease_id', 'tenant_id', 'rent_period', 'category',
+  'amount_cents', 'due_date', 'policy_id', 'status', 'created_at', 'created_by',
+  'unique_key', 'note'];
+const TEMPLATE_COLS = ['template_id', 'notice_type', 'channel', 'subject', 'body', 'version',
+  'approved_by', 'active'];
+
+function seedTemplates(ss) {
+  seedSheet(ss, 'Templates', TEMPLATE_COLS, [
+    { template_id: 'TMPL-03', notice_type: 'OVERDUE_RENT', channel: 'EMAIL',
+      subject: 'Outstanding balance', body: 'Unpaid {{unpaid_rent}}; fee {{unpaid_fee}}; total {{total_due}}.',
+      version: '1.0', approved_by: OWNER, active: 'True' },
+    { template_id: 'TMPL-04', notice_type: 'OVERDUE_RENT', channel: 'SMS',
+      subject: '', body: 'Unpaid {{unpaid_rent}}; total {{total_due}}.',
+      version: '1.0', approved_by: OWNER, active: 'True' },
+    { template_id: 'TMPL-01', notice_type: 'UPCOMING_RENT', channel: 'EMAIL',
+      subject: 'Upcoming rent {{rent_period}}', body: 'Rent {{monthly_rent}} is due {{due_date}}.',
+      version: '1.0', approved_by: OWNER, active: 'True' },
+    { template_id: 'TMPL-02', notice_type: 'UPCOMING_RENT', channel: 'SMS',
+      subject: '', body: 'Rent {{monthly_rent}} is due {{due_date}}.',
+      version: '1.0', approved_by: OWNER, active: 'True' },
+  ]);
+}
 
 function baseSeed(ss) {
   seedSheet(ss, 'Tenants', TENANT_COLS, [
-    { tenant_id: 'T-001', name: 'Jordan Example', property: 'Prop 01', property_id: 'PROP-AA-01', unit: 'Unit-001', active: 'True', email_allowed: 'True', sms_consent: 'True', sms_opt_out: 'False', occupancy: 'OCCUPIED', updated_at: '2026-11-01T00:00:00Z' },
-    { tenant_id: 'T-002', name: 'Taylor Sample', property: 'Prop 02', property_id: 'PROP-AA-02', unit: 'Unit-002', active: 'True', email_allowed: 'True', sms_consent: 'True', sms_opt_out: 'False', occupancy: 'VACANT', updated_at: '2026-11-01T00:00:00Z' },
+    { tenant_id: 'T-001', name: 'Jordan Example', property: 'Prop 01', property_id: 'PROP-AA-01', unit: 'Unit-001', email: 'tenant001@rent-fixture.test', phone_e164: '+14785550101', active: 'True', email_allowed: 'True', sms_consent: 'True', sms_opt_out: 'False', occupancy: 'OCCUPIED', updated_at: '2026-11-01T00:00:00Z' },
+    { tenant_id: 'T-002', name: 'Taylor Sample', property: 'Prop 02', property_id: 'PROP-AA-02', unit: 'Unit-002', email: 'tenant002@rent-fixture.test', phone_e164: '+14785550102', active: 'True', email_allowed: 'True', sms_consent: 'True', sms_opt_out: 'False', occupancy: 'VACANT', updated_at: '2026-11-01T00:00:00Z' },
   ]);
   seedSheet(ss, 'Leases', LEASE_COLS, [
     { lease_id: 'L-001', tenant_id: 'T-001', start_date: '2026-01-01', end_date: '2027-01-20', rent_cents: '150000', due_day: '1', status: 'ACTIVE', renewal_status: 'PENDING', superseded_by_lease_id: '', late_fee_policy_id: 'FP-FIX50', updated_at: '2026-11-01T00:00:00Z' },
@@ -474,6 +500,57 @@ test('saveOutstandingRent_ is owner-gated', () => {
   const context = vm.createContext(sandbox);
   for (const file of sourceFiles) {vm.runInContext(readFileSync(join(root, file), 'utf8'), context, { filename: file });}
   assert.throws(() => context.saveOutstandingRent_({ tenant_id: 'T-001', rent_period: '2026-12', amount_cents: 500, as_of_date: '2026-12-02' }), /Access denied/);
+});
+
+test('acceptance D: correcting a positive balance to $0 suppresses the overdue reminder', () => {
+  const { context } = serviceRuntime(ss => {
+    baseSeed(ss);
+    seedSheet(ss, 'Charges', CHARGE_COLS, []);
+    seedTemplates(ss);
+  });
+
+  const saved = context.saveOutstandingRent_({
+    tenant_id: 'T-001', lease_id: 'L-001', rent_period: '2026-12',
+    amount_cents: 40000, as_of_date: '2026-12-02',
+  });
+  assert.equal(saved.success, true, JSON.stringify(saved.errors));
+
+  const before = preview(context.readLedgerSnapshot_()).workflows.OVERDUE_RENT;
+  const beforeEmail = decisionFor(before, 'T-001', 'EMAIL');
+  assert.equal(beforeEmail.decision, 'SEND_IN_DRY_RUN');
+  assert.equal(beforeEmail.amount_snapshot_cents, 45000);
+
+  const corrected = context.saveOutstandingRent_({
+    tenant_id: 'T-001', lease_id: 'L-001', rent_period: '2026-12',
+    amount_cents: 0, as_of_date: '2026-12-03',
+  });
+  assert.equal(corrected.success, true);
+  const after = preview(context.readLedgerSnapshot_()).workflows.OVERDUE_RENT;
+  const afterEmail = decisionFor(after, 'T-001', 'EMAIL');
+  assert.equal(afterEmail.reason_code, 'OUTSTANDING_PAID');
+  assert.equal(afterEmail.decision, 'SUPPRESS');
+  assert.equal(afterEmail.amount_snapshot_cents, 0);
+});
+
+test('acceptance H: upcoming rent does not depend on outstanding-rent entries', () => {
+  const { context } = serviceRuntime(ss => {
+    baseSeed(ss);
+    seedSheet(ss, 'Charges', CHARGE_COLS, [{
+      charge_id: 'C-00001', lease_id: 'L-001', tenant_id: 'T-001',
+      rent_period: '2027-01', category: 'RENT', amount_cents: '150000',
+      due_date: '2027-01-01', policy_id: '', status: 'POSTED',
+      created_at: '2026-12-01T00:00:00Z', created_by: OWNER,
+      unique_key: 'L-001|2027-01|RENT', note: '',
+    }]);
+    seedTemplates(ss);
+  });
+
+  const data = context.readLedgerSnapshot_();
+  assert.equal((data.OutstandingRent || []).length, 0);
+  const upcoming = preview(data, '2026-12-26').workflows.UPCOMING_RENT;
+  const email = decisionFor(upcoming, 'T-001', 'EMAIL');
+  assert.equal(email.decision, 'SEND_IN_DRY_RUN', JSON.stringify(email));
+  assert.equal(email.amount_snapshot_cents, 150000);
 });
 
 test('countVacantUnits_ counts vacant tenants and property records with no tenant', () => {
@@ -579,7 +656,7 @@ test('dashboard flags stale balances without dropping them or adding a fifth met
   assert.match(dash.outstanding_rent_status.message, /not confirmed as current/i);
 });
 
-test('dashboard flags an invalid amount and a missing balance, and never guesses', () => {
+test('dashboard flags an invalid amount but never a missing balance', () => {
   const invalid = serviceRuntime(ss => {
     baseSeed(ss);
     seedSheet(ss, 'OutstandingRent', ['outstanding_id', 'tenant_id', 'lease_id', 'rent_period', 'amount_cents', 'as_of_date', 'entered_by', 'updated_at'], [
@@ -592,14 +669,16 @@ test('dashboard flags an invalid amount and a missing balance, and never guesses
   assert.equal(invalidDash.outstanding_rent_status.invalid_count, 1);
   assert.equal(invalidDash.outstanding_rent_status.needs_update, true);
 
-  // No OutstandingRent tab at all: T-001 is active, occupied and covered by a
-  // lease, so its missing balance is reported instead of a silent zero.
+  // No OutstandingRent entries at all: the landlord enters only unpaid rent,
+  // so nobody is reported late and no missing-balance warning is raised.
   const missing = serviceRuntime(ss => { baseSeed(ss); });
   const missingDash = missing.context.getDashboard_('2026-12', { today: '2026-12-06' });
   assert.equal(missingDash.primaryMetrics.total_outstanding_rent_cents, 0);
-  assert.equal(missingDash.outstanding_rent_status.missing_count, 1,
-    'T-002 is Vacant, so only T-001 needs a balance');
-  assert.equal(missingDash.outstanding_rent_status.needs_update, true);
-  assert.match(missingDash.outstanding_rent_status.message, /no balance recorded/i);
+  assert.equal(missingDash.primaryMetrics.late_tenants, 0);
+  assert.equal(missingDash.outstanding_rent_status.missing_count, 0);
+  assert.equal(missingDash.outstanding_rent_status.needs_update, false);
+  assert.equal(missingDash.outstanding_rent_status.status, 'NO_BALANCES');
+  assert.equal(/no balance recorded/i.test(missingDash.outstanding_rent_status.message), false,
+    'a missing entry is not presented as a per-tenant warning');
 });
 

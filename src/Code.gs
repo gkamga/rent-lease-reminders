@@ -542,6 +542,14 @@ function listFeePolicies() {
   return listFeePolicies_();
 }
 
+/**
+ * Create or update a landlord-approved late-fee policy and apply it to the
+ * chosen lease(s). Never posts a fee or enables automatic fee posting.
+ */
+function saveFeePolicy(data) {
+  return saveFeePolicy_(data);
+}
+
 /** List late-fee charges (proposed, posted, waived) for review. */
 function listLateFeeCandidates(filters) {
   return listLateFeeCandidates_(filters);
@@ -602,10 +610,10 @@ function getDashboard(period) {
 }
 
 // =========================================================================
-// Simplified MVP 1.1: accountant-confirmed outstanding rent
+// Simplified MVP 1.2: landlord-entered outstanding rent
 // =========================================================================
 
-/** Save (create or correct) the accountant-confirmed outstanding rent. */
+/** Save (create or correct) the landlord-entered outstanding rent. */
 function saveOutstandingRent(data) {
   return saveOutstandingRent_(data);
 }

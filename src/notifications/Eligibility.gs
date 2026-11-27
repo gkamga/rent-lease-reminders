@@ -15,11 +15,18 @@
  *    existing READY requirement.
  *  - PD-12: a corrected lease end date creates a new event key, but a prior
  *    delivery under a different end date holds the repeat for owner review.
+ *
+ * Simplified MVP 1.2 amendment (2026-11-26):
+ *  - The landlord enters only unpaid rent. A tenant with no current-month
+ *    outstanding-rent entry is not reported late and receives no overdue
+ *    reminder. Missing is neither evidence of payment nor a data-quality
+ *    warning; it is simply not a positive reported balance. A positive but
+ *    stale or invalid entry still holds for review.
  */
 
 var NOTIFICATION_WORKFLOW_HOLD_REASONS_ = [
   'PERIOD_NOT_READY', 'PERIOD_REVIEW_REQUIRED', 'STALE_READINESS', 'PENDING_FEE_REVIEW',
-  'NO_OUTSTANDING_BALANCE', 'OUTSTANDING_BALANCE_STALE', 'OUTSTANDING_BALANCE_INVALID',
+  'OUTSTANDING_BALANCE_STALE', 'OUTSTANDING_BALANCE_INVALID',
 ];
 
 var NOTIFICATION_ERROR_REASONS_ = [
@@ -746,7 +753,7 @@ function buildOverdueRentWorkflow_(context, runDate) {
   var tenants = context.tenants;
   var leases = context.data.Leases || [];
   var policies = context.data.FeePolicies || [];
-  // Simplified MVP 1.1: the overdue amount is the accountant-confirmed
+  // Simplified MVP 1.2: the overdue amount is the landlord-entered
   // outstanding-rent snapshot, never the ledger. Reconciliation readiness no
   // longer gates an ordinary overdue reminder.
   var outstanding = latestOutstandingRentByTenant_(context.data.OutstandingRent || [], period);
@@ -804,8 +811,10 @@ function buildOverdueRentWorkflow_(context, runDate) {
         reasonCode = 'NO_ELIGIBLE_LEASE';
         reasonDetail = 'No lease covers ' + period + '.';
       } else if (assessment.status === OUTSTANDING_STATUS_MISSING_) {
+        // Not reported as unpaid for this month: no reminder and no warning.
         reasonCode = 'NO_OUTSTANDING_BALANCE';
-        reasonDetail = 'No accountant-confirmed outstanding rent for ' + period + '.';
+        reasonDetail = 'No outstanding rent was entered for ' + period +
+          '; no overdue reminder is sent.';
       } else if (assessment.status === OUTSTANDING_STATUS_INVALID_) {
         reasonCode = 'OUTSTANDING_BALANCE_INVALID';
         reasonDetail = 'The outstanding-rent entry for ' + period +
@@ -816,7 +825,7 @@ function buildOverdueRentWorkflow_(context, runDate) {
           (assessment.as_of_date || 'unknown') + ').';
       } else if (assessment.status === OUTSTANDING_STATUS_PAID_) {
         reasonCode = 'OUTSTANDING_PAID';
-        reasonDetail = 'Accountant confirmed rent is paid in full for ' + period + '.';
+        reasonDetail = 'Outstanding rent is recorded as paid in full for ' + period + '.';
       } else {
         // CURRENT: positive, fresh snapshot. Add the applicable approved fee.
         var fee = overdueFeeForLease_(lease, policies, context.data.Charges || [], period);

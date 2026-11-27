@@ -1,7 +1,7 @@
 /**
- * Accountant-confirmed outstanding-rent snapshot (Simplified MVP 1.1).
+ * Landlord-entered outstanding-rent snapshot (Simplified MVP 1.2).
  *
- * The owner/landlord (acting as accountant) records the latest confirmed
+ * The owner/landlord (acting as accountant) records the latest
  * outstanding rent, excluding late fees, for a tenant and rent month. The
  * snapshot is the sole amount source for the overdue reminder and the
  * "total outstanding rent" / "late tenants" dashboard metrics; it is NOT a
@@ -238,7 +238,7 @@ function listOutstandingRent_(filters) {
 }
 
 /**
- * Save (create or correct) the accountant-confirmed outstanding rent for one
+ * Save (create or correct) the landlord-entered outstanding rent for one
  * tenant and rent month. The latest entry replaces the previous snapshot for
  * the same tenant + period. Amount is non-negative integer cents; $0 records
  * paid-in-full. Runs under the script lock and writes an audit entry.
@@ -347,7 +347,7 @@ function saveOutstandingRent_(data) {
     recordAuditUnderLock_(
       'OUTSTANDING_RENT_SAVED', 'OUTSTANDING_RENT', existing.outstanding_id,
       before, JSON.stringify(existing),
-      'Accountant-confirmed outstanding rent ' + amount + ' cents as of ' + asOfDate +
+      'Outstanding rent ' + amount + ' cents as of ' + asOfDate +
         ' for tenant ' + tenantId + ' period ' + period
     );
 
