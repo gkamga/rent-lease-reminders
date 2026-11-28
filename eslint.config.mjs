@@ -135,6 +135,11 @@ export default [
         findConflictingLeases_: 'readonly',
         sanitizeHtml_: 'readonly',
         generateNextId_: 'readonly',
+        derivePropertyCode_: 'readonly',
+        generateNextPropertyId_: 'readonly',
+        normalizePropertyAddressKey_: 'readonly',
+        findDuplicateProperties_: 'readonly',
+        validatePropertyData_: 'readonly',
         formatCents_: 'readonly',
         makeTimestamp_: 'readonly',
         // INC-02 date/time storage normalization and display
@@ -187,6 +192,18 @@ export default [
         buildAuditEntry_: 'readonly',
         appendAuditEntriesUnderLock_: 'readonly',
         recordAuditUnderLock_: 'readonly',
+        propertyIsActive_: 'readonly',
+        propertyColumnDefault_: 'readonly',
+        redactPropertyAuditSnapshot_: 'readonly',
+        getProperty_: 'readonly',
+        buildPropertyRowFromColumns_: 'readonly',
+        propertyRowsUnchanged_: 'readonly',
+        saveProperty_: 'readonly',
+        deactivateProperty_: 'readonly',
+        migratePropertiesTab_: 'readonly',
+        migratePropertiesTabUnderLock_: 'readonly',
+        tenantBusinessSignature_: 'readonly',
+        leaseBusinessSignature_: 'readonly',
         // INC-03 pure ledger math
         RENT_PERIOD_PATTERN_: 'readonly',
         LEDGER_MAX_AMOUNT_CENTS_: 'readonly',
@@ -768,7 +785,7 @@ export default [
     rules: {
       // In Apps Script, trailing-underscore functions are shared across .gs files
       // and RPC handlers are called by name from the client.
-      'no-unused-vars': ['error', { argsIgnorePattern: '^_', caughtErrors: 'none', varsIgnorePattern: '^(_|.*_$|doGet|getHealth|getSchemaVersion|validateId|validateEventKey|importData|initializeTabs|verifyTabs|getReconciliationReport|createBackup|verifyBackup|exportAllData|getTenantBalance|getAuditLog|testLock|listTenants|getTenant|listProperties|saveTenant|deactivateTenant|authorizeTenantSms|authorizeTenantsSms|disableTenantSms|reconcileSmsStop|listLeases|getLease|saveLease|getLeaseSupersessionReport|generateRentCharges|generateNextMonthCharges|listCharges|getCharge|recordPayment|reconcilePayment|reversePayment|replacePayment|listPayments|getPayment|getTenantAccount|getOutstandingBalances|getUnpaidRentProjection|detectUnpaidRentDiscrepancies|listFeePolicies|saveFeePolicy|listLateFeeCandidates|generateLateFeeCandidates|approveLateFee|waiveLateFee|adjustLateFee|placeHold|clearHold|listHolds|markPeriodReady|getReconciliationStatus|getDashboard|saveOutstandingRent|listOutstandingRent|previewNotifications|runNotificationDryRun|getNotificationScheduleStatus|getRecentReminders|getEmailDeliveryStatus|previewEmailDispatch|sendTestEmail|runTestEmailDispatch|retryFailedEmailEvent|resolveUnknownEmailEvent|runTestSmsDispatch|getSmsDeliveryStatus|pollSmsDeliveryStatus|SHEET_CACHE_DURATION_MS_|TAB_SCHEMAS_|PROTECTED_TABS_|ID_PATTERNS_|EVENT_KEY_PATTERN_|SCHEMA_VERSION_)$' }],
+      'no-unused-vars': ['error', { argsIgnorePattern: '^_', caughtErrors: 'none', varsIgnorePattern: '^(_|.*_$|doGet|getHealth|getSchemaVersion|validateId|validateEventKey|importData|initializeTabs|verifyTabs|getReconciliationReport|createBackup|verifyBackup|exportAllData|getTenantBalance|getAuditLog|testLock|listTenants|getTenant|listProperties|getProperty|saveProperty|deactivateProperty|saveTenant|deactivateTenant|authorizeTenantSms|authorizeTenantsSms|disableTenantSms|reconcileSmsStop|listLeases|getLease|saveLease|getLeaseSupersessionReport|generateRentCharges|generateNextMonthCharges|listCharges|getCharge|recordPayment|reconcilePayment|reversePayment|replacePayment|listPayments|getPayment|getTenantAccount|getOutstandingBalances|getUnpaidRentProjection|detectUnpaidRentDiscrepancies|listFeePolicies|saveFeePolicy|listLateFeeCandidates|generateLateFeeCandidates|approveLateFee|waiveLateFee|adjustLateFee|placeHold|clearHold|listHolds|markPeriodReady|getReconciliationStatus|getDashboard|saveOutstandingRent|listOutstandingRent|previewNotifications|runNotificationDryRun|getNotificationScheduleStatus|getRecentReminders|getEmailDeliveryStatus|previewEmailDispatch|sendTestEmail|runTestEmailDispatch|retryFailedEmailEvent|resolveUnknownEmailEvent|runTestSmsDispatch|getSmsDeliveryStatus|pollSmsDeliveryStatus|SHEET_CACHE_DURATION_MS_|TAB_SCHEMAS_|PROTECTED_TABS_|ID_PATTERNS_|EVENT_KEY_PATTERN_|SCHEMA_VERSION_)$' }],
     },
   },
 ];

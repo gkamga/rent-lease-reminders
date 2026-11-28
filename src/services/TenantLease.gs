@@ -113,6 +113,7 @@ function listTenants_(filters) {
         preferred_channel: t.preferred_channel || '',
         occupancy: normalizeOccupancy_(t.occupancy) || 'OCCUPIED',
         updated_at: normalizeTimestampValue_(t.updated_at),
+        updated_at_display: formatAuditTimestamp_(t.updated_at),
         leaseCount: tenantLeases.length,
         activeLease: activeLease ? {
           lease_id: activeLease.lease_id,
@@ -174,21 +175,347 @@ function getTenant_(tenantId) {
 }
 
 /**
- * Get all properties for dropdown/selection.
+ * Get all properties for dropdown/selection and the property management view.
  * @returns {Object[]}
  */
 function listProperties_() {
   requireOwner_();
   var allData = exportAllTabRows_();
   var props = allData.Properties || [];
-  return props.map(function (p) {
+  var decorated = props.map(function (p) {
     return {
       property_id: p.property_id,
       property_label: p.property_label,
+      address_1: p.address_1 || '',
+      unit: p.unit || '',
       city: p.city || '',
       state: p.state || '',
+      zip: p.zip || '',
+      time_zone: p.time_zone || '',
+      active: propertyIsActive_(p),
+      updated_at: normalizeTimestampValue_(p.updated_at),
+      updated_at_display: formatAuditTimestamp_(p.updated_at),
     };
   });
+  decorated.sort(function (a, b) {
+    if (a.active !== b.active) {return a.active ? -1 : 1;}
+    var left = String(a.property_label || '').toLowerCase();
+    var right = String(b.property_label || '').toLowerCase();
+    if (left < right) {return -1;}
+    if (left > right) {return 1;}
+    return 0;
+  });
+  return decorated;
+}
+
+/** A property is active unless explicitly deactivated (legacy rows default active). */
+function propertyIsActive_(property) {
+  var value = property && property.active;
+  if (value === 'False' || value === false) {return false;}
+  return true;
+}
+
+/** Default value for a newly-added property column when backfilling legacy rows. */
+function propertyColumnDefault_(column) {
+  return column === 'active' ? 'True' : '';
+}
+
+/** Redacted property snapshot for AuditLog evidence. */
+function redactPropertyAuditSnapshot_(property) {
+  if (!property) {return null;}
+  return {
+    property_id: String(property.property_id || ''),
+    property_label: String(property.property_label || ''),
+    address_1: String(property.address_1 || ''),
+    unit: String(property.unit || ''),
+    city: String(property.city || ''),
+    state: String(property.state || ''),
+    zip: String(property.zip || ''),
+    active: String(property.active === undefined || property.active === null ? 'True' : property.active),
+  };
+}
+
+/**
+ * Get a single property by ID for the edit form.
+ * @param {string} propertyId
+ * @returns {Object|null}
+ */
+function getProperty_(propertyId) {
+  requireOwner_();
+  if (!isValidId_('property_id', propertyId)) {
+    throw new Error('Invalid property_id format: ' + propertyId);
+  }
+  var allData = exportAllTabRows_();
+  var props = allData.Properties || [];
+  for (var i = 0; i < props.length; i++) {
+    if (props[i].property_id === propertyId) {
+      var p = props[i];
+      return {
+        property_id: p.property_id,
+        property_label: p.property_label,
+        address_1: p.address_1 || '',
+        unit: p.unit || '',
+        city: p.city || '',
+        state: p.state || '',
+        zip: p.zip || '',
+        time_zone: p.time_zone || '',
+        active: propertyIsActive_(p),
+        updated_at: normalizeTimestampValue_(p.updated_at),
+        updated_at_display: formatAuditTimestamp_(p.updated_at),
+      };
+    }
+  }
+  return null;
+}
+
+/**
+ * Build a property row from schema columns and input data.
+ */
+function buildPropertyRowFromColumns_(cols, data, propertyId, existing) {
+  var row = {};
+  for (var i = 0; i < cols.length; i++) {
+    var col = cols[i];
+    if (col === 'property_id') {
+      row[col] = propertyId;
+    } else if (col === 'updated_at') {
+      row[col] = new Date().toISOString();
+    } else if (col === 'owner_id') {
+      row[col] = existing && existing.owner_id ? existing.owner_id : 'OWN-001';
+    } else if (col === 'active') {
+      if (data.active === undefined || data.active === null || data.active === '') {
+        row[col] = existing && existing.active ? existing.active : 'True';
+      } else {
+        row[col] = (data.active === true || data.active === 'True' || data.active === 'true')
+          ? 'True' : 'False';
+      }
+    } else if (col === 'location_is_fictional') {
+      row[col] = existing && existing.location_is_fictional
+        ? existing.location_is_fictional : 'False';
+    } else if (col === 'time_zone') {
+      row[col] = existing && existing.time_zone ? existing.time_zone : 'America/New_York';
+    } else if (data[col] !== undefined) {
+      row[col] = data[col];
+    } else {
+      row[col] = existing && existing[col] !== undefined ? existing[col] : '';
+    }
+  }
+  return row;
+}
+
+/** True when a property edit changes none of the landlord-facing fields. */
+function propertyRowsUnchanged_(before, after) {
+  var fields = ['property_label', 'address_1', 'unit', 'city', 'state', 'zip'];
+  for (var i = 0; i < fields.length; i++) {
+    var f = fields[i];
+    var left = before[f] === undefined || before[f] === null ? '' : before[f];
+    var right = after[f] === undefined || after[f] === null ? '' : after[f];
+    if (String(left) !== String(right)) {
+      return false;
+    }
+  }
+  return propertyIsActive_(before) === propertyIsActive_(after);
+}
+
+/**
+ * Save (create or update) a property record. Locked, audited and change-aware:
+ * an unchanged edit preserves the stored updated_at and writes nothing.
+ * @param {Object} data - Property data
+ * @returns {Object} { success, property_id, isNew, unchanged, errors, warnings }
+ */
+function saveProperty_(data) {
+  requireOwner_();
+  if (!data || typeof data !== 'object') {
+    throw new Error('Property data is required.');
+  }
+
+  return withLock_(function () {
+    migratePropertiesTabUnderLock_();
+
+    var allData = exportAllTabRows_();
+    var properties = allData.Properties || [];
+
+    var validation = validatePropertyData_(data, properties);
+    if (!validation.valid) {
+      return {
+        success: false, errors: validation.errors, warnings: validation.warnings, property_id: null,
+      };
+    }
+
+    var existingIndex = -1;
+    var isNew = false;
+    var propertyId = data.property_id;
+    if (propertyId && isValidId_('property_id', propertyId)) {
+      for (var i = 0; i < properties.length; i++) {
+        if (properties[i].property_id === propertyId) {
+          existingIndex = i;
+          break;
+        }
+      }
+    }
+
+    if (existingIndex === -1) {
+      isNew = true;
+      var existingIds = [];
+      for (var j = 0; j < properties.length; j++) {
+        existingIds.push(properties[j].property_id);
+      }
+      propertyId = generateNextPropertyId_(data.city, data.state, existingIds);
+    }
+
+    var existing = isNew ? null : properties[existingIndex];
+    var warnings = validation.warnings.slice();
+
+    var cols = TAB_SCHEMAS_.Properties.columns;
+    var row = buildPropertyRowFromColumns_(cols, data, propertyId, existing);
+
+    var before = isNew ? null : existing;
+    var after = {};
+    for (var c = 0; c < cols.length; c++) {
+      after[cols[c]] = row[cols[c]];
+    }
+
+    if (before && propertyRowsUnchanged_(before, after)) {
+      return {
+        success: true, property_id: propertyId, isNew: false, unchanged: true,
+        errors: [], warnings: warnings,
+      };
+    }
+
+    if (isNew) {
+      properties.push(after);
+    } else {
+      properties[existingIndex] = after;
+    }
+
+    setRows_('Properties', properties);
+    recordAuditUnderLock_(
+      isNew ? 'PROPERTY_CREATED' : 'PROPERTY_UPDATED',
+      'PROPERTY', propertyId,
+      before ? JSON.stringify(redactPropertyAuditSnapshot_(before)) : null,
+      JSON.stringify(redactPropertyAuditSnapshot_(after)),
+      'Property ' + (isNew ? 'created' : 'updated')
+    );
+
+    return {
+      success: true,
+      property_id: propertyId,
+      isNew: isNew,
+      unchanged: false,
+      errors: [],
+      warnings: warnings,
+    };
+  });
+}
+
+/**
+ * Deactivate (archive) a property. Refuses while an active tenant references
+ * it so a tenant/lease is never orphaned.
+ * @param {string} propertyId
+ * @param {string} reason - Optional reason
+ * @returns {Object} { success, property_id, changed, errors }
+ */
+function deactivateProperty_(propertyId, reason) {
+  requireOwner_();
+  if (!isValidId_('property_id', propertyId)) {
+    throw new Error('Invalid property_id format: ' + propertyId);
+  }
+
+  return withLock_(function () {
+    migratePropertiesTabUnderLock_();
+
+    var allData = exportAllTabRows_();
+    var properties = allData.Properties || [];
+    var tenants = allData.Tenants || [];
+
+    var index = -1;
+    for (var i = 0; i < properties.length; i++) {
+      if (properties[i].property_id === propertyId) {index = i; break;}
+    }
+    if (index === -1) {
+      return { success: false, property_id: propertyId, errors: ['Property ' + propertyId + ' not found.'] };
+    }
+
+    var property = properties[index];
+    if (!propertyIsActive_(property)) {
+      return {
+        success: true, property_id: propertyId, changed: false, already_deactivated: true, errors: [],
+      };
+    }
+
+    var activeTenants = [];
+    for (var t = 0; t < tenants.length; t++) {
+      var tenant = tenants[t];
+      if (tenant.property_id === propertyId &&
+          (tenant.active === 'True' || tenant.active === true)) {
+        activeTenants.push(tenant.tenant_id);
+      }
+    }
+    if (activeTenants.length > 0) {
+      return {
+        success: false, property_id: propertyId,
+        errors: ['Property ' + propertyId + ' still has active tenant(s): ' +
+          activeTenants.join(', ') + '. Reassign or deactivate those tenants first.'],
+      };
+    }
+
+    var before = JSON.stringify(redactPropertyAuditSnapshot_(property));
+    property.active = 'False';
+    property.updated_at = new Date().toISOString();
+    properties[index] = property;
+    var after = JSON.stringify(redactPropertyAuditSnapshot_(property));
+
+    setRows_('Properties', properties);
+    recordAuditUnderLock_('PROPERTY_DEACTIVATED', 'PROPERTY', propertyId, before, after,
+      reason || 'Property deactivated');
+
+    return { success: true, property_id: propertyId, changed: true, errors: [] };
+  });
+}
+
+/**
+ * Add the INC-09 property columns (unit, active, updated_at) to an existing
+ * Properties tab. Idempotent and additive: existing columns keep their
+ * positions, existing rows are backfilled with safe defaults, and no history
+ * is removed. The caller must already hold the script lock.
+ */
+function migratePropertiesTabUnderLock_() {
+  var expected = getAllTabColumns_('Properties');
+  var sheet = getSheetByName_('Properties');
+  if (!sheet) {
+    ensureTabExists_('Properties', expected);
+    return { migrated: true, addedColumns: expected.slice() };
+  }
+
+  var current = getRowValues_(sheet, 1).filter(function (cell) {
+    return String(cell).trim() !== '';
+  });
+  var missing = [];
+  for (var i = 0; i < expected.length; i++) {
+    if (current.indexOf(expected[i]) === -1) {missing.push(expected[i]);}
+  }
+  if (missing.length === 0) {return { migrated: false, addedColumns: [] };}
+
+  var existingRows = getRows_('Properties');
+  for (var r = 0; r < existingRows.length; r++) {
+    for (var m = 0; m < missing.length; m++) {
+      var col = missing[m];
+      if (existingRows[r][col] === undefined) {
+        existingRows[r][col] = propertyColumnDefault_(col);
+      }
+    }
+  }
+
+  var fullHeader = current.slice();
+  for (var m2 = 0; m2 < missing.length; m2++) {fullHeader.push(missing[m2]);}
+  sheet.getRange(1, 1, 1, fullHeader.length).setValues([fullHeader]);
+  setRows_('Properties', existingRows);
+
+  return { migrated: true, addedColumns: missing };
+}
+
+/** Lock-protected wrapper for a standalone Properties schema migration. */
+function migratePropertiesTab_() {
+  return withLock_(function () { return migratePropertiesTabUnderLock_(); });
 }
 
 /**
@@ -342,6 +669,20 @@ function saveTenant_(data) {
       after[cols[c]] = row[cols[c]];
     }
 
+    // An unchanged edit must preserve the stored timestamp and write nothing
+    // (FR-04). Consent/opt-out are managed by dedicated actions, so they are
+    // excluded from the comparison.
+    if (before && tenantBusinessSignature_(before) === tenantBusinessSignature_(after)) {
+      return {
+        success: true,
+        tenant_id: tenantId,
+        isNew: false,
+        unchanged: true,
+        errors: [],
+        warnings: warnings,
+      };
+    }
+
     if (isNew) {
       tenants.push(after);
     } else {
@@ -376,6 +717,7 @@ function saveTenant_(data) {
       success: true,
       tenant_id: tenantId,
       isNew: isNew,
+      unchanged: false,
       errors: [],
       warnings: warnings,
     };
@@ -824,6 +1166,7 @@ function listLeases_(filters) {
       superseded_by_lease_id: l.superseded_by_lease_id || '',
       late_fee_policy_id: l.late_fee_policy_id || '',
       updated_at: normalizeTimestampValue_(l.updated_at),
+      updated_at_display: formatAuditTimestamp_(l.updated_at),
     });
   }
 
@@ -973,6 +1316,19 @@ function saveLease_(data) {
       after[cols[c]] = row[cols[c]];
     }
 
+    // An unchanged edit must preserve the stored timestamp and write nothing
+    // (FR-04).
+    if (before && leaseBusinessSignature_(before) === leaseBusinessSignature_(after)) {
+      return {
+        success: true,
+        lease_id: leaseId,
+        isNew: false,
+        unchanged: true,
+        errors: [],
+        warnings: validation.warnings,
+      };
+    }
+
     if (isNew) {
       leases.push(after);
     } else {
@@ -1002,6 +1358,7 @@ function saveLease_(data) {
       success: true,
       lease_id: leaseId,
       isNew: isNew,
+      unchanged: false,
       errors: [],
       warnings: validation.warnings,
     };
@@ -1176,6 +1533,48 @@ function buildLeaseRowFromColumns_(cols, data, leaseId) {
     }
   }
   return row;
+}
+
+/**
+ * Canonical signature of the landlord-editable tenant fields. Consent and
+ * opt-out flags are managed by dedicated authorization actions, and updated_at
+ * is a write timestamp, so neither participates in change detection.
+ */
+function tenantBusinessSignature_(row) {
+  return [
+    String(row.name || '').trim(),
+    String(row.first_name || '').trim(),
+    String(row.last_name || '').trim(),
+    String(row.property_id || '').trim(),
+    String(row.unit || '').trim(),
+    String(row.email || '').trim(),
+    String(row.phone_e164 || '').trim(),
+    String(row.city || '').trim(),
+    String(row.state || '').trim(),
+    String(row.zip || '').trim(),
+    normalizeConsentFlag_(row.active),
+    normalizeConsentFlag_(row.email_allowed),
+    String(row.preferred_channel || '').trim(),
+    normalizeOccupancy_(row.occupancy) || 'OCCUPIED',
+  ].join('\u0001');
+}
+
+/**
+ * Canonical signature of the landlord-editable lease fields. updated_at is a
+ * write timestamp and is excluded.
+ */
+function leaseBusinessSignature_(row) {
+  return [
+    String(row.tenant_id || '').trim(),
+    normalizeDateOnlyValue_(row.start_date),
+    normalizeDateOnlyValue_(row.end_date),
+    String(row.rent_cents === undefined || row.rent_cents === null ? '' : row.rent_cents).trim(),
+    String(row.due_day === undefined || row.due_day === null ? '' : row.due_day).trim(),
+    String(row.status || '').trim(),
+    String(row.renewal_status || '').trim(),
+    String(row.late_fee_policy_id || '').trim(),
+    String(row.superseded_by_lease_id || '').trim(),
+  ].join('\u0001');
 }
 
 /**

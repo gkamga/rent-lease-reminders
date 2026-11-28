@@ -3,7 +3,7 @@
  * INC-01: All pure functions — no Apps Script globals, testable in isolation.
  */
 
-var SCHEMA_VERSION_ = '1.0';
+var SCHEMA_VERSION_ = '1.1';
 
 /** Column headers for all structured tabs, matching the synthetic data dictionary. */
 var TAB_SCHEMAS_ = {
@@ -19,10 +19,11 @@ var TAB_SCHEMAS_ = {
   Properties: {
     columns: [
       'property_id', 'property_label', 'address_1', 'city', 'state', 'zip',
-      'time_zone', 'owner_id', 'location_is_fictional',
+      'time_zone', 'owner_id', 'location_is_fictional', 'unit', 'active', 'updated_at',
     ],
     required: ['property_id', 'property_label', 'owner_id'],
     primaryKey: 'property_id',
+    timestampColumns: ['updated_at'],
   },
   Tenants: {
     columns: [

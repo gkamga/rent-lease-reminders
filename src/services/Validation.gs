@@ -720,6 +720,107 @@ function generateNextId_(idType, existingIds) {
 }
 
 /**
+ * Derive a stable 2-3 letter code from a property's city (or state) for its
+ * system-generated ID. Returns 'ZZ' when no letters are available so the ID
+ * always matches the PROP-[A-Z]{2,3}-\d{2} pattern.
+ */
+function derivePropertyCode_(city, state) {
+  var src = String(city || state || '').toUpperCase().replace(/[^A-Z]/g, '');
+  if (src.length >= 2) {return src.slice(0, 3);}
+  return 'ZZ';
+}
+
+/**
+ * Generate the next available property ID for a city, preserving the
+ * PROP-XX-## convention. Uniqueness is scoped to the derived city/state code,
+ * so two different cities can never collide on the same ID.
+ */
+function generateNextPropertyId_(city, state, existingIds) {
+  var prefix = derivePropertyCode_(city, state);
+  var maxNum = 0;
+  for (var i = 0; i < existingIds.length; i++) {
+    var match = String(existingIds[i]).match(/^PROP-([A-Z]{2,3})-(\d{2})$/);
+    if (match && match[1] === prefix) {
+      var num = parseInt(match[2], 10);
+      if (num > maxNum) {maxNum = num;}
+    }
+  }
+  var padded = String(maxNum + 1);
+  while (padded.length < 2) {padded = '0' + padded;}
+  return 'PROP-' + prefix + '-' + padded;
+}
+
+/** Normalized address + unit key used for property duplicate detection. */
+function normalizePropertyAddressKey_(address1, city, state, zip, unit) {
+  var parts = [
+    String(address1 || '').trim().toLowerCase(),
+    String(city || '').trim().toLowerCase(),
+    String(state || '').trim().toLowerCase(),
+    String(zip || '').trim().toLowerCase(),
+    String(unit || '').trim().toLowerCase(),
+  ];
+  if (!parts[0] && !parts[3]) {return '';}
+  return parts.join('|');
+}
+
+/**
+ * Find properties at the same normalized street address and unit. This is a
+ * warning, not a hard block: a landlord may legitimately record two units at
+ * one address distinguished by unit.
+ */
+function findDuplicateProperties_(properties, data, excludeId) {
+  var key = normalizePropertyAddressKey_(
+    data && data.address_1, data && data.city, data && data.state,
+    data && data.zip, data && data.unit
+  );
+  if (!key) {return [];}
+  var matches = [];
+  for (var i = 0; i < (properties || []).length; i++) {
+    var property = properties[i];
+    if (excludeId && property.property_id === excludeId) {continue;}
+    var candidateKey = normalizePropertyAddressKey_(
+      property.address_1, property.city, property.state, property.zip, property.unit
+    );
+    if (candidateKey && candidateKey === key) {matches.push(property);}
+  }
+  return matches;
+}
+
+/**
+ * Validate property data before save. The property label is required; address
+ * fields and unit are optional text; active defaults to True and must be a
+ * recognized boolean when supplied.
+ */
+function validatePropertyData_(data, existingProperties) {
+  var errors = [];
+  var warnings = [];
+
+  var requiredErrors = checkRequiredFields_(data, ['property_label'], 'Property');
+  errors = errors.concat(requiredErrors);
+
+  if (data.property_id && !isValidId_('property_id', data.property_id)) {
+    errors.push('Property: invalid property_id format.');
+  }
+
+  if (data.active !== undefined && data.active !== null && data.active !== '') {
+    if (!isValidBool_(data.active)) {
+      errors.push('Property: active must be true or false.');
+    }
+  }
+
+  if (existingProperties && data.address_1) {
+    var duplicates = findDuplicateProperties_(existingProperties, data, data.property_id || null);
+    if (duplicates.length > 0) {
+      var first = duplicates[0];
+      warnings.push('Property: another property already exists at this address' +
+        (first.unit ? ' / unit ' + first.unit : '') + ' (' + first.property_id + ').');
+    }
+  }
+
+  return { valid: errors.length === 0, errors: errors, warnings: warnings };
+}
+
+/**
  * Format cents as dollar string for display.
  */
 function formatCents_(cents) {

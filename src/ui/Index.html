@@ -515,9 +515,10 @@
               <div class="scope-note">Find tenants, see the unit they occupy and manage lease dates and renewals.</div>
             </div>
           </div>
-          <div class="segmented" role="tablist" aria-label="Tenants or leases">
+          <div class="segmented" role="tablist" aria-label="Tenants, leases or properties">
             <button type="button" class="segmented-btn active" id="props-tab-tenants" role="tab" aria-selected="true" onclick="showPropertiesView('tenants')">Tenants</button>
             <button type="button" class="segmented-btn" id="props-tab-leases" role="tab" aria-selected="false" onclick="showPropertiesView('leases')">Leases</button>
+            <button type="button" class="segmented-btn" id="props-tab-properties" role="tab" aria-selected="false" onclick="showPropertiesView('properties')">Properties</button>
           </div>
         </div>
 
@@ -563,6 +564,7 @@
                     <th>Leases</th>
                     <th>Status</th>
                     <th>SMS</th>
+                    <th class="clickable" onclick="sortTenantsByUpdated()">Last Updated</th>
                     <th></th>
                   </tr>
                 </thead>
@@ -608,10 +610,42 @@
                     <th>Due</th>
                     <th>Status</th>
                     <th>Renewal</th>
+                    <th class="clickable" onclick="sortLeasesByUpdated()">Last Updated</th>
                     <th></th>
                   </tr>
                 </thead>
                 <tbody id="lease-table-body"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <section id="props-property-view" style="display:none">
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h2>Properties</h2>
+                <div class="scope-note">Create, edit and archive properties; new properties appear in the tenant form.</div>
+              </div>
+              <button class="btn btn-primary" onclick="openPropertyForm()">+ Add Property</button>
+            </div>
+            <div id="property-loading" class="loading">Loading properties…</div>
+            <div id="property-empty" class="empty-state" style="display:none">No properties found.</div>
+            <div id="property-error" class="error-state" style="display:none"></div>
+            <div class="table-wrap" id="property-table-wrap" style="display:none">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Label</th>
+                    <th>Address</th>
+                    <th>Unit</th>
+                    <th>City / State</th>
+                    <th>Status</th>
+                    <th>Last Updated</th>
+                    <th></th>
+                  </tr>
+                </thead>
+                <tbody id="property-table-body"></tbody>
               </table>
             </div>
           </div>
@@ -933,6 +967,50 @@
         <div class="form-actions">
           <button class="btn btn-primary" onclick="saveLeaseForm()" id="lease-save-btn">Save</button>
           <button class="btn" onclick="closeModal('lease-modal')">Cancel</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ======== Property Form Modal ======== -->
+    <div id="property-modal" class="modal-overlay" style="display:none">
+      <div class="modal">
+        <h3 id="property-modal-title">Add Property</h3>
+        <div id="property-form-msg"></div>
+        <div class="form-grid">
+          <div class="form-group full">
+            <label for="pf-label">Property name / label *</label>
+            <input id="pf-label" required>
+          </div>
+          <div class="form-group full">
+            <label for="pf-address">Street address</label>
+            <input id="pf-address">
+          </div>
+          <div class="form-group">
+            <label for="pf-unit">Unit / apartment (optional)</label>
+            <input id="pf-unit">
+          </div>
+          <div class="form-group">
+            <label for="pf-city">City</label>
+            <input id="pf-city">
+          </div>
+          <div class="form-group">
+            <label for="pf-state">State</label>
+            <input id="pf-state" maxlength="2" placeholder="GA">
+          </div>
+          <div class="form-group">
+            <label for="pf-zip">ZIP code</label>
+            <input id="pf-zip">
+          </div>
+          <div class="form-group full">
+            <label class="filter-check">
+              <input type="checkbox" id="pf-active" checked> Active
+            </label>
+          </div>
+        </div>
+        <div id="property-form-errors" class="error-text" style="margin-top:.75rem"></div>
+        <div class="form-actions">
+          <button class="btn btn-primary" onclick="savePropertyForm()" id="property-save-btn">Save</button>
+          <button class="btn" onclick="closeModal('property-modal')">Cancel</button>
         </div>
       </div>
     </div>
@@ -1303,6 +1381,9 @@
         detailTenant: null,
         editingTenantId: null,
         editingLeaseId: null,
+        editingPropertyId: null,
+        tenantUpdatedSort: 'none',
+        leaseUpdatedSort: 'none',
         leaseSuccessorLoaded: false,
         // INC-05 dashboard state. The server response is authoritative; the
         // client only filters and formats it.
@@ -1349,18 +1430,29 @@
         }
       }
 
-      /** Switch between the tenant list and the lease list on one screen. */
+      /** Switch between the tenant, lease and property lists on one screen. */
       function showPropertiesView(view) {
-        var leases = view === 'leases';
-        document.getElementById('props-tenant-view').style.display = leases ? 'none' : 'block';
-        document.getElementById('props-lease-view').style.display = leases ? 'block' : 'none';
+        var showTenants = view === 'tenants';
+        var showLeases = view === 'leases';
+        var showProperties = view === 'properties';
+
+        document.getElementById('props-tenant-view').style.display = showTenants ? 'block' : 'none';
+        document.getElementById('props-lease-view').style.display = showLeases ? 'block' : 'none';
+        document.getElementById('props-property-view').style.display = showProperties ? 'block' : 'none';
+
         var tenantTab = document.getElementById('props-tab-tenants');
         var leaseTab = document.getElementById('props-tab-leases');
-        tenantTab.classList[leases ? 'remove' : 'add']('active');
-        leaseTab.classList[leases ? 'add' : 'remove']('active');
-        tenantTab.setAttribute('aria-selected', leases ? 'false' : 'true');
-        leaseTab.setAttribute('aria-selected', leases ? 'true' : 'false');
-        if (leases) loadLeases();
+        var propertyTab = document.getElementById('props-tab-properties');
+        function setTab(tab, active) {
+          tab.classList[active ? 'add' : 'remove']('active');
+          tab.setAttribute('aria-selected', active ? 'true' : 'false');
+        }
+        setTab(tenantTab, showTenants);
+        setTab(leaseTab, showLeases);
+        setTab(propertyTab, showProperties);
+
+        if (showLeases) loadLeases();
+        else if (showProperties) loadPropertiesView();
         else loadTenants();
       }
 
@@ -1470,20 +1562,11 @@
       var DASHBOARD_ATTENTION_PAGES_ = {
         outstanding: true, tenants: true, leases: true, notifications: true,
       };
-      var DASHBOARD_ATTENTION_NOTICE_TYPES_ = {
-        NOTIFICATION_MISSED: true, NOTIFICATION_PREVIEW_DUE: true,
-      };
 
       function dashboardAttentionText(key, count, fallback) {
         var plural = count === 1 ? '' : 's';
         if (key === 'LEASE_EXPIRING') {
           return count + ' lease' + plural + ' expiring within 60 days.';
-        }
-        if (key === 'NOTIFICATION_MISSED') {
-          return count + ' scheduled reminder date' + plural + ' without a recorded preview.';
-        }
-        if (key === 'NOTIFICATION_PREVIEW_DUE') {
-          return 'A reminder preview is due today.';
         }
         if (count > 1) {
           return count + ' item' + plural + ' need review' +
@@ -1527,8 +1610,6 @@
           var type = String(item.type || '');
           if (type === 'LEASE_EXPIRING') {
             add(type, 'INFO', 'leases', item.title);
-          } else if (DASHBOARD_ATTENTION_NOTICE_TYPES_[type]) {
-            add(type, item.severity || 'INFO', 'notifications', item.title);
           } else if (item.action_page &&
               DASHBOARD_ATTENTION_PAGES_[item.action_page] &&
               type.indexOf('NOTIFICATION_') !== 0) {
@@ -1557,26 +1638,34 @@
         var expiring = parseInt(m.expiring_leases, 10) || 0;
         var status = data.outstanding_rent_status || {};
         var needsUpdate = status.needs_update === true;
+        var noBalances = status.status === 'NO_BALANCES';
         var statusCount = (parseInt(status.stale_count, 10) || 0) +
           (parseInt(status.invalid_count, 10) || 0);
 
         var html = '';
         html += dashboardTile('Total outstanding rent', formatDashboardMoney(total),
           total > 0 ? 'alert' : 'good',
-          needsUpdate
-            ? 'Latest recorded; ' + statusCount + ' balance(s) need updating'
-            : 'Confirmed unpaid rent, excluding late fees');
+          noBalances
+            ? 'No balances recorded for this period'
+            : (needsUpdate
+              ? 'Latest recorded; ' + statusCount + ' balance(s) need updating'
+              : 'Confirmed unpaid rent, excluding late fees'));
         html += dashboardTile('Late tenants', String(late),
           late > 0 ? 'alert' : 'good',
-          needsUpdate ? 'Positive recorded balances; some need updating'
-            : 'With a positive confirmed balance');
+          noBalances
+            ? 'No balances recorded this period'
+            : (needsUpdate
+              ? 'Positive recorded balances; some need updating'
+              : 'With a positive confirmed balance'));
         html += dashboardTile('Vacant units', String(vacant),
           vacant > 0 ? 'pending' : 'good', 'Marked vacant or with no current tenant');
         html += dashboardTile('Leases expiring', String(expiring),
           expiring > 0 ? 'pending' : 'good', 'Within two calendar months');
 
-        // A simple indication, not a fifth metric: the four numbers above stay.
-        if (status.status === 'NEEDS_UPDATE' || status.status === 'NO_BALANCES') {
+        // Only a genuine needs-updating state warrants an action note. A period
+        // with no recorded balances is never presented as a confirmed zero, and
+        // its diagnostic message stays out of the landlord-facing dashboard (FR-08).
+        if (needsUpdate) {
           var note = status.message || 'Outstanding balances need updating.';
           html += '<div class="dashboard-note">' +
             '<span>' + escapeHtml(note) + '</span>' +
@@ -1684,6 +1773,17 @@
           return !occupancyFilter || (t.occupancy || 'OCCUPIED') === occupancyFilter;
         });
 
+        if (state.tenantUpdatedSort !== 'none') {
+          var tdir = state.tenantUpdatedSort === 'desc' ? -1 : 1;
+          visible.sort(function (a, b) {
+            var av = String(a.updated_at || '');
+            var bv = String(b.updated_at || '');
+            if (av < bv) {return -1 * tdir;}
+            if (av > bv) {return 1 * tdir;}
+            return 0;
+          });
+        }
+
         var occupied = 0;
         var vacant = 0;
         all.forEach(function (t) {
@@ -1737,6 +1837,7 @@
             '<td>' + (t.leaseCount || 0) + '</td>' +
             '<td>' + activeBadge + ' ' + occupancyBadge + '</td>' +
             '<td>' + smsBadge + '</td>' +
+            '<td><small>' + escapeHtml(t.updated_at_display || '—') + '</small></td>' +
             '<td><button class="btn btn-sm" onclick="showTenantDetail(\'' + t.tenant_id + '\')">View</button></td>';
 
           tbody.appendChild(tr);
@@ -2612,7 +2713,18 @@
         });
       }
 
-      function renderLeaseTable(leases) {        var tbody = document.getElementById('lease-table-body');
+      function renderLeaseTable(leases) {
+        if (state.leaseUpdatedSort !== 'none') {
+          var ldir = state.leaseUpdatedSort === 'desc' ? -1 : 1;
+          leases = (leases || []).slice().sort(function (a, b) {
+            var av = String(a.updated_at || '');
+            var bv = String(b.updated_at || '');
+            if (av < bv) {return -1 * ldir;}
+            if (av > bv) {return 1 * ldir;}
+            return 0;
+          });
+        }
+        var tbody = document.getElementById('lease-table-body');
         tbody.innerHTML = '';
 
         if (leases.length === 0) {
@@ -2644,10 +2756,174 @@
             '<td>' + (l.due_day ? 'Day ' + l.due_day : '') + '</td>' +
             '<td>' + statusBadge + '</td>' +
             '<td>' + renewalBadge + '</td>' +
+            '<td><small>' + escapeHtml(l.updated_at_display || '—') + '</small></td>' +
             '<td><button class="btn btn-sm" onclick="showLeaseDetail(\'' + l.lease_id + '\')">View</button></td>';
 
           tbody.appendChild(tr);
         }
+      }
+
+      // ============================================================
+      // Last Updated sort (FR-04)
+      // ============================================================
+      function sortTenantsByUpdated() {
+        state.tenantUpdatedSort = state.tenantUpdatedSort === 'desc' ? 'asc' : 'desc';
+        renderTenantTable(state.tenants);
+      }
+
+      function sortLeasesByUpdated() {
+        state.leaseUpdatedSort = state.leaseUpdatedSort === 'desc' ? 'asc' : 'desc';
+        renderLeaseTable(state.leases);
+      }
+
+      // ============================================================
+      // Property CRUD (INC-09)
+      // ============================================================
+      function loadPropertiesView() {
+        document.getElementById('property-loading').style.display = 'block';
+        document.getElementById('property-table-wrap').style.display = 'none';
+        document.getElementById('property-empty').style.display = 'none';
+        document.getElementById('property-error').style.display = 'none';
+        serverCall('listProperties', [], {
+          success: function (props) {
+            document.getElementById('property-loading').style.display = 'none';
+            state.properties = props || [];
+            renderPropertyTable(state.properties);
+          },
+          failure: function (err) {
+            document.getElementById('property-loading').style.display = 'none';
+            document.getElementById('property-error').style.display = 'block';
+            document.getElementById('property-error').textContent = 'Error loading properties: ' + err;
+          }
+        });
+      }
+
+      function renderPropertyTable(properties) {
+        var tbody = document.getElementById('property-table-body');
+        tbody.innerHTML = '';
+        var rows = properties || [];
+        document.getElementById('property-table-wrap').style.display = rows.length ? 'block' : 'none';
+        document.getElementById('property-empty').style.display = rows.length ? 'none' : 'block';
+        for (var i = 0; i < rows.length; i++) {
+          var p = rows[i];
+          var addressParts = [];
+          if (p.address_1) {addressParts.push(p.address_1);}
+          var place = [p.city, p.state].filter(Boolean).join(', ');
+          if (p.zip) {place = place ? place + ' ' + p.zip : p.zip;}
+          if (place) {addressParts.push(place);}
+          var tr = document.createElement('tr');
+          tr.innerHTML =
+            '<td class="clickable" onclick="openPropertyForm(\'' + escapeHtml(p.property_id) + '\')">' +
+              escapeHtml(p.property_label) +
+              '<br><small style="color:var(--text-muted)">' + escapeHtml(p.property_id) + '</small></td>' +
+            '<td><small>' + escapeHtml(addressParts.join(' · ')) + '</small></td>' +
+            '<td>' + escapeHtml(p.unit || '—') + '</td>' +
+            '<td>' + escapeHtml(p.city || '') + (p.state ? ', ' + escapeHtml(p.state) : '') + '</td>' +
+            '<td>' + (p.active
+              ? '<span class="badge badge-active">Active</span>'
+              : '<span class="badge badge-inactive">Inactive</span>') + '</td>' +
+            '<td><small>' + escapeHtml(p.updated_at_display || '—') + '</small></td>' +
+            '<td><button class="btn btn-sm" onclick="openPropertyForm(\'' + escapeHtml(p.property_id) + '\')">Edit</button>' +
+            (p.active
+              ? ' <button class="btn btn-sm btn-danger" onclick="deactivatePropertyAction(\'' + escapeHtml(p.property_id) + '\')">Deactivate</button>'
+              : '') +
+            '</td>';
+          tbody.appendChild(tr);
+        }
+      }
+
+      function openPropertyForm(propertyId) {
+        state.editingPropertyId = propertyId || null;
+        document.getElementById('property-form-errors').textContent = '';
+        document.getElementById('property-form-msg').innerHTML = '';
+        document.getElementById('property-save-btn').disabled = false;
+        if (propertyId) {
+          document.getElementById('property-modal-title').textContent = 'Edit Property';
+          serverCall('getProperty', [propertyId], {
+            success: function (p) {
+              if (!p) {alert('Property not found'); return;}
+              document.getElementById('pf-label').value = p.property_label || '';
+              document.getElementById('pf-address').value = p.address_1 || '';
+              document.getElementById('pf-unit').value = p.unit || '';
+              document.getElementById('pf-city').value = p.city || '';
+              document.getElementById('pf-state').value = p.state || '';
+              document.getElementById('pf-zip').value = p.zip || '';
+              document.getElementById('pf-active').checked = p.active;
+              showModal('property-modal');
+            },
+            failure: function (err) {alert('Error loading property: ' + err);}
+          });
+        } else {
+          document.getElementById('property-modal-title').textContent = 'Add Property';
+          document.getElementById('pf-label').value = '';
+          document.getElementById('pf-address').value = '';
+          document.getElementById('pf-unit').value = '';
+          document.getElementById('pf-city').value = '';
+          document.getElementById('pf-state').value = '';
+          document.getElementById('pf-zip').value = '';
+          document.getElementById('pf-active').checked = true;
+          showModal('property-modal');
+        }
+      }
+
+      function savePropertyForm() {
+        var label = document.getElementById('pf-label').value.trim();
+        if (!label) {
+          document.getElementById('property-form-errors').textContent = 'Property name is required.';
+          return;
+        }
+        var data = {
+          property_id: state.editingPropertyId,
+          property_label: label,
+          address_1: document.getElementById('pf-address').value.trim(),
+          unit: document.getElementById('pf-unit').value.trim(),
+          city: document.getElementById('pf-city').value.trim(),
+          state: document.getElementById('pf-state').value.trim(),
+          zip: document.getElementById('pf-zip').value.trim(),
+          active: document.getElementById('pf-active').checked,
+        };
+        document.getElementById('property-save-btn').disabled = true;
+        document.getElementById('property-form-errors').textContent = '';
+        document.getElementById('property-form-msg').innerHTML = '<div class="loading">Saving…</div>';
+        serverCall('saveProperty', [data], {
+          success: function (result) {
+            document.getElementById('property-save-btn').disabled = false;
+            if (result && result.success) {
+              document.getElementById('property-form-msg').innerHTML = '<div class="success-msg">' +
+                (result.isNew ? 'Property created' : 'Property updated') + ': ' +
+                escapeHtml(result.property_id) + (result.unchanged ? ' (no changes)' : '') + '</div>';
+              closeModal('property-modal');
+              loadPropertiesView();
+              loadProperties();
+            } else {
+              document.getElementById('property-form-errors').textContent =
+                ((result && result.errors) || ['Save failed.']).join('\n');
+              document.getElementById('property-form-msg').innerHTML = '';
+            }
+          },
+          failure: function (err) {
+            document.getElementById('property-save-btn').disabled = false;
+            document.getElementById('property-form-errors').textContent = err;
+            document.getElementById('property-form-msg').innerHTML = '';
+          }
+        });
+      }
+
+      function deactivatePropertyAction(propertyId) {
+        if (!confirm('Deactivate this property? A property with active tenants cannot be deactivated.')) {
+          return;
+        }
+        serverCall('deactivateProperty', [propertyId, 'Deactivated from web UI'], {
+          success: function (result) {
+            if (result && result.success) {
+              loadPropertiesView();
+              loadProperties();
+            } else {
+              alert(((result && result.errors) || ['Could not deactivate property.']).join('\n'));
+            }
+          },
+          failure: function (err) {alert('Error: ' + err);}
+        });
       }
 
       // ============================================================
