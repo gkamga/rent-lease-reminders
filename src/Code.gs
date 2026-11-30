@@ -361,10 +361,31 @@ function getTenant(tenantId) {
 }
 
 /**
- * List properties for dropdown selection.
+ * List properties for dropdown selection and the property management view.
  */
 function listProperties() {
   return listProperties_();
+}
+
+/**
+ * Get a single property by ID.
+ */
+function getProperty(propertyId) {
+  return getProperty_(propertyId);
+}
+
+/**
+ * Save (create or update) a property record.
+ */
+function saveProperty(data) {
+  return saveProperty_(data);
+}
+
+/**
+ * Deactivate (archive) a property.
+ */
+function deactivateProperty(propertyId, reason) {
+  return deactivateProperty_(propertyId, reason);
 }
 
 /**

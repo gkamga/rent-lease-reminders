@@ -945,7 +945,8 @@ test('INC-05: needs attention shows only actionable simplified issues', () => {
 
   const attention = document.getElementById('dash-exceptions').innerHTML;
   assert.ok(attention.includes('1 lease expiring within 60 days.'));
-  assert.ok(attention.includes('1 scheduled reminder date without a recorded preview.'));
+  assert.equal(attention.includes('scheduled reminder date without a recorded preview'), false,
+    'NOTIFICATION_MISSED diagnostics stay out of the simplified dashboard (FR-08)');
   assert.equal(attention.includes('not reconciled'), false,
     'unreconciled payments are not a simplified-UI concern');
   assert.equal(attention.includes('dispute hold'), false,
@@ -955,9 +956,10 @@ test('INC-05: needs attention shows only actionable simplified issues', () => {
   assert.equal(attention.includes('Review fees'), false,
     'no link to the removed fees screen');
   assert.ok(attention.includes('View leases'));
-  assert.ok(attention.includes('Review reminders'));
+  assert.equal(attention.includes('Review reminders'), false,
+    'a scheduling preview is no longer a landlord-facing dashboard action (FR-08)');
   assert.equal(document.getElementById('dash-exception-count').textContent,
-    '2 item(s) need attention');
+    '1 item(s) need attention');
 
   context.navigateDashboard('leases', '2026-12');
   assert.equal(document.getElementById('props-lease-view').style.display, 'block',
@@ -1691,4 +1693,150 @@ test('Simplified 1.2: an unverified fee policy is flagged and stays rent-only', 
     .includes('no authorized late-fee policy'));
   assert.ok(document.getElementById('nt-readiness').innerHTML
     .includes('Review the late-fee policy in Settings'));
+});
+
+// =====================================================================
+// INC-09: property management, Last Updated, and FR-08 dashboard
+// =====================================================================
+
+test('INC-09: the property view lists properties and saves a new one', () => {
+  const { context, document, calls } = loadUi({
+    responses: {
+      listProperties: [
+        {
+          property_id: 'PROP-WR-01', property_label: 'DEMO WR Property 01',
+          address_1: '1 Main St', unit: 'Apt 1', city: 'Warner Robins',
+          state: 'GA', zip: '31088', active: true,
+          updated_at_display: '11/20/2026, 12:00 PM',
+        },
+      ],
+      saveProperty: {
+        success: true, property_id: 'PROP-MAC-01', isNew: true, unchanged: false, errors: [],
+      },
+    },
+  });
+
+  context.showPropertiesView('properties');
+  assert.equal(document.getElementById('props-property-view').style.display, 'block');
+  assert.ok(calls.some(call => call.method === 'listProperties'), 'property view loads properties');
+
+  const rows = document.getElementById('property-table-body').children;
+  assert.ok(rows.length >= 1);
+  assert.ok(rows[0].innerHTML.includes('DEMO WR Property 01'));
+  assert.ok(rows[0].innerHTML.includes('Apt 1'));
+
+  context.openPropertyForm();
+  assert.equal(document.getElementById('property-modal-title').textContent, 'Add Property');
+  document.getElementById('pf-label').value = 'New Property';
+  document.getElementById('pf-address').value = '10 Peach St';
+  document.getElementById('pf-city').value = 'Macon';
+  document.getElementById('pf-state').value = 'GA';
+  document.getElementById('pf-zip').value = '31201';
+  context.savePropertyForm();
+
+  const saveCalls = calls.filter(call => call.method === 'saveProperty');
+  assert.equal(saveCalls.length, 1);
+  assert.equal(saveCalls[0].args[0].property_label, 'New Property');
+  assert.equal(saveCalls[0].args[0].city, 'Macon');
+  assert.equal(saveCalls[0].args[0].active, true, 'a new property defaults to active');
+});
+
+test('INC-09: tenants and leases tables expose a sortable Last Updated column', () => {
+  const html = readFileSync(`${root}src/ui/Index.html`, 'utf8');
+  assert.ok(html.includes('onclick="sortTenantsByUpdated()">Last Updated</th>'));
+  assert.ok(html.includes('onclick="sortLeasesByUpdated()">Last Updated</th>'));
+});
+
+test('INC-09: the tenant table renders a Last Updated value', () => {
+  const { context, document } = loadUi({
+    responses: {
+      listTenants: {
+        tenants: [{
+          tenant_id: 'T-001', name: 'Alpha Tenant', property_label: 'P', unit: 'U',
+          email: '', phone_e164: '', leaseCount: 0, active: true,
+          sms_opt_out: false, sms_consent: false, occupancy: 'OCCUPIED',
+          updated_at_display: '11/20/2026, 12:00 PM',
+        }],
+      },
+    },
+  });
+  context.loadTenants();
+  const rows = document.getElementById('tenant-table-body').children;
+  assert.ok(rows.length >= 1);
+  assert.ok(rows[0].innerHTML.includes('11/20/2026, 12:00 PM'));
+});
+
+test('INC-09: a period with no recorded balances is never a confirmed zero', () => {
+  const fixture = dashboardFixture({
+    primaryMetrics: {
+      total_outstanding_rent_cents: 0, late_tenants: 0, vacant_units: 0, expiring_leases: 0,
+    },
+    outstanding_rent_status: {
+      status: 'NO_BALANCES', needs_update: false,
+      recorded_count: 0, current_count: 0, paid_count: 0,
+      stale_count: 0, invalid_count: 0, missing_count: 0,
+      message: 'No outstanding balances have been recorded for 2026-12 yet.',
+    },
+  });
+  const { context, document } = loadUi({ responses: { getDashboard: fixture } });
+  context.loadDashboard();
+
+  const kpis = document.getElementById('dash-kpis').innerHTML;
+  assert.ok(kpis.includes('No balances recorded for this period'));
+  assert.equal(kpis.includes('Confirmed unpaid rent, excluding late fees'), false,
+    'a missing balance is never labelled a confirmed zero');
+  assert.equal(kpis.includes('No outstanding balances have been recorded'), false,
+    'the developer-oriented no-balances message is removed from the dashboard (FR-08)');
+});
+
+test('INC-09: the tenant property selector excludes deactivated properties but keeps the current one', () => {
+  const { context, document } = loadUi({
+    responses: {
+      listProperties: [
+        { property_id: 'PROP-AC-01', property_label: 'Active One', city: 'Macon', active: true },
+        { property_id: 'PROP-IN-01', property_label: 'Inactive One', city: 'Macon', active: false },
+      ],
+      getTenant: {
+        tenant_id: 'T-001', name: 'Alpha Tenant', property_id: 'PROP-IN-01',
+        email: '', phone_e164: '', unit: '', city: '', state: '', zip: '',
+        active: true, preferred_channel: '', occupancy: 'OCCUPIED', email_allowed: true,
+      },
+    },
+  });
+
+  // The add form offers only active properties.
+  let values = document.getElementById('tf-property').options.map(o => o.value);
+  assert.ok(values.includes('PROP-AC-01'));
+  assert.equal(values.includes('PROP-IN-01'), false);
+
+  // Editing a tenant assigned to a now-inactive property keeps it selectable so
+  // the historical assignment survives the edit.
+  context.openTenantForm('T-001');
+  values = document.getElementById('tf-property').options.map(o => o.value);
+  assert.ok(values.includes('PROP-IN-01'), 'current inactive assignment stays selectable');
+  assert.equal(document.getElementById('tf-property').value, 'PROP-IN-01');
+
+  // Reopening the add form removes the inactive property again.
+  context.openTenantForm();
+  values = document.getElementById('tf-property').options.map(o => o.value);
+  assert.equal(values.includes('PROP-IN-01'), false);
+});
+
+test('INC-09: property rows bind actions via data attributes, not inline handlers', () => {
+  const { context, document } = loadUi({
+    responses: {
+      listProperties: [{
+        property_id: 'PROP-WR-01', property_label: 'DEMO WR Property 01',
+        address_1: '1 Main St', unit: 'Apt 1', city: 'Warner Robins',
+        state: 'GA', zip: '31088', active: true,
+        updated_at_display: '11/20/2026, 12:00 PM',
+      }],
+    },
+  });
+  context.showPropertiesView('properties');
+  const row = document.getElementById('property-table-body').children[0];
+  assert.equal(/onclick=/.test(row.innerHTML), false, 'no executable inline handler');
+  assert.ok(row.innerHTML.includes('data-property-action="edit"'));
+  assert.ok(row.innerHTML.includes('data-property-id="PROP-WR-01"'));
+  assert.ok(row.innerHTML.includes('data-property-action="deactivate"'));
 });
