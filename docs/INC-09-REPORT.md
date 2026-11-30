@@ -166,6 +166,8 @@ This section is the evidence for the narrowly scoped correction authorized after
 |---|---|
 | Branch | `inc-09-manual-acceptance` |
 | Base | `main` @ `6829868` (PR #26 merged) |
+| Commit | `fdcd697` — dashboard simplification, audit regression coverage and docs |
+| Pull request | #27 — https://github.com/gkamga/rent-lease-reminders/pull/27 (not merged; owner authorization required) |
 | Authorized scope | Dashboard simplification; AuditLog initialization/persistence correction only if verified |
 | Not touched | Rent/late-fee calculations, lease reminder timing, fixtures, notification engine, OAuth scopes, deployment, triggers, email/SMS |
 
