@@ -71,6 +71,8 @@ function dashboardFixture(overrides = {}) {
       late_tenants: 2,
       vacant_units: 1,
       expiring_leases: 1,
+      total_properties: 3,
+      active_tenants: 2,
     },
     outstanding_rent_status: {
       status: 'CURRENT', needs_update: false,
@@ -646,7 +648,7 @@ test('the simplified UI removes legacy accounting screens but keeps backend RPCs
   }
 });
 
-test('INC-05: the dashboard is the landing page and renders four summaries', () => {
+test('INC-05: the dashboard is the landing page and renders the landlord-facing summaries', () => {
   const { context, document, calls } = loadUi({
     responses: { getDashboard: dashboardFixture() },
   });
@@ -657,20 +659,30 @@ test('INC-05: the dashboard is the landing page and renders four summaries', () 
   assert.deepEqual(dashboardCalls[dashboardCalls.length - 1].args, ['2026-12']);
 
   const kpis = document.getElementById('dash-kpis').innerHTML;
-  assert.ok(kpis.includes('Total outstanding rent'), 'summary 1');
+  assert.equal((kpis.match(/summary-tile/g) || []).length, 6,
+    'the dashboard shows the six landlord-facing metrics');
+  assert.ok(kpis.includes('summary-label">Total properties</div><div class="summary-value">3</div>'));
+  assert.ok(kpis.includes('summary-label">Active tenants</div><div class="summary-value">2</div>'));
   assert.ok(kpis.includes('summary-label">Total outstanding rent</div><div class="summary-value">$3,940.00</div>'));
-  assert.ok(kpis.includes('Confirmed unpaid rent, excluding late fees'));
+  assert.ok(kpis.includes(
+    'summary-label">Tenants with outstanding rent</div><div class="summary-value">2</div>'));
+  assert.ok(kpis.includes('summary-label">Vacant units</div><div class="summary-value">1</div>'));
+  assert.ok(kpis.includes(
+    'summary-label">Leases expiring within 2 months</div><div class="summary-value">1</div>'));
+  assert.equal(kpis.includes('Late tenants'), false,
+    'the landlord-facing label is "Tenants with outstanding rent"');
   assert.equal(kpis.includes('late fees $40.00'), false,
     'the dashboard total never adds late fees');
-  assert.ok(kpis.includes('Late tenants'), 'summary 2');
-  assert.ok(kpis.includes('summary-label">Late tenants</div><div class="summary-value">2</div>'));
-  assert.ok(kpis.includes('Vacant units'), 'summary 3');
-  assert.ok(kpis.includes('summary-label">Vacant units</div><div class="summary-value">1</div>'));
-  assert.ok(kpis.includes('Leases expiring'), 'summary 4');
-  assert.ok(kpis.includes('summary-label">Leases expiring</div><div class="summary-value">1</div>'));
-  assert.ok(kpis.includes('Within two calendar months'));
-  assert.equal(kpis.includes('Active tenants'), false,
-    'the simplified dashboard shows only the four primary metrics');
+  for (const technical of [
+    'Confirmed unpaid rent, excluding late fees',
+    'Within two calendar months',
+    'Marked vacant or with no current tenant',
+    'Latest recorded;',
+    'Positive recorded balances; some need updating',
+  ]) {
+    assert.equal(kpis.includes(technical), false,
+      `metric cards carry no technical description: ${technical}`);
+  }
   assert.equal(kpis.includes('Next reminder'), false,
     'the simplified dashboard drops the reminder tile');
 
@@ -703,6 +715,8 @@ test('INC-05: the dashboard total is the accountant snapshot, independent of cha
       late_tenants: 8,
       vacant_units: 0,
       expiring_leases: 0,
+      total_properties: 3,
+      active_tenants: 2,
     },
   });
   const { context, document } = loadUi({ responses: { getDashboard: fixture } });
@@ -710,32 +724,38 @@ test('INC-05: the dashboard total is the accountant snapshot, independent of cha
 
   const kpis = document.getElementById('dash-kpis').innerHTML;
   assert.ok(kpis.includes('$10,870.00'), 'the confirmed total remains visible');
-  assert.ok(kpis.includes('Late tenants'), 'late-tenant count is shown');
+  assert.ok(kpis.includes('Tenants with outstanding rent'), 'the landlord-facing count is shown');
   assert.equal(kpis.includes('Starting balances'), false,
     'starting balances are never presented as current rent');
 });
 
-test('INC-05: stale balances show a simple needs-updating note without a fifth metric', () => {
+test('INC-05: stale balances show one plain-language needs-updating note', () => {
   const fixture = dashboardFixture({
     outstanding_rent_status: {
       status: 'NEEDS_UPDATE', needs_update: true,
       recorded_count: 2, current_count: 1, paid_count: 0,
       stale_count: 1, invalid_count: 0, missing_count: 0,
-      message: 'Balances for 2026-12 need updating: 1 stale balance. ' +
-        'Those amounts are not confirmed as current.',
+      message: '1 rent balance needs updating for December 2026. ' +
+        'The total above is not confirmed as current.',
     },
   });
   const { context, document } = loadUi({ responses: { getDashboard: fixture } });
   context.loadDashboard();
 
   const kpis = document.getElementById('dash-kpis').innerHTML;
-  assert.equal((kpis.match(/summary-tile/g) || []).length, 4,
-    'the needs-updating indication is not a fifth metric');
-  assert.ok(kpis.includes('1 balance(s) need updating'));
-  assert.ok(kpis.includes('Balances for 2026-12 need updating'));
+  assert.equal((kpis.match(/summary-tile/g) || []).length, 6,
+    'the needs-updating indication is not an extra metric');
+  assert.ok(kpis.includes('1 rent balance needs updating for December 2026'));
+  assert.ok(kpis.includes('The total above is not confirmed as current.'));
   assert.ok(kpis.includes('Update balances'));
+  assert.equal(kpis.includes('1 balance(s) need updating'), false,
+    'the technical tile caption is removed');
+  assert.equal(kpis.includes('Latest recorded;'), false,
+    'freshness is not repeated on a metric card');
   assert.equal(kpis.includes('Confirmed unpaid rent, excluding late fees'), false,
     'stale amounts are never labelled as confirmed current balances');
+  assert.equal((kpis.match(/needs updating for/g) || []).length, 1,
+    'the freshness warning appears exactly once');
 });
 
 // ---------------------------------------------------------------------------
@@ -958,8 +978,9 @@ test('INC-05: needs attention shows only actionable simplified issues', () => {
   assert.ok(attention.includes('View leases'));
   assert.equal(attention.includes('Review reminders'), false,
     'a scheduling preview is no longer a landlord-facing dashboard action (FR-08)');
-  assert.equal(document.getElementById('dash-exception-count').textContent,
-    '1 item(s) need attention');
+  const html = readFileSync(`${root}src/ui/Index.html`, 'utf8');
+  assert.equal(html.includes('id="dash-exception-count"'), false,
+    'the non-actionable item counter is removed');
 
   context.navigateDashboard('leases', '2026-12');
   assert.equal(document.getElementById('props-lease-view').style.display, 'block',
@@ -983,8 +1004,6 @@ test('INC-05: an empty dashboard says nothing needs attention', () => {
   context.loadDashboard();
   assert.ok(document.getElementById('dash-exceptions').innerHTML.includes(
     'Nothing needs your attention right now.'));
-  assert.equal(document.getElementById('dash-exception-count').textContent,
-    'Nothing needs attention');
 });
 
 test('INC-05: a failed dashboard load shows an error state instead of a blank page', () => {
@@ -1769,20 +1788,28 @@ test('INC-09: the tenant table renders a Last Updated value', () => {
 test('INC-09: a period with no recorded balances is never a confirmed zero', () => {
   const fixture = dashboardFixture({
     primaryMetrics: {
-      total_outstanding_rent_cents: 0, late_tenants: 0, vacant_units: 0, expiring_leases: 0,
+      total_outstanding_rent_cents: 0, late_tenants: 0, vacant_units: 0,
+      expiring_leases: 0, total_properties: 3, active_tenants: 2,
     },
     outstanding_rent_status: {
       status: 'NO_BALANCES', needs_update: false,
       recorded_count: 0, current_count: 0, paid_count: 0,
       stale_count: 0, invalid_count: 0, missing_count: 0,
-      message: 'No outstanding balances have been recorded for 2026-12 yet.',
+      message: 'No rent balances recorded for December 2026 yet.',
     },
   });
   const { context, document } = loadUi({ responses: { getDashboard: fixture } });
   context.loadDashboard();
 
   const kpis = document.getElementById('dash-kpis').innerHTML;
-  assert.ok(kpis.includes('No balances recorded for this period'));
+  assert.ok(kpis.includes(
+    'summary-label">Total outstanding rent</div><div class="summary-value">—</div>'),
+    'an unrecorded total is shown as a dash, not $0.00');
+  assert.ok(kpis.includes(
+    'summary-label">Tenants with outstanding rent</div><div class="summary-value">—</div>'),
+    'an unrecorded tenant count is shown as a dash');
+  assert.ok(kpis.includes('No rent balances recorded for December 2026 yet.'));
+  assert.ok(kpis.includes('Update balances'));
   assert.equal(kpis.includes('Confirmed unpaid rent, excluding late fees'), false,
     'a missing balance is never labelled a confirmed zero');
   assert.equal(kpis.includes('No outstanding balances have been recorded'), false,

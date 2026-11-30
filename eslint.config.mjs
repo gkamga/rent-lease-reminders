@@ -767,11 +767,13 @@ export default [
         decorateOutstandingRow_: 'readonly',
         listOutstandingRent_: 'readonly',
         saveOutstandingRent_: 'readonly',
-        // Simplified MVP 1.1: four-metric dashboard
+        // Simplified MVP 1.1: landlord-facing dashboard metrics
         countExpiringLeasesWithinMonths_: 'readonly',
         countVacantUnits_: 'readonly',
+        rentPeriodDisplayLabel_: 'readonly',
         buildPrimaryMetrics_: 'readonly',
         buildOutstandingRentStatus_: 'readonly',
+        DASHBOARD_MONTH_LABELS_: 'readonly',
         // Apps Script built-ins
         SpreadsheetApp: 'readonly',
         LockService: 'readonly',

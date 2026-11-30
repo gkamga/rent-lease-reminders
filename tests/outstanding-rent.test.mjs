@@ -606,7 +606,7 @@ test('countExpiringLeasesWithinMonths_ counts unrenewed active leases only', () 
   assert.equal(PURE.countExpiringLeasesWithinMonths_(leases, [], '2026-12-06', 2), 2);
 });
 
-test('getDashboard_ exposes exactly the four primary metrics', () => {
+test('getDashboard_ exposes the landlord-facing primary metrics', () => {
   const { context } = serviceRuntime(ss => {
     baseSeed(ss);
     seedSheet(ss, 'OutstandingRent', ['outstanding_id', 'tenant_id', 'lease_id', 'rent_period', 'amount_cents', 'as_of_date', 'entered_by', 'updated_at'], [
@@ -618,17 +618,20 @@ test('getDashboard_ exposes exactly the four primary metrics', () => {
   assert.equal(dash.success, true, JSON.stringify(dash.errors));
   const m = dash.primaryMetrics;
   assert.deepEqual(Object.keys(m).sort(),
-    ['expiring_leases', 'late_tenants', 'total_outstanding_rent_cents', 'vacant_units']);
+    ['active_tenants', 'expiring_leases', 'late_tenants',
+      'total_outstanding_rent_cents', 'total_properties', 'vacant_units']);
   // T-001 owes 40000; the late fee is never added to the dashboard total.
   assert.equal(m.total_outstanding_rent_cents, 40000);
   assert.equal(m.late_tenants, 1);
   assert.equal(m.vacant_units, 1); // T-002 is marked Vacant.
   assert.equal(m.expiring_leases, 2); // L-001 and L-002 end 2027-01-20.
+  assert.equal(m.total_properties, 0, 'baseSeed has no Properties rows');
+  assert.equal(m.active_tenants, 2);
   assert.equal(dash.outstanding_rent_status.status, 'CURRENT');
   assert.equal(dash.outstanding_rent_status.needs_update, false);
 });
 
-test('dashboard flags stale balances without dropping them or adding a fifth metric', () => {
+test('dashboard flags stale balances without dropping them or adding an extra metric', () => {
   const { context } = serviceRuntime(ss => {
     baseSeed(ss);
     seedSheet(ss, 'OutstandingRent', ['outstanding_id', 'tenant_id', 'lease_id', 'rent_period', 'amount_cents', 'as_of_date', 'entered_by', 'updated_at'], [
@@ -639,8 +642,9 @@ test('dashboard flags stale balances without dropping them or adding a fifth met
 
   const dash = context.getDashboard_('2026-12', { today: '2026-12-06' });
   assert.deepEqual(Object.keys(dash.primaryMetrics).sort(),
-    ['expiring_leases', 'late_tenants', 'total_outstanding_rent_cents', 'vacant_units'],
-    'the freshness indication is not a fifth metric');
+    ['active_tenants', 'expiring_leases', 'late_tenants',
+      'total_outstanding_rent_cents', 'total_properties', 'vacant_units'],
+    'the freshness indication is not an extra metric');
   // Both latest recorded amounts remain visible; the stale one is not silently
   // relabelled as a confirmed current balance.
   assert.equal(dash.primaryMetrics.total_outstanding_rent_cents, 70000);
@@ -649,8 +653,10 @@ test('dashboard flags stale balances without dropping them or adding a fifth met
   assert.equal(dash.outstanding_rent_status.needs_update, true);
   assert.equal(dash.outstanding_rent_status.stale_count, 1);
   assert.equal(dash.outstanding_rent_status.invalid_count, 0);
-  assert.match(dash.outstanding_rent_status.message, /need updating/i);
+  assert.match(dash.outstanding_rent_status.message, /needs? updating/i);
   assert.match(dash.outstanding_rent_status.message, /not confirmed as current/i);
+  assert.match(dash.outstanding_rent_status.message, /December 2026/);
+  assert.doesNotMatch(dash.outstanding_rent_status.message, /stale balance/i);
 });
 
 test('dashboard flags an invalid amount but never a missing balance', () => {
@@ -675,7 +681,8 @@ test('dashboard flags an invalid amount but never a missing balance', () => {
   assert.equal(missingDash.outstanding_rent_status.missing_count, 0);
   assert.equal(missingDash.outstanding_rent_status.needs_update, false);
   assert.equal(missingDash.outstanding_rent_status.status, 'NO_BALANCES');
-  assert.equal(/no balance recorded/i.test(missingDash.outstanding_rent_status.message), false,
-    'a missing entry is not presented as a per-tenant warning');
+  assert.equal(missingDash.outstanding_rent_status.message,
+    'No rent balances recorded for December 2026 yet.',
+    'a missing entry produces one plain informational note, not a per-tenant warning');
 });
 
