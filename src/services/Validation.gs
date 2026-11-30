@@ -579,6 +579,25 @@ function consentFlagIsTrue_(value) {
   return normalizeConsentFlag_(value) === 'True';
 }
 
+/**
+ * Normalize a stored activation flag (property or tenant `active`) to a
+ * boolean. The truth set matches the notification engine's notificationBool_
+ * exactly (true, 'True', 'true'), so a tenant's displayed/guarded activation
+ * can never disagree with whether reminders consider it active. Consent uses
+ * the stricter, case-insensitive normalizeConsentFlag_ and is intentionally
+ * not reused here: 'TRUE' must stay inactive/unauthorized.
+ *
+ * An empty or missing cell falls back to the caller's default so a legacy row
+ * without the column is never silently deactivated (properties default active;
+ * tenants default inactive).
+ */
+function normalizeActiveFlag_(value, defaultActive) {
+  if (value === undefined || value === null || String(value).trim() === '') {
+    return !!defaultActive;
+  }
+  return value === true || value === 'True' || value === 'true';
+}
+
 /** Uppercase, trimmed initials exactly as the owner read them on the lease. */
 function normalizeSmsAuthorizationInitials_(value) {
   if (value === undefined || value === null) {return '';}
@@ -734,6 +753,10 @@ function derivePropertyCode_(city, state) {
  * Generate the next available property ID for a city, preserving the
  * PROP-XX-## convention. Uniqueness is scoped to the derived city/state code,
  * so two different cities can never collide on the same ID.
+ *
+ * The suffix is exactly two digits (01–99). If that range is exhausted the
+ * creation is rejected rather than emitting an ID that violates
+ * ID_PATTERNS_.property_id.
  */
 function generateNextPropertyId_(city, state, existingIds) {
   var prefix = derivePropertyCode_(city, state);
@@ -745,7 +768,13 @@ function generateNextPropertyId_(city, state, existingIds) {
       if (num > maxNum) {maxNum = num;}
     }
   }
-  var padded = String(maxNum + 1);
+  var next = maxNum + 1;
+  if (next > 99) {
+    throw new Error('Property IDs for the "' + prefix + '" code are exhausted ' +
+      '(PROP-' + prefix + '-01 through -99). Deactivate or remove unused ' +
+      'properties with this code before adding another.');
+  }
+  var padded = String(next);
   while (padded.length < 2) {padded = '0' + padded;}
   return 'PROP-' + prefix + '-' + padded;
 }

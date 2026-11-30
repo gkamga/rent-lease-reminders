@@ -819,6 +819,28 @@ test('a generic tenant save cannot promote a malformed consent value into consen
     'eligibility must remain unchanged after an unrelated save');
 });
 
+test('FR-04: a non-canonical stored active/email flag does not cause a false update', () => {
+  const stored = smsTenant({
+    tenant_id: 'T-001', active: 'TRUE', email_allowed: 'TRUE',
+    updated_at: '2026-11-01T00:00:00.000Z',
+  });
+  const { context } = setupSmsContext([stored]);
+  const beforeAudit = context.getRows_('AuditLog').length;
+
+  // The form reads both flags as off (notificationBool_/normalizeActiveFlag_
+  // treat 'TRUE' as inactive) and submits canonical 'False'.
+  const result = context.saveTenant_(smsTenant({
+    tenant_id: 'T-001', active: 'False', email_allowed: 'False',
+  }));
+  assert.equal(result.success, true);
+  assert.equal(result.unchanged, true, 'semantically identical activation is not a change');
+  assert.equal(context.getRows_('AuditLog').length, beforeAudit);
+
+  const row = context.getRows_('Tenants').find(t => t.tenant_id === 'T-001');
+  assert.equal(row.updated_at, '2026-11-01T00:00:00.000Z');
+  assert.equal(row.active, 'TRUE', 'the stored raw value is preserved by the no-op');
+});
+
 test('authorizeTenantSms_ refuses missing confirmation, initials, lease and phone', () => {
   const { context } = setupSmsContext([
     smsTenant({ phone_e164: '' }),
@@ -2534,6 +2556,104 @@ test('migratePropertiesTab_ backfills unit/active/updated_at on a legacy sheet',
   assert.equal(props[0].unit, '');
 });
 
+test('migratePropertiesTab_ rebuilds a reordered legacy header without misaligning data', () => {
+  const ss = new MockSpreadsheet('Test');
+  const { context } = createRuntime(ss);
+  const canonical = ['property_id', 'property_label', 'address_1', 'city', 'state', 'zip',
+    'time_zone', 'owner_id', 'location_is_fictional', 'unit', 'active', 'updated_at'];
+  // Legacy 9 columns, deliberately out of canonical order.
+  const legacyCols = ['property_id', 'city', 'property_label', 'zip', 'state',
+    'address_1', 'owner_id', 'time_zone', 'location_is_fictional'];
+  const sheet = ss.insertSheet('Properties');
+  sheet.setValuesAt(1, 1, [legacyCols]);
+  sheet.setValuesAt(2, 1, [['PROP-WR-01', 'Warner Robins', 'Legacy', '31088', 'GA',
+    '1 Main St', 'OWN-001', 'America/New_York', 'True']]);
+
+  const result = context.migratePropertiesTab_();
+  assert.equal(result.migrated, true);
+  assert.deepEqual([...result.addedColumns].sort(), ['active', 'unit', 'updated_at']);
+
+  assert.deepEqual(ss.getSheetByName('Properties').rows[0], canonical);
+
+  const props = context.listProperties_();
+  assert.equal(props.length, 1);
+  assert.equal(props[0].address_1, '1 Main St');
+  assert.equal(props[0].city, 'Warner Robins');
+  assert.equal(props[0].property_label, 'Legacy');
+  assert.equal(props[0].active, true);
+  assert.equal(props[0].unit, '');
+});
+
+test('migratePropertiesTab_ rebuilds an out-of-order 12-column header', () => {
+  const ss = new MockSpreadsheet('Test');
+  const { context } = createRuntime(ss);
+  const canonical = ['property_id', 'property_label', 'address_1', 'city', 'state', 'zip',
+    'time_zone', 'owner_id', 'location_is_fictional', 'unit', 'active', 'updated_at'];
+  // All 12 columns present, but in a different order.
+  const reordered = ['property_id', 'unit', 'city', 'address_1', 'updated_at', 'property_label',
+    'zip', 'active', 'state', 'owner_id', 'time_zone', 'location_is_fictional'];
+  const sheet = ss.insertSheet('Properties');
+  sheet.setValuesAt(1, 1, [reordered]);
+  sheet.setValuesAt(2, 1, [['PROP-WR-01', 'Apt 2', 'Warner Robins', '2 Oak St',
+    '2026-11-01T00:00:00.000Z', 'Legacy', '31088', 'True', 'GA', 'OWN-001',
+    'America/New_York', 'False']]);
+
+  const result = context.migratePropertiesTab_();
+  assert.equal(result.migrated, true);
+  assert.equal(result.addedColumns.length, 0);
+
+  assert.deepEqual(ss.getSheetByName('Properties').rows[0], canonical);
+
+  const props = context.listProperties_();
+  assert.equal(props.length, 1);
+  assert.equal(props[0].address_1, '2 Oak St');
+  assert.equal(props[0].city, 'Warner Robins');
+  assert.equal(props[0].unit, 'Apt 2');
+  assert.equal(props[0].active, true);
+});
+
+test('migratePropertiesTab_ is idempotent and preserves records across reruns', () => {
+  const ss = new MockSpreadsheet('Test');
+  const { context } = createRuntime(ss);
+  const legacyCols = ['property_id', 'property_label', 'address_1', 'city', 'state', 'zip',
+    'time_zone', 'owner_id', 'location_is_fictional'];
+  const sheet = ss.insertSheet('Properties');
+  sheet.setValuesAt(1, 1, [legacyCols]);
+  sheet.setValuesAt(2, 1, [['PROP-WR-01', 'Legacy', '1 Main St', 'Warner Robins', 'GA', '31088',
+    'America/New_York', 'OWN-001', 'True']]);
+
+  const first = context.migratePropertiesTab_();
+  assert.equal(first.migrated, true);
+  const afterFirst = context.getRows_('Properties');
+
+  const second = context.migratePropertiesTab_();
+  assert.equal(second.migrated, false, 'a canonical header needs no second migration');
+  assert.equal(second.addedColumns.length, 0);
+
+  const afterSecond = context.getRows_('Properties');
+  assert.deepEqual(afterSecond, afterFirst, 'records are unchanged by a rerun');
+  assert.equal(afterSecond.length, 1);
+  assert.equal(afterSecond[0].property_label, 'Legacy');
+});
+
+test('migratePropertiesTab_ fails closed on an unknown Properties column', () => {
+  const ss = new MockSpreadsheet('Test');
+  const { context } = createRuntime(ss);
+  const headerWithNotes = ['property_id', 'property_label', 'address_1', 'city', 'state', 'zip',
+    'time_zone', 'owner_id', 'location_is_fictional', 'notes'];
+  const sheet = ss.insertSheet('Properties');
+  sheet.setValuesAt(1, 1, [headerWithNotes]);
+  sheet.setValuesAt(2, 1, [['PROP-WR-01', 'Legacy', '1 Main St', 'Warner Robins', 'GA', '31088',
+    'America/New_York', 'OWN-001', 'True', 'hand-written note']]);
+  const headerBefore = sheet.rows[0].slice();
+  const dataBefore = sheet.rows[1].slice();
+
+  assert.throws(() => context.migratePropertiesTab_(), /unexpected column/);
+  // Fail-closed must happen before any write: header and records are untouched.
+  assert.deepEqual(sheet.rows[0], headerBefore);
+  assert.deepEqual(sheet.rows[1], dataBefore);
+});
+
 test('property service refuses a non-owner caller', () => {
   const ss = new MockSpreadsheet('Test');
   const { context } = createRuntime(ss, {
@@ -2600,4 +2720,178 @@ test('FR-04: saveLease_ changed edit bumps updated_at and audits', () => {
   assert.equal(result.unchanged, false);
   const row = context.getRows_('Leases').find(l => l.lease_id === 'L-001');
   assert.notEqual(row.updated_at, 'old', 'a real change must bump the timestamp');
+});
+
+// =====================================================================
+// INC-09 final remediation: property ID range, activation normalization,
+// deactivated-property assignment guard, and name-component preservation
+// =====================================================================
+
+test('generateNextPropertyId_ refuses when the two-digit range is exhausted', () => {
+  const { context } = createRuntime(new MockSpreadsheet('Test'));
+  const ids = [];
+  for (let n = 1; n <= 99; n++) { ids.push('PROP-ATL-' + String(n).padStart(2, '0')); }
+  assert.equal(context.generateNextPropertyId_('Atlanta', 'GA', ids.slice(0, 98)), 'PROP-ATL-99');
+  assert.throws(
+    () => context.generateNextPropertyId_('Atlanta', 'GA', ids),
+    /PROP-ATL-01 through -99/
+  );
+});
+
+test('saveProperty_ rejects creation with a clear error when IDs are exhausted', () => {
+  const ss = new MockSpreadsheet('Test');
+  const { context } = createRuntime(ss);
+  const rows = [];
+  for (let n = 1; n <= 99; n++) {
+    rows.push(propertyRow({
+      property_id: 'PROP-MAC-' + String(n).padStart(2, '0'),
+      city: 'Macon', address_1: 'Fictional Macon ' + n,
+    }));
+  }
+  populateSheet(context, ss, 'Properties', rows);
+  populateSheet(context, ss, 'AuditLog', []);
+
+  const result = context.saveProperty_({
+    property_label: 'One Too Many', address_1: '100 Overflow St',
+    city: 'Macon', state: 'GA', zip: '31201', active: true,
+  });
+  assert.equal(result.success, false);
+  assert.ok((result.errors || []).some(e => /PROP-MAC-01 through -99/.test(e)));
+  assert.equal(context.getRows_('Properties').length, 99, 'no invalid ID is persisted');
+  assert.equal(context.getRows_('AuditLog').length, 0, 'a rejected creation writes no audit row');
+});
+
+test('propertyIsActive_ normalizes recognized false forms and defaults legacy rows active', () => {
+  const { context } = createRuntime(new MockSpreadsheet('Test'));
+  assert.equal(context.propertyIsActive_({ active: 'True' }), true);
+  assert.equal(context.propertyIsActive_({ active: 'true' }), true);
+  assert.equal(context.propertyIsActive_({ active: true }), true);
+  assert.equal(context.propertyIsActive_({ active: 'False' }), false);
+  assert.equal(context.propertyIsActive_({ active: 'false' }), false);
+  assert.equal(context.propertyIsActive_({ active: 'FALSE' }), false);
+  assert.equal(context.propertyIsActive_({ active: false }), false);
+  assert.equal(context.propertyIsActive_({ active: '' }), true, 'legacy empty cell defaults active');
+  assert.equal(context.propertyIsActive_({}), true, 'missing column defaults active');
+});
+
+test('getTenant_ and listTenants_ agree on tenant activation normalization', () => {
+  const { context } = setupSmsContext([
+    smsTenant({ tenant_id: 'T-001', active: 'true' }),
+    smsTenant({ tenant_id: 'T-002', active: 'TRUE' }),
+  ]);
+
+  // 'true' is in the notification engine truth set; 'TRUE' is not (fail-closed).
+  assert.equal(context.getTenant_('T-001').active, true);
+  assert.equal(context.getTenant_('T-002').active, false);
+
+  const activeIds = context.listTenants_({ activeStatus: 'active' })
+    .tenants.map(t => t.tenant_id);
+  assert.ok(activeIds.includes('T-001'));
+  assert.equal(activeIds.includes('T-002'), false,
+    'list and detail must agree that "TRUE" is not active');
+});
+
+test('deactivateProperty_ blocks for a tenant whose active flag is a lowercase true', () => {
+  const ss = new MockSpreadsheet('Test');
+  const { context } = createRuntime(ss);
+  populateSheet(context, ss, 'Properties', [propertyRow()]);
+  populateSheet(context, ss, 'Tenants', [
+    smsTenant({ tenant_id: 'T-001', property_id: 'PROP-WR-01', active: 'true' }),
+  ]);
+  populateSheet(context, ss, 'AuditLog', []);
+
+  const result = context.deactivateProperty_('PROP-WR-01', 'test');
+  assert.equal(result.success, false);
+  assert.ok((result.errors || []).some(e => /active tenant/.test(e)));
+  assert.equal(context.getProperty_('PROP-WR-01').active, true);
+});
+
+function setupTenantPropertyContext(propertyActive) {
+  const ss = new MockSpreadsheet('Test');
+  const { context } = createRuntime(ss);
+  populateSheet(context, ss, 'Properties', [
+    propertyRow({ property_id: 'PROP-WR-01', active: propertyActive }),
+    propertyRow({ property_id: 'PROP-WR-02', property_label: 'Other', address_1: '2 Other St', active: 'True' }),
+  ]);
+  populateSheet(context, ss, 'Tenants', [
+    smsTenant({ tenant_id: 'T-001', property_id: 'PROP-WR-01' }),
+  ]);
+  populateSheet(context, ss, 'AuditLog', []);
+  return { ss, context };
+}
+
+test('saveTenant_ refuses a new tenant on a deactivated property', () => {
+  const { context } = setupTenantPropertyContext('False');
+  const result = context.saveTenant_({
+    name: 'New Person', property_id: 'PROP-WR-01', active: 'True',
+  });
+  assert.equal(result.success, false);
+  assert.ok((result.errors || []).some(e => /deactivated/.test(e)));
+});
+
+test('saveTenant_ refuses reassigning an existing tenant to a deactivated property', () => {
+  const { context } = setupTenantPropertyContext('False');
+  const result = context.saveTenant_(smsTenant({
+    tenant_id: 'T-001', property_id: 'PROP-WR-01',
+  }));
+  // T-001 already sits on the deactivated property, so this is not a reassignment.
+  assert.equal(result.success, true);
+
+  // Moving T-001 off PROP-WR-02 (active) onto the deactivated one must fail.
+  const existing = context.saveTenant_(smsTenant({
+    tenant_id: 'T-001', property_id: 'PROP-WR-02',
+  }));
+  assert.equal(existing.success, true);
+  const blocked = context.saveTenant_(smsTenant({
+    tenant_id: 'T-001', property_id: 'PROP-WR-01',
+  }));
+  assert.equal(blocked.success, false);
+  assert.ok((blocked.errors || []).some(e => /deactivated/.test(e)));
+});
+
+test('saveTenant_ allows editing an existing tenant still on a deactivated property', () => {
+  const { context } = setupTenantPropertyContext('False');
+  const result = context.saveTenant_(smsTenant({
+    tenant_id: 'T-001', property_id: 'PROP-WR-01', email: 'changed@rent-fixture.test',
+  }));
+  assert.equal(result.success, true);
+  assert.equal(context.getTenant_('T-001').email, 'changed@rent-fixture.test');
+});
+
+test('FR-04: unchanged name preserves stored first/last name components', () => {
+  const tenant = smsTenant({
+    tenant_id: 'T-001', name: 'Mary Ann Smith',
+    first_name: 'Mary Ann', last_name: 'Smith', updated_at: '2026-11-01T00:00:00.000Z',
+  });
+  const { context } = setupSmsContext([tenant]);
+  const beforeAudit = context.getRows_('AuditLog').length;
+
+  // The form re-splits the unchanged full name into "Mary" / "Ann Smith".
+  const result = context.saveTenant_(Object.assign({}, tenant, {
+    first_name: 'Mary', last_name: 'Ann Smith',
+  }));
+  assert.equal(result.success, true);
+  assert.equal(result.unchanged, true);
+  assert.equal(context.getRows_('AuditLog').length, beforeAudit);
+
+  const row = context.getRows_('Tenants').find(t => t.tenant_id === 'T-001');
+  assert.equal(row.first_name, 'Mary Ann');
+  assert.equal(row.last_name, 'Smith');
+  assert.equal(row.updated_at, '2026-11-01T00:00:00.000Z');
+});
+
+test('FR-04: changing the full name updates derived components', () => {
+  const tenant = smsTenant({
+    tenant_id: 'T-001', name: 'Mary Ann Smith',
+    first_name: 'Mary Ann', last_name: 'Smith', updated_at: 'old',
+  });
+  const { context } = setupSmsContext([tenant]);
+
+  const result = context.saveTenant_({
+    tenant_id: 'T-001', name: 'Mary Ann Jones', property_id: 'P1', active: 'True',
+    first_name: 'Mary Ann', last_name: 'Jones',
+  });
+  assert.equal(result.success, true);
+  assert.equal(result.unchanged, false);
+  assert.equal(context.getTenant_('T-001').last_name, 'Jones');
 });

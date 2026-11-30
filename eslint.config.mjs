@@ -129,6 +129,7 @@ export default [
         findUnresolvedOverlappingActiveLeases_: 'readonly',
         normalizeConsentFlag_: 'readonly',
         consentFlagIsTrue_: 'readonly',
+        normalizeActiveFlag_: 'readonly',
         normalizeSmsAuthorizationInitials_: 'readonly',
         isValidSmsAuthorizationInitials_: 'readonly',
         validateSmsAuthorizationRequest_: 'readonly',

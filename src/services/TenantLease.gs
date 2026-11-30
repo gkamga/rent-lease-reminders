@@ -63,7 +63,7 @@ function listTenants_(filters) {
     // Active/inactive/all filter. Previously only activeOnly existed, so
     // "inactive only" was indistinguishable from "all".
     if (activeStatus !== 'all') {
-      var isActive = (t.active === 'True' || t.active === true);
+      var isActive = normalizeActiveFlag_(t.active, false);
       if (activeStatus === 'active' && !isActive) {incl = false;}
       if (activeStatus === 'inactive' && isActive) {incl = false;}
     }
@@ -106,7 +106,7 @@ function listTenants_(filters) {
         city: t.city || '',
         state: t.state || '',
         zip: t.zip || '',
-        active: t.active === 'True' || t.active === true,
+        active: normalizeActiveFlag_(t.active, false),
         email_allowed: t.email_allowed === 'True' || t.email_allowed === true,
         sms_consent: t.sms_consent === 'True' || t.sms_consent === true,
         sms_opt_out: t.sms_opt_out === 'True' || t.sms_opt_out === true,
@@ -208,11 +208,14 @@ function listProperties_() {
   return decorated;
 }
 
-/** A property is active unless explicitly deactivated (legacy rows default active). */
+/**
+ * A property is active unless explicitly deactivated. Rows that predate the
+ * active column default to active. The stored flag is read with the same
+ * boolean normalization the notification engine uses, so 'false', 'FALSE' and
+ * other recognized false forms cannot leave a deactivated property active.
+ */
 function propertyIsActive_(property) {
-  var value = property && property.active;
-  if (value === 'False' || value === false) {return false;}
-  return true;
+  return normalizeActiveFlag_(property && property.active, true);
 }
 
 /** Default value for a newly-added property column when backfilling legacy rows. */
@@ -359,7 +362,14 @@ function saveProperty_(data) {
       for (var j = 0; j < properties.length; j++) {
         existingIds.push(properties[j].property_id);
       }
-      propertyId = generateNextPropertyId_(data.city, data.state, existingIds);
+      try {
+        propertyId = generateNextPropertyId_(data.city, data.state, existingIds);
+      } catch (idError) {
+        return {
+          success: false, errors: [idError.message], warnings: validation.warnings,
+          property_id: null,
+        };
+      }
     }
 
     var existing = isNew ? null : properties[existingIndex];
@@ -445,8 +455,7 @@ function deactivateProperty_(propertyId, reason) {
     var activeTenants = [];
     for (var t = 0; t < tenants.length; t++) {
       var tenant = tenants[t];
-      if (tenant.property_id === propertyId &&
-          (tenant.active === 'True' || tenant.active === true)) {
+      if (tenant.property_id === propertyId && normalizeActiveFlag_(tenant.active, false)) {
         activeTenants.push(tenant.tenant_id);
       }
     }
@@ -489,25 +498,46 @@ function migratePropertiesTabUnderLock_() {
   var current = getRowValues_(sheet, 1).filter(function (cell) {
     return String(cell).trim() !== '';
   });
-  var missing = [];
-  for (var i = 0; i < expected.length; i++) {
-    if (current.indexOf(expected[i]) === -1) {missing.push(expected[i]);}
+
+  // Fail closed on any column that is not part of the Properties schema. The
+  // migration cannot safely preserve an unknown column, and setRows_ writes
+  // canonical column order, so continuing would silently drop or misalign it.
+  var unknown = [];
+  for (var i = 0; i < current.length; i++) {
+    if (expected.indexOf(current[i]) === -1) {unknown.push(current[i]);}
   }
-  if (missing.length === 0) {return { migrated: false, addedColumns: [] };}
+  if (unknown.length > 0) {
+    throw new Error('Properties tab has unexpected column(s): ' + unknown.join(', ') +
+      '. Add them to the schema or remove them before editing properties.');
+  }
+
+  var missing = [];
+  for (var m = 0; m < expected.length; m++) {
+    if (current.indexOf(expected[m]) === -1) {missing.push(expected[m]);}
+  }
+
+  // The header is canonical only when every expected column is present, in
+  // order, with nothing extra. setRows_ writes canonical order, so any other
+  // arrangement (a reordered legacy header, or all columns present but out of
+  // order) must be rebuilt to avoid silent column misalignment.
+  var canonical = current.length === expected.length;
+  for (var c = 0; canonical && c < expected.length; c++) {
+    if (current[c] !== expected[c]) {canonical = false;}
+  }
+  if (canonical) {return { migrated: false, addedColumns: [] };}
 
   var existingRows = getRows_('Properties');
   for (var r = 0; r < existingRows.length; r++) {
-    for (var m = 0; m < missing.length; m++) {
-      var col = missing[m];
+    for (var m2 = 0; m2 < missing.length; m2++) {
+      var col = missing[m2];
       if (existingRows[r][col] === undefined) {
         existingRows[r][col] = propertyColumnDefault_(col);
       }
     }
   }
 
-  var fullHeader = current.slice();
-  for (var m2 = 0; m2 < missing.length; m2++) {fullHeader.push(missing[m2]);}
-  sheet.getRange(1, 1, 1, fullHeader.length).setValues([fullHeader]);
+  // Rebuild the header in canonical order, then rewrite rows in the same order.
+  sheet.getRange(1, 1, 1, expected.length).setValues([expected]);
   setRows_('Properties', existingRows);
 
   return { migrated: true, addedColumns: missing };
@@ -660,6 +690,37 @@ function saveTenant_(data) {
     if (!normalizeOccupancy_(row.occupancy)) {
       row.occupancy = existing && normalizeOccupancy_(existing.occupancy)
         ? normalizeOccupancy_(existing.occupancy) : 'OCCUPIED';
+    }
+
+    // The tenant form edits a single full name and re-derives first/last name
+    // from it. When the full name is unchanged, keep the stored components
+    // verbatim so a re-split (for example a multi-word surname) is not recorded
+    // as a false edit that bumps updated_at (FR-04).
+    if (existing && String(row.name || '').trim() === String(existing.name || '').trim()) {
+      row.first_name = existing.first_name !== undefined && existing.first_name !== null
+        ? existing.first_name : '';
+      row.last_name = existing.last_name !== undefined && existing.last_name !== null
+        ? existing.last_name : '';
+    }
+
+    // A tenant may only be assigned to an active property. Preserve an existing
+    // historical assignment to a property that has since been deactivated, so
+    // unrelated edits to that tenant remain possible.
+    var targetProperty = null;
+    var properties = allData.Properties || [];
+    for (var p = 0; p < properties.length; p++) {
+      if (properties[p].property_id === row.property_id) {targetProperty = properties[p]; break;}
+    }
+    if (targetProperty && !propertyIsActive_(targetProperty)) {
+      var alreadyAssigned = existing && existing.property_id === row.property_id;
+      if (isNew || !alreadyAssigned) {
+        return {
+          success: false,
+          errors: ['Property ' + row.property_id + ' is deactivated. Choose an active property.'],
+          warnings: warnings,
+          tenant_id: tenantId,
+        };
+      }
     }
 
     // Audit before/after snapshot
@@ -1456,7 +1517,7 @@ function decorateTenant_(tenant, allData) {
     city: tenant.city || '',
     state: tenant.state || '',
     zip: tenant.zip || '',
-    active: tenant.active === 'True' || tenant.active === true,
+    active: normalizeActiveFlag_(tenant.active, false),
     email_allowed: tenant.email_allowed === 'True' || tenant.email_allowed === true,
     sms_consent: tenant.sms_consent === 'True' || tenant.sms_consent === true,
     sms_opt_out: tenant.sms_opt_out === 'True' || tenant.sms_opt_out === true,
@@ -1539,6 +1600,11 @@ function buildLeaseRowFromColumns_(cols, data, leaseId) {
  * Canonical signature of the landlord-editable tenant fields. Consent and
  * opt-out flags are managed by dedicated authorization actions, and updated_at
  * is a write timestamp, so neither participates in change detection.
+ *
+ * Activation and email flags are compared through normalizeActiveFlag_ so a
+ * non-canonical stored value (for example 'TRUE', which the notification
+ * engine already treats as inactive) does not register as a semantic change
+ * and bump updated_at on an otherwise-unchanged save.
  */
 function tenantBusinessSignature_(row) {
   return [
@@ -1552,8 +1618,8 @@ function tenantBusinessSignature_(row) {
     String(row.city || '').trim(),
     String(row.state || '').trim(),
     String(row.zip || '').trim(),
-    normalizeConsentFlag_(row.active),
-    normalizeConsentFlag_(row.email_allowed),
+    normalizeActiveFlag_(row.active, false),
+    normalizeActiveFlag_(row.email_allowed, false),
     String(row.preferred_channel || '').trim(),
     normalizeOccupancy_(row.occupancy) || 'OCCUPIED',
   ].join('\u0001');
