@@ -2,7 +2,7 @@
 
 **Document type:** Read-only assessment + implementation plan (no code changes).
 **Supersedes:** conflicting product/backlog requirements in `docs/01-PRD.md` (Simplified MVP 1.2), `docs/02-ARCHITECTURE.md` and `docs/03-IMPLEMENTATION-PLAN.md` where they contradict this specification. Preserves all financial-integrity, notification-safety, consent, delivery-gate and production-readiness requirements.
-**Status:** Owner-reviewed on 2026-11-28. D1, D2 and D4 are resolved (recorded in §12); D3 and D5 remain open pending owner review (full options + recommendation in §12) but do **not** affect INC-09. **INC-09 (FR-01, FR-04, FR-08) is authorized.** INC-10/11/12/13 remain unauthorized. **No implementation, merge, deployment, trigger installation, provider call or live delivery is authorized by this document beyond INC-09.**
+**Status:** Owner-reviewed on 2026-11-28. D1–D5 are resolved (recorded in §12). D3 was **revised on 2026-11-28** to a single mandatory nonnegative Late Fee Amount, superseding the prior tri-state model. D5 was **approved on 2026-11-29** as a simple tenant-level pause with an optional resume date and reason, applying to both email and SMS. D4 (renewal fixture change) still requires independent review and separate authorization during INC-11. None of D3/D5 affect INC-09. **INC-09 (FR-01, FR-04, FR-08) is authorized.** INC-10/11/12/13 remain unauthorized. **No implementation, merge, deployment, trigger installation, provider call or live delivery is authorized by this document beyond INC-09.**
 
 ---
 
@@ -88,7 +88,7 @@ Classification legend (per §6 of the specification):
 
 **Required behavior**
 
-- Lease page exposes a single **Late Fee Amount ($)** field (fixed integer cents); zero allowed ("no late fee applies"); reject negative/invalid; per-lease independent; no policy management required on the lease page; no percentage fees in this release; recorded in the Ledger; included in late-payment notifications; preserve historical fees and existing financial safeguards (authorization, no auto-post).
+- Lease page exposes a single **Late Fee Amount ($)** field (mandatory, nonnegative integer cents); zero means "no late fee applies"; a positive value is the configured fixed fee; empty and negative are rejected; per-lease independent; no policy management required on the lease page; no percentage fees; recorded in the Ledger; included in late-payment notifications; preserve historical fees and existing financial safeguards (authorization, no auto-post); no legacy-policy fallback.
 
 **Gap**
 
@@ -100,17 +100,17 @@ Classification legend (per §6 of the specification):
 
 **Proposed minimal changes**
 
-1. Add `late_fee_cents` to `TAB_SCHEMAS_.Leases` (non-negative integer cents; empty/`0` = no applicable fee), while retaining `late_fee_policy_id` for backward compatibility with the existing engine (a lease that still links a policy keeps the current behavior). **Proposed.**
+1. Add `late_fee_cents` to `TAB_SCHEMAS_.Leases` (mandatory, non-negative integer cents; `0` = no applicable fee; default `0`). Do **not** fall back to `late_fee_policy_id` for new notifications. **Proposed (per revised D3).**
 2. Extend `validateLeaseData_` (`src/services/Validation.gs:227-306`) to validate `late_fee_cents` (non-negative integer, `<= LEDGER_MAX_AMOUNT_CENTS_`).
-3. Replace the lease-form "Late Fee Policy" selector with the single **Late Fee Amount ($)** input (`src/ui/Index.html` lease form); keep the advanced policy editor in Settings for internal/legacy use but hide percentage fees from the landlord path.
-4. Extend `overdueFeeForLease_` so that a set `late_fee_cents` (including `0`) is authoritative for the lease (zero → authorized, rent-only notice; no fee re-invention), falling back to the policy path only when the lease has no explicit amount.
+3. Replace the lease-form "Late Fee Policy" selector with the single **Late Fee Amount ($)** input (`src/ui/Index.html` lease form); remove the landlord-facing Add Policy / Select Policy complexity and percentage configuration.
+4. Extend `overdueFeeForLease_` so that `late_fee_cents` is the single authoritative per-lease amount (zero → no fee, rent-only notice; no fee re-invention); do **not** fall back to a legacy policy for new notifications.
 5. Record `late_fee_cents` changes in the Ledger as a plain-language "Late fee" previous→new value (see FR-05).
 
-**Dependencies / risks** — zero-amount semantics must be unambiguous ("authorized $0" vs "no policy"); keep `FEE_AUTO_POST_ENABLED` false; do not affect other leases (per-lease column is inherently isolated); historical `FeePolicies` and posted `LATE_FEE` charges remain unchanged.
+**Dependencies / risks** — the field is mandatory (no empty/unset state); keep `FEE_AUTO_POST_ENABLED` false; do not affect other leases (per-lease column is inherently isolated); historical `FeePolicies` and posted `LATE_FEE` charges remain unchanged; landlord verification of per-lease amounts is a production-activation prerequisite.
 
 **Acceptance criteria** — per FR-02 (direct entry; no policy management; per-lease independence; zero supported; no cross-lease bleed; historical records unchanged; correct fee in late-payment notices; changes visible in the Ledger).
 
-**Tests** — Node: fixed/zero/negative/over-max validation; per-lease independence; send-time fee resolution prefers explicit amount; zero → rent-only; historical fee preserved; policy fallback unchanged.
+**Tests** — Node: existing leases initialize to zero; new leases default to zero; zero and positive fixed amounts accepted; negative and empty rejected; no legacy-policy fallback; per-lease independence; zero introduces no fee and sends rent-only; correct applicable fee in late-payment notices; historical fees intact and not double-counted; financial authorization safeguards effective; late-fee changes appear in the Ledger; no automatic charges posted.
 
 ---
 
@@ -361,11 +361,11 @@ No deletion of existing columns or financial history. `SCHEMA_VERSION_` (`Schema
 **Migration strategy:**
 
 1. Back up the workbook (`createBackup`, `Backup.gs`).
-2. Add new columns to `Properties`/`Leases` via a versioned migration step; existing rows get safe defaults (`Properties.unit=''`, `active='True'`, `updated_at=''`; `Leases.tenant_rent_cents` and `late_fee_cents` default empty → "unknown"/"no explicit fee").
+2. Add new columns to `Properties`/`Leases` via a versioned migration step; existing rows get safe defaults (`Properties.unit=''`, `active='True'`, `updated_at=''`; `Leases.tenant_rent_cents` default empty → "unknown"; `Leases.late_fee_cents` default `0` = no late fee applies).
 3. **Do not** assume existing `rent_cents` implies a verified Tenant Rent for subsidized tenants. Landlord verifies `tenant_rent_cents` per lease before notifications use it; unverified rows are surfaced (FR-03).
 4. Import/export (`Import.gs`, `Backup.gs`) updated for the new columns; `test-data` fixtures and `fixture-integrity.json` updated only with separate review.
 
-**Backward compatibility:** existing policy-based fees (`late_fee_policy_id`) continue to work; the new `late_fee_cents` is authoritative only when set.
+**Backward compatibility:** the new `late_fee_cents` is the single authoritative per-lease amount; legacy policy amounts are not auto-migrated into it, and no legacy-policy fallback is used for new notifications. Historical `FeePolicies` rows and posted `LATE_FEE` charges are preserved unchanged.
 
 ---
 
@@ -444,7 +444,7 @@ Renumbered into the existing backlog as **INC-09 through INC-13**, superseding t
 - **Review:** `financial-integrity-reviewer` not required (no ledger arithmetic); standard owner review.
 
 ### INC-10 — Financial and notification calculations (FR-02, FR-03)
-- Per-lease Late Fee Amount (fixed, zero allowed).
+- Per-lease Late Fee Amount (single mandatory nonnegative amount; `0` = no fee; no legacy-policy fallback).
 - Tenant Rent / Total Rent (schema, validation, migration, import/export, dashboard totals).
 - Upcoming = Tenant Rent; zero-tenant-rent suppression; subsidized wording/guards; late-payment semantics per owner decision D1; Ledger capture.
 - **Rollback:** additive columns; financial history untouched; notification amount reverts to prior source.
@@ -477,9 +477,9 @@ Renumbered into the existing backlog as **INC-09 through INC-13**, superseding t
 |---|---|---|---|
 | D1 | Late-payment amount source | FR-03 (INC-10) | **Resolved** — approved |
 | D2 | Rent data ownership / UX | FR-03 (INC-10) | **Resolved** — approved with clarification |
-| D3 | Zero Late Fee Amount semantics | FR-02 (INC-10) | **Open** — owner review required |
+| D3 | Late Fee Amount model (single mandatory amount) | FR-02 (INC-10) | **Resolved** — approved (revised 2026-11-28) |
 | D4 | Renewal oracle / fixture regeneration | FR-06 (INC-11) | **Resolved in principle** — separate review at INC-11 |
-| D5 | Tenant-reminder pause model | §5.1 (INC-13) | **Open** — owner review required |
+| D5 | Tenant-reminder pause model | §5.1 (INC-13) | **Resolved** — approved 2026-11-29 |
 
 ### D1 — Late-payment amount source — **Resolved (approved)**
 
@@ -504,41 +504,69 @@ Rent amounts may continue to reside on the Lease record as the authoritative sou
 
 Distinguish internal data ownership from the landlord-facing workflow.
 
-### D3 — Zero Late Fee Amount semantics — **Open (owner review required)**
+### D3 — Simplified Late Fee Amount — **Resolved (approved, revised 2026-11-28)**
 
-**Exact decision.** How the new per-lease **Late Fee Amount ($)** field (FR-02) distinguishes an empty value from an explicit `$0`, and whether `$0` suppresses late fees.
+A single, mandatory, nonnegative monetary **Late Fee Amount** is associated with each lease. This supersedes the prior tri-state model (empty = fall back to legacy policy; `0` = explicit suppression; `> 0` = fixed), which is withdrawn as unnecessary complexity.
 
-**Available options.**
+**Business rules**
 
-- **(a) Tri-state (recommended):** empty = unset → fall back to the legacy `late_fee_policy_id` path; `0` = explicitly "no late fee applies" → suppress fee and send a rent-only notice; `> 0` = fixed authoritative fee. Preserves backward compatibility with the existing policy engine.
-- **(b) Binary:** empty and `0` both mean "no late fee applies", always suppressing any legacy policy. Simpler, but silently changes behavior for leases that still link a legacy policy and cannot distinguish "unset" from "explicitly none".
-- **(c) Reject zero:** keep the current policy-only behavior. Violates FR-02's explicit "zero allowed" requirement; not viable.
+- Zero means no new late fee applies.
+- A positive amount is the configured fixed late fee.
+- Empty values are not supported; negative values are not permitted.
+- Percentage-based late fees are not supported in the production workflow.
+- Do not fall back to a legacy fee policy to determine the late fee for new notifications.
 
-**Recommendation.** (a). It satisfies FR-02 ("zero allowed"), keeps `FEE_AUTO_POST_ENABLED` false, and makes "authorized $0" unambiguous while preserving the legacy engine for leases that have not been explicitly set. The migration default for existing leases is **empty** (not `0`), so policy-linked leases keep current behavior until the landlord sets an amount.
+**Default and migration**
 
-**Implications.** `overdueFeeForLease_` resolution becomes "explicit `late_fee_cents` (including `0`) is authoritative; only empty falls back to the policy path". Zero must never be read as "unset". Tests must cover empty→policy fallback, `0`→rent-only, and `>0`→fixed. No auto-posting.
+- Initialize the new Late Fee Amount field to zero for existing leases.
+- Default to zero for new leases.
+- No empty/unset state; no tri-state semantics.
+- Do not automatically migrate legacy policy amounts into the new field.
+- Preserve existing historical financial and audit records.
+- Landlord verification of lease late-fee amounts is a production-activation prerequisite.
+
+**User interface (Leases page)**
+
+- A simple editable **Late Fee Amount ($)** field, default `$0.00`, with the instruction "Enter 0 if no late fee applies."
+- Remove the landlord-facing Add Policy / Select Policy complexity.
+- Do not expose legacy-policy fallback or percentage configuration.
+
+**Notification calculations** — unchanged formulas; the "applicable outstanding late fee" is the configured per-lease Late Fee Amount, subject to fee eligibility and authorization safeguards:
+
+- Upcoming Payment Reminder Amount = Tenant Rent.
+- Unpaid Rent = `max(0, Total Rent − Total Payments Received)`.
+- Late-Payment Notification Amount = Unpaid Rent + Applicable Outstanding Late Fee.
+- Verified Outstanding Rent path = Verified Outstanding Rent + Applicable Outstanding Late Fee.
+
+Do not double-count previously assessed fees; do not erase legitimately incurred historical fees when the currently configured amount becomes zero. Keep `FEE_AUTO_POST_ENABLED=false`; no automatic financial charge posting.
+
+**Internal architecture** — during INC-10, review whether the existing fee-policy infrastructure remains necessary for the simplified production workflow, and recommend the smallest reliable implementation that (a) uses one authoritative per-lease late-fee amount, (b) avoids competing late-fee calculation mechanisms, (c) preserves historical financial records, and (d) preserves existing financial authorization and eligibility safeguards. Do not retain legacy complexity solely for synthetic development-data backward compatibility, and do not destructively remove existing financial infrastructure without an impact assessment and separate approval.
+
+**Ledger integration** — every actual change to a lease's Late Fee Amount is recorded in the Ledger with lease identifier, associated tenant, previous amount, new amount, timestamp, actor and operation description. Unchanged saves must not generate misleading modification events. The initial schema migration is documented separately, and system-initialized defaults are not misrepresented as landlord-entered values.
+
+**Testing (INC-10)** — see §2 FR-02 for the minimum verification set (zero default; new-lease default; zero/positive accepted; negative/empty rejected; no legacy fallback; per-lease isolation; correct fee in late-payment notices; zero introduces no fee; historical fees intact; no double-count; authorization safeguards effective; Ledger capture; no auto-posting).
 
 ### D4 — Renewal oracle and fixture changes — **Resolved in principle (INC-11)**
 
 Changing the lease-expiration reminder from two to three calendar months legitimately changes expected notification dates. Requirements: independently derive the expected three-month reminder dates; cover month-end and leap-year behavior; produce an exact comparison of old vs proposed expected notifications and runs; demonstrate unrelated upcoming-rent and late-payment notifications remain unaffected; preserve the original fixture baseline in Git history; obtain independent review of the expected results; do not regenerate expected results solely from the implementation under test; do not weaken fixture integrity checks; obtain explicit approval before applying the fixture baseline replacement. **This is not authorization to modify fixtures during INC-09.**
 
-### D5 — Tenant-reminder pause model — **Open (owner review required)**
+### D5 — Tenant-reminder pause model — **Resolved (approved 2026-11-29)**
 
-**Exact decision.** The pause/resume model for per-tenant reminder suppression (§5.1 blocker), and the disposition of the README's `T-007`/`T-016` preferences.
+**Decision.** A simple tenant-level reminder pause with an optional resume date and reason, applying to both email and SMS. This supersedes the earlier open options and adopts option (a).
 
-**Available options.**
+**Business rules**
 
-- **(a) Per-tenant pause flag + optional resume date + reason (recommended):** add `Tenants.reminders_paused` (boolean), `reminders_paused_reason` (text), optionally `reminders_paused_until` (date). Pause is indefinite by default; an optional "until" date auto-resumes eligibility. Reason is required for audit (`TENANT_REMINDERS_PAUSED`/`RESUMED`). Suppresses all channels (email + SMS) at eligibility and dispatch time.
-- **(b) Channel-specific pause (email vs SMS separately):** more granular but more complex; the owner operates one tenant-level workflow, and `T-007`/`T-016` are tenant-level, not channel-level.
-- **(c) Lease-level pause:** inconsistent with the rest of the model (pauses are tenant preferences, not lease attributes).
+- Pause is tenant-scoped and suppresses all channels (email and SMS).
+- The pause reason is required; the resume date is optional.
+- Pause is indefinite by default; an optional resume date auto-resumes eligibility once the date is reached.
+- Pause/resume are audited with the actor, reason and affected tenant.
+- Pause is enforced at eligibility time and revalidated at dispatch time, so a tenant paused after a preview is not sent. No auto-post and no delivery activation.
 
-**Recommendation.** (a). Tenant-scoped, all-channel, optional auto-resume, required reason. Maps cleanly to `T-007`; `T-016` is folded into the same tenant-level model rather than a separate mechanism.
-
-**Implications.** A shared pause guard in the eligibility path (upcoming/overdue/renewal) suppresses paused tenants for both channels with a new suppression reason (e.g. `TENANT_REMINDERS_PAUSED`); dispatch-time revalidation re-checks the pause so a tenant paused after preview is not sent; pause/resume are audited. No auto-post, no delivery activation.
+**Implications.** Add `Tenants.reminders_paused` (boolean), `reminders_paused_reason` (text) and `reminders_paused_until` (date) during INC-13; add a shared pause guard in the eligibility path with a new suppression reason (e.g. `TENANT_REMINDERS_PAUSED`). The README's `T-007`/`T-016` preferences fold into this single tenant-level mechanism.
 
 ### INC-09 authorization consequence
 
-D3 (FR-02/INC-10) and D5 (§5.1/INC-13) do not affect INC-09's scope, schema, security, data integrity or acceptance criteria. INC-09 (FR-01, FR-04, FR-08) may proceed under the repository's engineering and review procedures.
+D3 (FR-02/INC-10) and D5 (§5.1/INC-13) do not affect INC-09's scope, schema, security, data integrity or acceptance criteria. With D1–D5 now resolved, INC-09 (FR-01, FR-04, FR-08) proceeds under the repository's engineering and review procedures.
 
 ---
 
@@ -547,7 +575,7 @@ D3 (FR-02/INC-10) and D5 (§5.1/INC-13) do not affect INC-09's scope, schema, se
 | Req | Existing implementation | Gap | Proposed change | Primary files | Increment | Status |
 |---|---|---|---|---|---|---|
 | FR-01 | `Properties` schema + `listProperties_` + tenant linkage | No create/edit/deactivate; no unit/active/updated_at; no property duplicate guard; no audit | Add property CRUD, unit/active/updated_at, duplicate guard, Ledger capture | `Schema.gs`, `TenantLease.gs`, `Code.gs`, `Index.html` | INC-09 | Open |
-| FR-02 | Policy-based fees (`saveFeePolicy_`, `late_fee_policy_id`) | No per-lease fixed amount; zero rejected; policy complexity on lease page | Add `late_fee_cents`; replace selector with `Late Fee Amount`; extend `overdueFeeForLease_` | `Schema.gs`, `LateFee.gs`, `OutstandingRent.gs`, `Validation.gs`, `Index.html` | INC-10 | Open |
+| FR-02 | Policy-based fees (`saveFeePolicy_`, `late_fee_policy_id`) | No per-lease fixed amount; zero rejected; policy complexity on lease page | Add mandatory nonnegative `late_fee_cents` (default 0); replace selector with `Late Fee Amount`; `late_fee_cents` authoritative, no legacy-policy fallback | `Schema.gs`, `LateFee.gs`, `OutstandingRent.gs`, `Validation.gs`, `Index.html` | INC-10 | Open |
 | FR-03 | Single `rent_cents`; snapshot overdue; upcoming uses full rent | No tenant/total split; no zero-tenant suppression; no Total-Rent−payments path; no subsidized guards | Add `tenant_rent_cents` (retain `rent_cents`=Total); upcoming=tenant rent; late-payment semantics + guards | `Schema.gs`, `Validation.gs`, `Eligibility.gs`, `Templates.gs`, `Import.gs` | INC-10 | Open |
 | FR-04 | Independent `updated_at` columns | Always bumped (no change detection); not displayed/sortable | Change detection; display + sort | `TenantLease.gs`, `Index.html` | INC-09 | Open |
 | FR-05 | `AuditLog` + `getAuditLog` | No Ledger tab; missing property/pause ops; no plain-language/filter/export | Ledger tab + `listLedgerEntries_` + capture for new ops | `Schema.gs`, `TenantLease.gs`, `Code.gs`, `Index.html` | INC-12 (+capture in 09/10/11) | Open |
@@ -594,6 +622,6 @@ D3 (FR-02/INC-10) and D5 (§5.1/INC-13) do not affect INC-09's scope, schema, se
 
 **Financial and notification risks.** Tenant/Total Rent migration must not assume existing rent implies a verified tenant portion; the overdue formula must not invent payments or double-count fees; subsidized balances must not be misrepresented as personal debt; the three-month renewal change must not retroactively or repeatedly send.
 
-**Decisions requiring owner approval.** D1 (late-payment formula scope), D2 (rent lives on lease), D3 (zero-fee semantics), D4 (fixture/oracle regeneration), D5 (pause model + `T-007`/`T-016`).
+**Decisions requiring owner approval.** D1 (late-payment formula scope — resolved), D2 (rent lives on lease — resolved), D3 (simplified Late Fee Amount — resolved, revised 2026-11-28), D4 (fixture/oracle regeneration — resolved in principle, separate review at INC-11), D5 (tenant-level pause — resolved 2026-11-29).
 
-**Recommended next action.** D1, D2 and D4 are resolved; D3 and D5 remain open (recorded in §12) but do not affect INC-09. **INC-09 (FR-01, FR-04, FR-08) is authorized** and is the first implementation increment. INC-10 (FR-02/03), INC-11 (FR-06), INC-12 (FR-05/07) and INC-13 (§5.1–5.8) remain unauthorized until separately approved. No live delivery, deployment, trigger installation, scope addition or fee auto-posting is authorized.
+**Recommended next action.** D1, D2, D3, D4 and D5 are resolved. **INC-09 (FR-01, FR-04, FR-08) is authorized** and is the first implementation increment. INC-10 (FR-02/03), INC-11 (FR-06), INC-12 (FR-05/07) and INC-13 (§5.1–5.8) remain unauthorized until separately approved. No live delivery, deployment, trigger installation, scope addition or fee auto-posting is authorized.
