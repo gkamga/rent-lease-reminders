@@ -2,7 +2,7 @@
 
 **Document type:** Read-only assessment + implementation plan (no code changes).
 **Supersedes:** conflicting product/backlog requirements in `docs/01-PRD.md` (Simplified MVP 1.2), `docs/02-ARCHITECTURE.md` and `docs/03-IMPLEMENTATION-PLAN.md` where they contradict this specification. Preserves all financial-integrity, notification-safety, consent, delivery-gate and production-readiness requirements.
-**Status:** Owner-reviewed on 2026-11-28. D1–D5 are resolved (recorded in §12). D3 was **revised on 2026-11-28** to a single mandatory nonnegative Late Fee Amount, superseding the prior tri-state model. D5 was **approved on 2026-11-29** as a simple tenant-level pause with an optional resume date and reason, applying to both email and SMS. D4 (renewal fixture change) still requires independent review and separate authorization during INC-11. None of D3/D5 affect INC-09. **INC-09 (FR-01, FR-04, FR-08) is authorized.** INC-10/11/12/13 remain unauthorized. **No implementation, merge, deployment, trigger installation, provider call or live delivery is authorized by this document beyond INC-09.**
+**Status:** Owner-reviewed on 2026-11-28. D1–D5 are resolved (recorded in §12). D3 was **revised on 2026-11-28** to a single mandatory nonnegative Late Fee Amount, superseding the prior tri-state model. D5 was **approved on 2026-11-29** as a simple tenant-level pause with an optional resume date and reason, applying to both email and SMS. D4 (renewal fixture change) still requires independent review and separate authorization during INC-11. None of D3/D5 affect INC-09. **INC-09 (FR-01, FR-04, FR-08) is implemented and merged** (PR #27, merge `187775f`); owner manual acceptance remains pending, so INC-09 is not yet marked fully accepted. INC-10/11/12/13 remain unauthorized. **No implementation, merge, deployment, trigger installation, provider call or live delivery is authorized by this document for INC-10–INC-13.**
 
 ---
 
@@ -21,6 +21,8 @@
 Verified repo facts are cited by `file:line`. Proposed design decisions are marked **Proposed**.
 
 > **Repository-status correction (2026-11-28).** The baseline table above originally stated the working tree was "clean (git status reports nothing to commit)". That was imprecise: the plan document itself was created as a new, untracked file, so `git status` in fact reported `?? docs/PRE-PRODUCTION-ENHANCEMENTS-PLAN.md` (untracked, not ignored, inside the working tree) with no modifications to any tracked file. No tracked file was changed. This correction stands; the document is now tracked and committed with the INC-09 work.
+
+> **Post-merge status (2026-11-30).** The INC-09 manual-acceptance correction merged as PR #27 (`187775f`). Local `main` is synchronized with `origin/main` and the working tree is clean. `npm run check` passes on `main`: 762 Node + 15 Python tests, `validate:data` PASS, and the security scan PASS (153 files, protected fixtures unchanged). Manual acceptance remains pending with the owner; INC-09 is not yet marked fully accepted.
 
 ---
 
@@ -245,7 +247,7 @@ Classification legend (per §6 of the specification):
 **Proposed minimal changes**
 
 1. Set `RENEWAL_LEAD_MONTHS_ = 3`.
-2. Change dashboard lease-expiry metric to **three calendar months** (replace the 60/90-day window with a 3-month window and update copy to "within three calendar months").
+2. Change the dashboard lease-expiry metric **and** the leases-expiring attention items to the same **three-calendar-month** calculation (replace the 60/90-day and two-month windows with a 3-month window and update copy to "within three calendar months"). The overview metric and the attention queue must agree.
 3. Update UI copy and templates/docs (`src/ui/Index.html:709`, `:1576`, PRD, README, readiness checklist).
 4. **Regenerate/repin the notification oracle** (`ExpectedNotifications.csv`, `ExpectedRuns.csv`, `fixture-integrity.json`) for the three-month schedule — this is a **baseline fixture change that requires separate owner review** per `test-data/README.md` and `CLAUDE.md` (never refresh hashes to conceal a failure).
 5. **Transition mechanism:** identify leases whose new 3-month reminder date falls on/before the migration date but after the old 2-month date; surface them for owner review; never auto-send retroactively; never resend a `LEASE_RENEWAL` already recorded (the existing `classifyEventKeySendLog_`/`priorRenewalDelivery_` idempotency already prevents duplicates by event key, which encodes the lease end date).
@@ -444,6 +446,18 @@ Renumbered into the existing backlog as **INC-09 through INC-13**, superseding t
 - **Review:** `financial-integrity-reviewer` not required (no ledger arithmetic); standard owner review.
 
 ### INC-10 — Financial and notification calculations (FR-02, FR-03)
+
+Preserved owner-approved requirements (do not narrow or replace these during implementation):
+
+- **Tenant Rent and Total Rent** replace the existing Rent column on the Tenants page. Both amounts remain enterable through the existing tenant management workflow (tenant add/edit; no forced navigation to another page). No Government Rent column and no separate rent-management page.
+- **One fixed Late Fee Amount per lease.** Existing and new leases default to zero. No tri-state model and no legacy-policy fallback for new reminders.
+- **Upcoming payment reminders use Tenant Rent.**
+- **Late-payment notifications use `max(0, Total Rent − Total Payments Received) + applicable outstanding Late Fee`.** Preserve the landlord-entered outstanding rent as the primary operational source (Verified Outstanding Rent + applicable fee), and require reconciliation rather than silently choosing an amount when the two conflict.
+- **Prevent duplicate fees and misleading tenant payment demands** (zero Tenant Rent suppresses a payment demand; no double-counting of assessed fees; no government shortfall presented as personal tenant debt).
+- **Capture relevant business changes in `AuditLog`** (rent and late-fee changes with previous/new values).
+
+Implementation scope:
+
 - Per-lease Late Fee Amount (single mandatory nonnegative amount; `0` = no fee; no legacy-policy fallback).
 - Tenant Rent / Total Rent (schema, validation, migration, import/export, dashboard totals).
 - Upcoming = Tenant Rent; zero-tenant-rent suppression; subsidized wording/guards; late-payment semantics per owner decision D1; Ledger capture.
@@ -451,20 +465,26 @@ Renumbered into the existing backlog as **INC-09 through INC-13**, superseding t
 - **Review:** **`financial-integrity-reviewer` required** (ledger-adjacent amount sources, fee eligibility, notification amounts).
 
 ### INC-11 — Lease expiration timing (FR-06)
-- Three-month lead time; dashboard three-month window; transition/recovery; docs/tests.
-- **Regression oracle regeneration** (baseline fixture review gate).
+- Change lease-expiration notifications to **three calendar months** before expiration.
+- Dashboard metrics **and** attention items use the same three-calendar-month calculation (no mixed 60/90-day or two-month windows).
+- Transition/recovery for leases already inside the new window; docs/tests.
+- **Regression oracle regeneration** (baseline fixture review gate); preserve the approved **independent fixture review** requirement (D4).
 - **Rollback:** single constant revert + fixture re-pin.
 - **Review:** standard owner review; fixture change reviewed separately.
 
 ### INC-12 — Operational visibility (FR-05, FR-07)
-- Dedicated Ledger tab (read-only, search/filter/sort/export, plain-language rendering).
-- Dedicated Notifications reporting tab (report RPC, summary counts, filters, CSV export).
+- Dedicated **Ledger** and **Notifications** tabs are mandatory. The Settings "Recent activity" panel is not a substitute for the Ledger.
+- Ledger tab (read-only, search/filter/sort/export, plain-language rendering) and Notifications reporting tab (report RPC, summary counts, filters, CSV export).
+- Preserve complete operational audit coverage for properties, tenants, leases, outstanding rent, rent changes, late-fee changes and reminder pauses.
+- Address the known business-write/audit-write consistency limitation with the smallest reliable solution: business rows and their audit rows are separate spreadsheet writes under the same script lock, so an unexpected failure between the two can leave a mutation without its audit row. Do not introduce new infrastructure or a competing audit system.
+- Do not fabricate missing historical audit records.
 - **Rollback:** new tabs/RPCs only; no data-model change.
-- **Review:** standard owner review; privacy/redaction review for exports.
+- **Review:** standard owner review; privacy/redaction review for exports and audit coverage.
 
 ### INC-13 — Production hardening (§5.1–5.8)
 - Tenant reminder pauses/resume (+ Ledger capture).
-- Production scheduler installation/removal; missed-run recovery procedure; env isolation verification; email/SMS pilot acceptance; real-data migration; rollback/recovery rehearsal.
+- Scheduler safety; production scheduler installation/removal; missed-run recovery procedure; env isolation verification; targeted security work; email/SMS pilot acceptance; real-data migration; rollback/recovery rehearsal.
+- Track the pre-existing `createBackup` audit-persistence defect for correction during backup and recovery validation: `createBackup` builds a `BACKUP_CREATED` entry via `recordBackupInAuditLog_` but discards the return value and never appends it (the actor is also not resolved to the owner email). Do not fabricate the missing historical rows.
 - **Review:** full owner authorization (any live delivery/trigger/deployment is separately authorized, never inferred).
 
 > The specification's grouping (A–E) is adopted with one ordering note: the audit-capture work of FR-05 is pulled forward into INC-09/10/11 rather than deferred to the Ledger-UI increment.

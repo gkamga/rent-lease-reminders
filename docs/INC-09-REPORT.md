@@ -1,6 +1,6 @@
 # INC-09 Report — Core usability (FR-01, FR-04, FR-08)
 
-**Status:** Implemented and merged (PR #26, merge `6829868`). A narrowly scoped manual-acceptance correction is recorded in §18 on branch `inc-09-manual-acceptance`; it is not merged in this task. No live delivery, deployment, trigger installation, scope addition or fee auto-posting occurred.
+**Status:** Implemented and merged (PR #26, merge `6829868`). The narrowly scoped manual-acceptance correction is recorded in §18 and merged as PR #27 (merge `187775f`); owner manual acceptance remains pending, so INC-09 is not yet marked fully accepted. No live delivery, deployment, trigger installation, scope addition or fee auto-posting occurred.
 
 **Authorization:** Conditional owner authorization recorded in `docs/PRE-PRODUCTION-ENHANCEMENTS-PLAN.md` §12 (owner review, 2026-11-28). All decisions D1–D5 are now resolved; none of the future-increment decisions (D3/INC-10, D5/INC-13) affect INC-09 scope, schema, security, data integrity or acceptance criteria. Final remediation (six review findings) authorized 2026-11-29.
 
@@ -167,7 +167,7 @@ This section is the evidence for the narrowly scoped correction authorized after
 | Branch | `inc-09-manual-acceptance` |
 | Base | `main` @ `6829868` (PR #26 merged) |
 | Commit | `fdcd697` — dashboard simplification, audit regression coverage and docs |
-| Pull request | #27 — https://github.com/gkamga/rent-lease-reminders/pull/27 (not merged; owner authorization required) |
+| Pull request | #27 — https://github.com/gkamga/rent-lease-reminders/pull/27 (merged 2026-11-30, merge commit `187775f`) |
 | Authorized scope | Dashboard simplification; AuditLog initialization/persistence correction only if verified |
 | Not touched | Rent/late-fee calculations, lease reminder timing, fixtures, notification engine, OAuth scopes, deployment, triggers, email/SMS |
 
@@ -275,3 +275,17 @@ Non-blocking notes and dispositions:
 
 - **FR-05 remains mandatory in INC-12.** No Ledger tab, `listLedgerEntries_`, search/filter/sort/export, or plain-language Ledger rendering was implemented in this correction. The existing `AuditLog` is reused; no competing audit store was added.
 - No deployment, `clasp push`/`deploy`/`run`, production RPC, workbook or Script Property modification, trigger installation, OAuth scope change, live email/SMS send, or provider call occurred. Delivery remains `DISABLED` end-to-end. Local fake-runtime tests are not Google-hosted verification.
+
+### 18.10 Final manual acceptance checklist (owner confirmation pending)
+
+1. Six dashboard cards display business labels and values without technical captions.
+2. Outstanding balance freshness is communicated only once.
+3. Update balances action works.
+4. Missing balance information is not displayed as zero.
+5. Dashboard renders correctly on desktop and mobile.
+6. Settings → Recent activity displays audit records.
+7. The underlying DEV AuditLog captures actual property, tenant and lease changes.
+8. Unchanged saves produce no misleading modification events.
+9. Email and SMS delivery remain disabled.
+
+Previously completed INC-09 acceptance tests need not be repeated unless a regression is identified. INC-09 remains not fully accepted until the owner confirms this checklist.
