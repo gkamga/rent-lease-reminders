@@ -1380,6 +1380,10 @@
         currentLeaseId: null,
         detailTenant: null,
         editingTenantId: null,
+        // Property a tenant being edited is currently assigned to. It stays
+        // selectable even if deactivated so the historical assignment is not
+        // silently dropped; new assignments are limited to active properties.
+        editingTenantPropertyId: null,
         editingLeaseId: null,
         editingPropertyId: null,
         tenantUpdatedSort: 'none',
@@ -1880,13 +1884,18 @@
       }
 
       function populatePropertySelectors() {
-        // Tenant form selector
+        // Tenant form selector. Deactivated properties cannot receive a new
+        // tenant, but the property a tenant being edited already belongs to
+        // stays selectable so its historical assignment is preserved.
         var sel = document.getElementById('tf-property');
         sel.innerHTML = '<option value="">Select property…</option>';
         for (var i = 0; i < state.properties.length; i++) {
+          var p = state.properties[i];
+          if (!p.active && p.property_id !== state.editingTenantPropertyId) {continue;}
           var opt = document.createElement('option');
-          opt.value = state.properties[i].property_id;
-          opt.textContent = state.properties[i].property_label + (state.properties[i].city ? ' (' + state.properties[i].city + ')' : '');
+          opt.value = p.property_id;
+          opt.textContent = p.property_label + (p.city ? ' (' + p.city + ')' : '') +
+            (p.active ? '' : ' — inactive');
           sel.appendChild(opt);
         }
 
@@ -2190,6 +2199,7 @@
       // ============================================================
       function openTenantForm(tenantId) {
         state.editingTenantId = tenantId || null;
+        state.editingTenantPropertyId = null;
         document.getElementById('tenant-form-errors').textContent = '';
         document.getElementById('tenant-form-msg').innerHTML = '';
         document.getElementById('tenant-save-btn').disabled = false;
@@ -2200,6 +2210,10 @@
           serverCall('getTenant', [tenantId], {
             success: function (t) {
               if (!t) { alert('Tenant not found'); return; }
+              // Rebuild the selector so the tenant's current property (even if
+              // deactivated) is present, then select it below.
+              state.editingTenantPropertyId = t.property_id || null;
+              populatePropertySelectors();
               document.getElementById('tf-name').value = t.name || '';
               document.getElementById('tf-email').value = t.email || '';
               document.getElementById('tf-phone').value = t.phone_e164 || '';
@@ -2228,6 +2242,8 @@
           });
         } else {
           document.getElementById('tenant-modal-title').textContent = 'Add Tenant';
+          // A new tenant can only be assigned to an active property.
+          populatePropertySelectors();
           document.getElementById('tf-name').value = '';
           document.getElementById('tf-email').value = '';
           document.getElementById('tf-phone').value = '';
@@ -2811,9 +2827,15 @@
           var place = [p.city, p.state].filter(Boolean).join(', ');
           if (p.zip) {place = place ? place + ' ' + p.zip : p.zip;}
           if (place) {addressParts.push(place);}
+          // Actions are carried as data attributes and routed by a delegated
+          // listener, so no record value is interpolated into an executable
+          // inline handler string. Values are still HTML-escaped for the
+          // attribute context.
+          var editAttr = 'data-property-action="edit" data-property-id="' +
+            escapeHtml(p.property_id) + '"';
           var tr = document.createElement('tr');
           tr.innerHTML =
-            '<td class="clickable" onclick="openPropertyForm(\'' + escapeHtml(p.property_id) + '\')">' +
+            '<td class="clickable" ' + editAttr + '>' +
               escapeHtml(p.property_label) +
               '<br><small style="color:var(--text-muted)">' + escapeHtml(p.property_id) + '</small></td>' +
             '<td><small>' + escapeHtml(addressParts.join(' · ')) + '</small></td>' +
@@ -2823,9 +2845,10 @@
               ? '<span class="badge badge-active">Active</span>'
               : '<span class="badge badge-inactive">Inactive</span>') + '</td>' +
             '<td><small>' + escapeHtml(p.updated_at_display || '—') + '</small></td>' +
-            '<td><button class="btn btn-sm" onclick="openPropertyForm(\'' + escapeHtml(p.property_id) + '\')">Edit</button>' +
+            '<td><button class="btn btn-sm" ' + editAttr + '>Edit</button>' +
             (p.active
-              ? ' <button class="btn btn-sm btn-danger" onclick="deactivatePropertyAction(\'' + escapeHtml(p.property_id) + '\')">Deactivate</button>'
+              ? ' <button class="btn btn-sm btn-danger" data-property-action="deactivate" ' +
+                'data-property-id="' + escapeHtml(p.property_id) + '">Deactivate</button>'
               : '') +
             '</td>';
           tbody.appendChild(tr);
@@ -4348,6 +4371,23 @@
         if (e.target.classList.contains('modal-overlay')) {
           e.target.style.display = 'none';
         }
+      });
+
+      // Route property-table actions through data attributes. The record ID
+      // never becomes part of an executable string, so a value can never break
+      // out of an inline handler.
+      document.addEventListener('click', function (e) {
+        var node = e.target;
+        while (node && node !== document && !(node.getAttribute &&
+               node.getAttribute('data-property-action'))) {
+          node = node.parentNode;
+        }
+        if (!node || typeof node.getAttribute !== 'function') {return;}
+        var action = node.getAttribute('data-property-action');
+        if (!action) {return;}
+        var propertyId = node.getAttribute('data-property-id') || '';
+        if (action === 'edit') {openPropertyForm(propertyId);}
+        else if (action === 'deactivate') {deactivatePropertyAction(propertyId);}
       });
 
       var debounceTimers = {};

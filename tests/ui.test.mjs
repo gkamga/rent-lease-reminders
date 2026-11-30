@@ -1788,3 +1788,55 @@ test('INC-09: a period with no recorded balances is never a confirmed zero', () 
   assert.equal(kpis.includes('No outstanding balances have been recorded'), false,
     'the developer-oriented no-balances message is removed from the dashboard (FR-08)');
 });
+
+test('INC-09: the tenant property selector excludes deactivated properties but keeps the current one', () => {
+  const { context, document } = loadUi({
+    responses: {
+      listProperties: [
+        { property_id: 'PROP-AC-01', property_label: 'Active One', city: 'Macon', active: true },
+        { property_id: 'PROP-IN-01', property_label: 'Inactive One', city: 'Macon', active: false },
+      ],
+      getTenant: {
+        tenant_id: 'T-001', name: 'Alpha Tenant', property_id: 'PROP-IN-01',
+        email: '', phone_e164: '', unit: '', city: '', state: '', zip: '',
+        active: true, preferred_channel: '', occupancy: 'OCCUPIED', email_allowed: true,
+      },
+    },
+  });
+
+  // The add form offers only active properties.
+  let values = document.getElementById('tf-property').options.map(o => o.value);
+  assert.ok(values.includes('PROP-AC-01'));
+  assert.equal(values.includes('PROP-IN-01'), false);
+
+  // Editing a tenant assigned to a now-inactive property keeps it selectable so
+  // the historical assignment survives the edit.
+  context.openTenantForm('T-001');
+  values = document.getElementById('tf-property').options.map(o => o.value);
+  assert.ok(values.includes('PROP-IN-01'), 'current inactive assignment stays selectable');
+  assert.equal(document.getElementById('tf-property').value, 'PROP-IN-01');
+
+  // Reopening the add form removes the inactive property again.
+  context.openTenantForm();
+  values = document.getElementById('tf-property').options.map(o => o.value);
+  assert.equal(values.includes('PROP-IN-01'), false);
+});
+
+test('INC-09: property rows bind actions via data attributes, not inline handlers', () => {
+  const { context, document } = loadUi({
+    responses: {
+      listProperties: [{
+        property_id: 'PROP-WR-01', property_label: 'DEMO WR Property 01',
+        address_1: '1 Main St', unit: 'Apt 1', city: 'Warner Robins',
+        state: 'GA', zip: '31088', active: true,
+        updated_at_display: '11/20/2026, 12:00 PM',
+      }],
+    },
+  });
+  context.showPropertiesView('properties');
+  const row = document.getElementById('property-table-body').children[0];
+  assert.equal(/onclick=/.test(row.innerHTML), false, 'no executable inline handler');
+  assert.ok(row.innerHTML.includes('data-property-action="edit"'));
+  assert.ok(row.innerHTML.includes('data-property-id="PROP-WR-01"'));
+  assert.ok(row.innerHTML.includes('data-property-action="deactivate"'));
+});
