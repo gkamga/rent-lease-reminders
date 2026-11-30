@@ -2422,6 +2422,33 @@ test('saveProperty_ creates a property and audits PROPERTY_CREATED', () => {
   assert.ok(audit.after_redacted.includes('Demo Macon'));
 });
 
+test('a legacy workbook without AuditLog reads as empty and is initialized by the first mutation', () => {
+  const ss = new MockSpreadsheet('Legacy');
+  const { context } = createRuntime(ss);
+  populateSheet(context, ss, 'Properties', []);
+  assert.equal(ss.getSheetByName('AuditLog'), null, 'the fixture starts without AuditLog');
+
+  assert.equal(context.getAuditLog({}).length, 0,
+    'a missing optional tab is an empty history, not a read failure');
+
+  const result = context.saveProperty_({
+    property_label: 'Legacy Macon', address_1: '10 Peach St', unit: '',
+    city: 'Macon', state: 'GA', zip: '31201', active: true,
+  });
+  assert.equal(result.success, true);
+
+  assert.ok(ss.getSheetByName('AuditLog'), 'the first audited mutation creates the tab');
+  const rows = context.getRows_('AuditLog');
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].action, 'PROPERTY_CREATED');
+  assert.equal(rows[0].entity_id, result.property_id);
+  assert.ok(rows[0].audit_id);
+
+  const persisted = context.getAuditLog({});
+  assert.equal(persisted.length, 1);
+  assert.equal(persisted[0].action, 'PROPERTY_CREATED');
+});
+
 test('saveProperty_ updates a property and audits PROPERTY_UPDATED', () => {
   const ss = new MockSpreadsheet('Test');
   const { context } = createRuntime(ss);
@@ -2495,6 +2522,8 @@ test('deactivateProperty_ refuses while an active tenant references it', () => {
   assert.equal(result.success, false);
   assert.ok((result.errors || []).some(e => /active tenant/.test(e)));
   assert.equal(context.getProperty_('PROP-WR-01').active, true);
+  assert.equal(context.getRows_('AuditLog').length, 0,
+    'a refused mutation never appears as a successful audit event');
 });
 
 test('deactivateProperty_ is idempotent for an already-deactivated property', () => {
@@ -2804,6 +2833,8 @@ test('deactivateProperty_ blocks for a tenant whose active flag is a lowercase t
   assert.equal(result.success, false);
   assert.ok((result.errors || []).some(e => /active tenant/.test(e)));
   assert.equal(context.getProperty_('PROP-WR-01').active, true);
+  assert.equal(context.getRows_('AuditLog').length, 0,
+    'a refused mutation never appears as a successful audit event');
 });
 
 function setupTenantPropertyContext(propertyActive) {

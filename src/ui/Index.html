@@ -482,7 +482,7 @@
           <div class="card-header">
             <div>
               <h2>Dashboard</h2>
-              <div class="scope-note">Outstanding rent, late tenants, vacancy and upcoming lease renewals.</div>
+              <div class="scope-note">Outstanding rent, tenants with outstanding rent, vacancy and upcoming lease renewals.</div>
             </div>
           </div>
           <div class="search-bar">
@@ -499,7 +499,6 @@
 
             <div class="dashboard-section-head">
               <h3 class="section-title">Needs attention</h3>
-              <span id="dash-exception-count" class="dash-count"></span>
             </div>
             <div id="dash-exceptions"></div>
           </div>
@@ -1640,37 +1639,36 @@
         var late = parseInt(m.late_tenants, 10) || 0;
         var vacant = parseInt(m.vacant_units, 10) || 0;
         var expiring = parseInt(m.expiring_leases, 10) || 0;
+        var properties = parseInt(m.total_properties, 10) || 0;
+        var activeTenants = parseInt(m.active_tenants, 10) || 0;
         var status = data.outstanding_rent_status || {};
         var needsUpdate = status.needs_update === true;
         var noBalances = status.status === 'NO_BALANCES';
-        var statusCount = (parseInt(status.stale_count, 10) || 0) +
-          (parseInt(status.invalid_count, 10) || 0);
 
+        // Cards show a business label and its value only. Freshness or a
+        // missing balance is communicated once in the note below, never as a
+        // technical caption repeated on several cards. A period with no
+        // recorded balances shows a dash rather than a confirmed zero.
         var html = '';
-        html += dashboardTile('Total outstanding rent', formatDashboardMoney(total),
-          total > 0 ? 'alert' : 'good',
-          noBalances
-            ? 'No balances recorded for this period'
-            : (needsUpdate
-              ? 'Latest recorded; ' + statusCount + ' balance(s) need updating'
-              : 'Confirmed unpaid rent, excluding late fees'));
-        html += dashboardTile('Late tenants', String(late),
-          late > 0 ? 'alert' : 'good',
-          noBalances
-            ? 'No balances recorded this period'
-            : (needsUpdate
-              ? 'Positive recorded balances; some need updating'
-              : 'With a positive confirmed balance'));
+        html += dashboardTile('Total properties', String(properties));
+        html += dashboardTile('Active tenants', String(activeTenants));
+        html += dashboardTile('Total outstanding rent',
+          noBalances ? '—' : formatDashboardMoney(total),
+          noBalances ? '' : (total > 0 ? 'alert' : 'good'));
+        html += dashboardTile('Tenants with outstanding rent',
+          noBalances ? '—' : String(late),
+          noBalances ? '' : (late > 0 ? 'alert' : 'good'));
         html += dashboardTile('Vacant units', String(vacant),
-          vacant > 0 ? 'pending' : 'good', 'Marked vacant or with no current tenant');
-        html += dashboardTile('Leases expiring', String(expiring),
-          expiring > 0 ? 'pending' : 'good', 'Within two calendar months');
+          vacant > 0 ? 'pending' : 'good');
+        html += dashboardTile('Leases expiring within 2 months', String(expiring),
+          expiring > 0 ? 'pending' : 'good');
 
-        // Only a genuine needs-updating state warrants an action note. A period
-        // with no recorded balances is never presented as a confirmed zero, and
-        // its diagnostic message stays out of the landlord-facing dashboard (FR-08).
-        if (needsUpdate) {
-          var note = status.message || 'Outstanding balances need updating.';
+        // One concise, actionable freshness message. The Outstanding Rent page
+        // remains the place to correct stale or missing entries.
+        if (needsUpdate || noBalances) {
+          var note = status.message || (noBalances
+            ? 'No rent balances recorded for this period yet.'
+            : 'Outstanding rent needs updating.');
           html += '<div class="dashboard-note">' +
             '<span>' + escapeHtml(note) + '</span>' +
             '<button class="btn btn-sm" onclick="navigateDashboard(\'outstanding\', \'' +
@@ -1685,9 +1683,6 @@
         var target = document.getElementById('dash-exceptions');
         var attention = groupDashboardAttention(data.exceptions || []);
 
-        document.getElementById('dash-exception-count').textContent = attention.length > 0
-          ? attention.length + ' item(s) need attention'
-          : 'Nothing needs attention';
         if (attention.length === 0) {
           target.innerHTML = '<div class="success-msg">Nothing needs your attention right now.</div>';
           return;

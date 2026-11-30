@@ -1,6 +1,6 @@
 # INC-09 Report — Core usability (FR-01, FR-04, FR-08)
 
-**Status:** Implemented on branch `inc-09-core-usability`, not merged. No live delivery, deployment, trigger installation, scope addition or fee auto-posting occurred.
+**Status:** Implemented and merged (PR #26, merge `6829868`). A narrowly scoped manual-acceptance correction is recorded in §18 on branch `inc-09-manual-acceptance`; it is not merged in this task. No live delivery, deployment, trigger installation, scope addition or fee auto-posting occurred.
 
 **Authorization:** Conditional owner authorization recorded in `docs/PRE-PRODUCTION-ENHANCEMENTS-PLAN.md` §12 (owner review, 2026-11-28). All decisions D1–D5 are now resolved; none of the future-increment decisions (D3/INC-10, D5/INC-13) affect INC-09 scope, schema, security, data integrity or acceptance criteria. Final remediation (six review findings) authorized 2026-11-29.
 
@@ -153,3 +153,125 @@ No email/SMS send, provider call, deployment, trigger installation, `clasp push`
 ## 17. Recommended merge decision
 
 Independent review and the full local gate passed. Recommend owner review, then merge via pull request. INC-10/11/12/13 remain unauthorized until separately approved. Do not merge, deploy, or install triggers without explicit owner approval.
+
+---
+
+## 18. Manual-acceptance correction (2026-11-29)
+
+This section is the evidence for the narrowly scoped correction authorized after DEV manual acceptance. It supersedes the tile layout and the balance-warning wording described in §8; the earlier sections remain the historical record of the original INC-09 delivery.
+
+### 18.1 Branch and scope
+
+| Item | Value |
+|---|---|
+| Branch | `inc-09-manual-acceptance` |
+| Base | `main` @ `6829868` (PR #26 merged) |
+| Commit | `fdcd697` — dashboard simplification, audit regression coverage and docs |
+| Pull request | #27 — https://github.com/gkamga/rent-lease-reminders/pull/27 (not merged; owner authorization required) |
+| Authorized scope | Dashboard simplification; AuditLog initialization/persistence correction only if verified |
+| Not touched | Rent/late-fee calculations, lease reminder timing, fixtures, notification engine, OAuth scopes, deployment, triggers, email/SMS |
+
+### 18.2 Dashboard corrections (FR-08)
+
+- **Metric cards now show a business label and value only.** Removed the technical or dynamic captions "Latest recorded; N balance(s) need updating", "Positive recorded balances; some need updating", "Marked vacant or with no current tenant", "Within two calendar months", and "Confirmed unpaid rent, excluding late fees". The server no longer emits the `stale balance`/`invalid balance` diagnostic sentence.
+- **Terminology.** "Late tenants" is now "Tenants with outstanding rent". The calculation (`late_tenants` from the latest positive outstanding-rent snapshots) is unchanged.
+- **One freshness message.** A stale or invalid snapshot now produces one note: `N rent balance(s) need(s) updating for <Month Year>. The total above is not confirmed as current.` The existing **Update balances** action remains. A period with no recorded balances reads `No rent balances recorded for <Month Year> yet.` and shows `—` for the outstanding total and tenant count instead of `$0.00`/`0`, so missing data is never presented as a confirmed zero.
+- **No repeated warning.** The freshness warning appears only in the single note, not on two metric cards. The non-actionable `N item(s) need attention` counter is removed; the actionable exception list and its navigation remain.
+- **Added metrics without new financial work.** `Total properties` is the count of property records already read by the dashboard; `Active tenants` counts `Tenants` rows whose `active` flag is true (`normalizeActiveFlag_`). No schema change, query, or financial calculation was added. Total/Tenant Rent metrics remain INC-10.
+- **Lease labels are accurate.** The tile label is `Leases expiring within 2 months` and is backed by `countExpiringLeasesWithinMonths_(..., 2)` (calendar months). The separate attention item keeps `expiring within 60 days` because `buildDashboardExpiringLeases_` uses a fixed day window. The INC-11 three-month change is not implemented.
+
+### 18.3 Before-and-after UI evidence (synthetic, local fake runtime)
+
+| Area | Before | After |
+|---|---|---|
+| Tile labels | Total outstanding rent · Late tenants · Vacant units · Leases expiring | Total properties · Active tenants · Total outstanding rent · Tenants with outstanding rent · Vacant units · Leases expiring within 2 months |
+| Outstanding tile caption | "Confirmed unpaid rent, excluding late fees" / "Latest recorded; N balance(s) need updating" | none |
+| Late tile caption | "With a positive confirmed balance" / "Positive recorded balances; some need updating" | none |
+| Vacancy caption | "Marked vacant or with no current tenant" | none |
+| Stale note | "Balances for 2026-12 need updating: 1 stale balance. Those amounts are not confirmed as current." | "1 rent balance needs updating for December 2026. The total above is not confirmed as current." |
+| No balances | `$0.00` + "No balances recorded for this period" | `—` + "No rent balances recorded for December 2026 yet." |
+| Section counter | "1 item(s) need attention" | removed |
+
+Evidence is the rendered DOM assertions in `tests/ui.test.mjs` (`INC-05` and `INC-09` dashboard tests). No DEV deployment was performed, so no cloud screenshot is claimed.
+
+### 18.4 AuditLog investigation
+
+**Verdict: the underlying AuditLog is not missing or uninitialized. It is present in the schema, created by initialization (and on the first audited mutation for a legacy workbook), and written by INC-09 business mutations. The landlord-facing gap is visibility: the only web surface is a collapsed "Recent activity" panel inside Settings; the dedicated Ledger tab is correctly scheduled for INC-12.**
+
+| Question | Finding | Evidence |
+|---|---|---|
+| Included in canonical schema? | Yes. `AuditLog` defines `audit_id, at, actor, action, entity_type, entity_id, reason, before_redacted, after_redacted`; primary key `audit_id` (`AUD-#####`). | `src/services/Schema.gs:154-166`, `:201` |
+| Does workbook initialization create it? | Yes. `initializeTabs` → `createStructuredTabs_` iterates every canonical tab, including `AuditLog`. | `src/Code.gs:163-166`, `src/services/Storage.gs:101-131`; `tests/storage.test.mjs` now asserts `created.includes('AuditLog')` |
+| Can a legacy workbook without AuditLog work? | Yes. Snapshot export skips absent tabs, `getAuditLog` returns an empty list, and the first audited mutation creates the tab via `appendRows_` → `ensureTabExists_`. | `src/services/Storage.gs:393-403`, `src/Code.gs:292-322`, `src/services/TenantLease.gs:1682-1700`; new `tenants.test.mjs` legacy-workbook test |
+| Are property create/update/deactivate audited? | Yes: `PROPERTY_CREATED`, `PROPERTY_UPDATED`, `PROPERTY_DEACTIVATED`, with redacted before/after snapshots. | `src/services/TenantLease.gs:401-407`, `:477-478`; existing and new tests |
+| Are tenant and lease changes traceable? | Yes: `TENANT_CREATED/UPDATED/DEACTIVATED`, `LEASE_CREATED/UPDATED`, plus the SMS authorization/opt-out actions. | `src/services/TenantLease.gs:769-775`, `:866-870`, `:1175`, `:1410-1416` |
+| Do unchanged saves write no event? | Correct. Property, tenant and lease saves return `unchanged:true` before any write or audit. | `src/services/TenantLease.gs:387-392`, `:736-745`, `:1382-1391`; FR-04 tests |
+| Do failed operations appear as successes? | No. Validation, ID-range and active-tenant refusals return before writing; the refused-deactivation test now also asserts zero audit rows. | `src/services/TenantLease.gs`, `tests/tenants.test.mjs` |
+| Can a successful mutation miss its audit event? | In the normal path, no: the row write and audit append run under the same script lock, immediately adjacent. Apps Script has no transaction, so a spreadsheet write failure between the two calls could leave a written row unlogged; that is a platform limitation, not an observed defect, and is not solved by reordering (which would risk recording a change that failed). | `withLock_` in `src/services/Storage.gs:13-34` |
+
+**Historical coverage gaps (explicit):**
+- Pre-existing: `createBackup` builds a `BACKUP_CREATED` entry but does not persist it (`src/services/Backup.gs:285-298`; recorded in `docs/INC-03-REPORT.md`). Outside INC-09; not fixed here.
+- Activity that occurred before the first audited mutation, or before a mutation path captured audit, has no rows and is not reconstructible. No historical rows were fabricated.
+- Read-only page views are not audited; only business mutations and notification evidence produce rows.
+
+**Manual verification for the owner (no cloud inspection was performed):**
+1. Open the DEV workbook configured by `SHEET_ID` as the owner.
+2. Confirm an `AuditLog` tab exists with the nine headers above. If it is absent, make one property edit in the app; the first audited mutation creates the tab. (An owner-authorized `initializeTabs` also creates it.)
+3. Filter `action` for `PROPERTY_CREATED`, `PROPERTY_UPDATED`, `PROPERTY_DEACTIVATED`, `TENANT_*`, `LEASE_*`.
+4. Confirm `actor` is the owner email (or `webapp` when the active user is unavailable) and `at` is an ISO-8601 timestamp.
+5. Reopen a record and save without changes: no new row should appear.
+6. In the web app, open **Settings** and expand **Recent activity** to see the last 25 rows. A first-class Ledger tab is INC-12.
+7. Do not delete or rewrite audit rows; they are append-only evidence.
+
+### 18.5 Changed files (this correction)
+
+| File | Change |
+|---|---|
+| `src/services/Dashboard.gs` | `rentPeriodDisplayLabel_`; `total_properties`/`active_tenants`; one plain-language freshness message; no technical balance wording. |
+| `src/ui/Index.html` | Six label/value cards; terminology; single freshness note with dashes for unrecorded balances; removed tile captions and the item counter. |
+| `eslint.config.mjs` | Global inventory for `rentPeriodDisplayLabel_` and `DASHBOARD_MONTH_LABELS_`. |
+| `tests/dashboard.test.mjs` | Property/active-tenant counts; freshness message; period-label boundary cases; fixture counts. |
+| `tests/outstanding-rent.test.mjs` | Updated primary-metric key set and plain-language message assertions. |
+| `tests/storage.test.mjs` | Initialization creates `AuditLog`. |
+| `tests/tenants.test.mjs` | Legacy-workbook audit creation; refused mutation writes no audit. |
+| `tests/ui.test.mjs` | Six cards, terminology, single note, no technical captions, no counter, no-balances dashes. |
+| `docs/INC-09-REPORT.md` | This section. |
+| `docs/PRE-PRODUCTION-ENHANCEMENTS-PLAN.md` | Traceability status for FR-01/FR-04/FR-05/FR-08. |
+
+### 18.6 Automated validation
+
+`npm run check` — **all green** (local only).
+
+- **Node:** 762 tests, 762 pass, 0 fail.
+- **Python:** 15 tests, OK.
+- **Total:** 777 passing (established baseline 773; +4 focused tests).
+- Regression oracles preserved: `validate:data` PASS — 300 expected notifications, 3/3 aggregate run rows; 194/194 expected tenant-period balances.
+- `python3 scripts/security_scan.py`: PASS (153 files; protected fixtures unchanged).
+
+### 18.7 Independent review
+
+The focused read-only reviewer returned **APPROVE WITH MINOR NOTES** — no blocking finding. It independently re-ran the gate (lint, 762 Node, 15 Python, `validate:data`, security scan) and confirmed every requirement is met, the owner gate and escaping are intact, and no financial, schema, fixture, audit-mechanism, Ledger, dependency or deployment change is present.
+
+Non-blocking notes and dispositions:
+
+| Note | Disposition |
+|---|---|
+| Two active-tenant derivations coexist: the new tile uses `normalizeActiveFlag_`; the older KPI derives from `active === true \|\| 'True'`. They can differ on a lowercase `'true'` cell. | Accepted as a future cleanup; the rendered tile uses the canonical normalizer and no user-visible conflict exists today. |
+| The AuditLog change is verification-only. | Correct: no defect was found, and the behavior is now pinned by regression tests. |
+| Audit is appended after the row write under the same lock; an append failure after a successful write could leave a mutation unlogged. | Pre-existing platform limitation, explicitly out of scope (no audit redesign). Normal, unchanged and refused paths are correct. |
+| A NO_BALANCES regex in `tests/outstanding-rent.test.mjs` was brittle. | Fixed: the test now asserts the exact plain-language message. |
+| "The total above is not confirmed as current" is narrow because the tenant count is also unconfirmed. | No change; the sentence is accurate and the dash values avoid implying a confirmed count. |
+
+### 18.8 Remaining manual acceptance steps
+
+1. Confirm the six dashboard cards and the single freshness note at phone and desktop widths.
+2. Confirm the stale-balance wording and the **Update balances** action.
+3. Confirm a no-balances period shows `—` and "No rent balances recorded for <Month Year> yet.", never `$0.00`.
+4. Follow §18.4's audit verification steps in the DEV workbook.
+5. Confirm property/tenant/lease mutations appear in `AuditLog` and unchanged saves do not.
+6. Confirm the Ledger remains absent from the main navigation and is still scheduled for INC-12.
+
+### 18.9 Ledger status and authorization boundaries
+
+- **FR-05 remains mandatory in INC-12.** No Ledger tab, `listLedgerEntries_`, search/filter/sort/export, or plain-language Ledger rendering was implemented in this correction. The existing `AuditLog` is reused; no competing audit store was added.
+- No deployment, `clasp push`/`deploy`/`run`, production RPC, workbook or Script Property modification, trigger installation, OAuth scope change, live email/SMS send, or provider call occurred. Delivery remains `DISABLED` end-to-end. Local fake-runtime tests are not Google-hosted verification.

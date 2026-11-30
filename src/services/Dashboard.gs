@@ -11,10 +11,23 @@
 var DASHBOARD_EXPIRING_NEAR_DAYS_ = 60;
 var DASHBOARD_EXPIRING_FAR_DAYS_ = 90;
 var DASHBOARD_PAYMENT_HISTORY_LIMIT_ = 100;
+var DASHBOARD_MONTH_LABELS_ = [
+  'January', 'February', 'March', 'April', 'May', 'June',
+  'July', 'August', 'September', 'October', 'November', 'December',
+];
 
 // ---------------------------------------------------------------------------
 // Small pure helpers
 // ---------------------------------------------------------------------------
+
+/** "2026-11" -> "November 2026". An invalid period is returned unchanged. */
+function rentPeriodDisplayLabel_(period) {
+  var match = /^(\d{4})-(\d{2})$/.exec(String(period || ''));
+  if (!match) {return String(period || '');}
+  var monthIndex = parseInt(match[2], 10) - 1;
+  if (monthIndex < 0 || monthIndex > 11) {return String(period);}
+  return DASHBOARD_MONTH_LABELS_[monthIndex] + ' ' + match[1];
+}
 
 /** Whole calendar days from one date-only value to another, or null. */
 function daysBetweenDateOnly_(fromDate, toDate) {
@@ -429,10 +442,12 @@ function countVacantUnits_(tenants, properties) {
 }
 
 /**
- * The exactly-four Simplified MVP 1.1 dashboard metrics. The outstanding total
- * and late-tenant count come from the landlord-entered snapshots and
+ * Landlord-facing dashboard metrics. The outstanding total and the count of
+ * tenants with outstanding rent come from the landlord-entered snapshots and
  * exclude late fees (fees are added only when computing an overdue notice).
  * Vacancy and the two-month lease window come from occupancy and lease data.
+ * Property and active-tenant counts are simple record counts over data the
+ * dashboard already reads; they add no financial calculation or schema.
  *
  * An unparseable snapshot amount is never treated as $0 or a truncated number;
  * it is excluded here and surfaced by buildOutstandingRentStatus_ instead.
@@ -445,7 +460,9 @@ function buildPrimaryMetrics_(data, period, today) {
 
   var rentTotal = 0;
   var lateTenants = 0;
+  var activeTenants = 0;
   for (var i = 0; i < tenants.length; i++) {
+    if (normalizeActiveFlag_(tenants[i].active, false)) {activeTenants++;}
     var snap = outstanding[tenants[i].tenant_id];
     var amount = snap ? parseOutstandingAmountCents_(snap.amount_cents) : null;
     if (amount === null || amount <= 0) {continue;}
@@ -457,7 +474,11 @@ function buildPrimaryMetrics_(data, period, today) {
     total_outstanding_rent_cents: rentTotal,
     late_tenants: lateTenants,
     vacant_units: countVacantUnits_(tenants, properties),
+    // The calendar-month window is intentional here. The separate lease
+    // attention queue uses a fixed 60-day window, so the two labels differ.
     expiring_leases: countExpiringLeasesWithinMonths_(leases, tenants, today, 2),
+    total_properties: properties.length,
+    active_tenants: activeTenants,
   };
 }
 
@@ -495,19 +516,18 @@ function buildOutstandingRentStatus_(data, period, runDate) {
   var status = needsUpdate ? 'NEEDS_UPDATE'
     : (counts.recorded === 0 ? 'NO_BALANCES' : 'CURRENT');
 
+  // One plain-language freshness message. The dashboard shows it once, next
+  // to the existing Update balances action, so the limitation is never
+  // repeated on individual metric cards.
   var message = '';
+  var periodLabel = rentPeriodDisplayLabel_(period);
   if (status === 'NO_BALANCES') {
-    message = 'No outstanding balances have been recorded for ' + period + ' yet.';
+    message = 'No rent balances recorded for ' + periodLabel + ' yet.';
   } else if (needsUpdate) {
-    var reasons = [];
-    if (counts.stale > 0) {
-      reasons.push(counts.stale + ' stale balance' + (counts.stale === 1 ? '' : 's'));
-    }
-    if (counts.invalid > 0) {
-      reasons.push(counts.invalid + ' invalid balance' + (counts.invalid === 1 ? '' : 's'));
-    }
-    message = 'Balances for ' + period + ' need updating: ' + reasons.join('; ') +
-      '. Those amounts are not confirmed as current.';
+    var needsCount = counts.stale + counts.invalid;
+    message = needsCount + ' rent balance' + (needsCount === 1 ? '' : 's') +
+      (needsCount === 1 ? ' needs' : ' need') + ' updating for ' + periodLabel +
+      '. The total above is not confirmed as current.';
   }
 
   return {

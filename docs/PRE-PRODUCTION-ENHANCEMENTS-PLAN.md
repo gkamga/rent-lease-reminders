@@ -574,14 +574,14 @@ D3 (FR-02/INC-10) and D5 (§5.1/INC-13) do not affect INC-09's scope, schema, se
 
 | Req | Existing implementation | Gap | Proposed change | Primary files | Increment | Status |
 |---|---|---|---|---|---|---|
-| FR-01 | `Properties` schema + `listProperties_` + tenant linkage | No create/edit/deactivate; no unit/active/updated_at; no property duplicate guard; no audit | Add property CRUD, unit/active/updated_at, duplicate guard, Ledger capture | `Schema.gs`, `TenantLease.gs`, `Code.gs`, `Index.html` | INC-09 | Open |
+| FR-01 | `Properties` schema + `listProperties_` + tenant linkage | No create/edit/deactivate; no unit/active/updated_at; no property duplicate guard; no audit | Add property CRUD, unit/active/updated_at, duplicate guard, Ledger capture | `Schema.gs`, `TenantLease.gs`, `Code.gs`, `Index.html` | INC-09 | Implemented (INC-09, merged `6829868`) |
 | FR-02 | Policy-based fees (`saveFeePolicy_`, `late_fee_policy_id`) | No per-lease fixed amount; zero rejected; policy complexity on lease page | Add mandatory nonnegative `late_fee_cents` (default 0); replace selector with `Late Fee Amount`; `late_fee_cents` authoritative, no legacy-policy fallback | `Schema.gs`, `LateFee.gs`, `OutstandingRent.gs`, `Validation.gs`, `Index.html` | INC-10 | Open |
 | FR-03 | Single `rent_cents`; snapshot overdue; upcoming uses full rent | No tenant/total split; no zero-tenant suppression; no Total-Rent−payments path; no subsidized guards | Add `tenant_rent_cents` (retain `rent_cents`=Total); upcoming=tenant rent; late-payment semantics + guards | `Schema.gs`, `Validation.gs`, `Eligibility.gs`, `Templates.gs`, `Import.gs` | INC-10 | Open |
-| FR-04 | Independent `updated_at` columns | Always bumped (no change detection); not displayed/sortable | Change detection; display + sort | `TenantLease.gs`, `Index.html` | INC-09 | Open |
-| FR-05 | `AuditLog` + `getAuditLog` | No Ledger tab; missing property/pause ops; no plain-language/filter/export | Ledger tab + `listLedgerEntries_` + capture for new ops | `Schema.gs`, `TenantLease.gs`, `Code.gs`, `Index.html` | INC-12 (+capture in 09/10/11) | Open |
+| FR-04 | Independent `updated_at` columns | Always bumped (no change detection); not displayed/sortable | Change detection; display + sort | `TenantLease.gs`, `Index.html` | INC-09 | Implemented (INC-09, merged `6829868`) |
+| FR-05 | `AuditLog` + `getAuditLog` | No Ledger tab; missing property/pause ops; no plain-language/filter/export | Ledger tab + `listLedgerEntries_` + capture for new ops | `Schema.gs`, `TenantLease.gs`, `Code.gs`, `Index.html` | INC-12 (+capture in 09/10/11) | INC-09 capture implemented; Ledger UI pending INC-12 |
 | FR-06 | `RENEWAL_LEAD_MONTHS_ = 2` | Wrong lead time; two-month dashboard; oracle pinned to 2mo | Constant→3; dashboard→3mo; oracle regeneration; transition | `Calendar.gs`, `Dashboard.gs`, `Index.html`, `test-data/*` | INC-11 | Open |
 | FR-07 | `SendLog`/`RunLog` + `getRecentReminders` | No reporting tab; no full report/summary/filters/export | `getNotificationReport_` + Notifications tab + CSV | `Dispatcher.gs`, `Code.gs`, `Index.html` | INC-12 | Open |
-| FR-08 | Four tiles + diagnostic exceptions/notes | Named diagnostics present; missing business metrics | Remove/relocate diagnostics; add metrics | `Dashboard.gs`, `Index.html` | INC-09 | Open |
+| FR-08 | Four tiles + diagnostic exceptions/notes | Named diagnostics present; missing business metrics | Remove/relocate diagnostics; add metrics | `Dashboard.gs`, `Index.html` | INC-09 | Implemented for INC-09 scope (INC-10/11/12 metrics pending) |
 
 ---
 

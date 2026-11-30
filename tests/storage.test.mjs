@@ -294,6 +294,9 @@ test('createStructuredTabs creates all canonical tabs', () => {
   const { context } = createRuntime(ss);
   const result = context.createStructuredTabs_();
   assert.ok(result.created.length >= 15);
+  assert.ok(result.created.includes('AuditLog'),
+    'workbook initialization creates the canonical AuditLog tab');
+  assert.ok(ss.getSheetByName('AuditLog'));
   // Unpaid Rent is not in canonical tabs, so it should not be in created or canonical existed
   // But it should still be in the spreadsheet
   assert.ok(ss.getSheetByName('Unpaid Rent'));

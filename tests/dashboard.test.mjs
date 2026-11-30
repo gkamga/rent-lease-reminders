@@ -797,6 +797,10 @@ test('the full synthetic fixture round-trips and keeps a 50+ tenant dashboard', 
   assert.equal(dashboard.primaryMetrics.late_tenants, 32);
   assert.equal(dashboard.primaryMetrics.vacant_units, 0);
   assert.equal(dashboard.primaryMetrics.expiring_leases, 5);
+  assert.equal(dashboard.primaryMetrics.total_properties, 12,
+    'every property record is counted; no new query or schema is involved');
+  assert.equal(dashboard.primaryMetrics.active_tenants, 47,
+    'active tenants come from the existing Tenants rows');
   assert.ok(dashboard.kpis.rent_charged_cents > 0);
   assert.ok(dashboard.payments.length > 0);
   assert.equal(dashboard.kpis.current_unpaid_rent_cents,
@@ -807,6 +811,71 @@ test('the full synthetic fixture round-trips and keeps a 50+ tenant dashboard', 
   assert.deepEqual(plain(dashboard.data_quality_warnings), []);
   assert.doesNotThrow(() => JSON.stringify(dashboard));
   assert.deepEqual(plain(dashboard), plain(dashboard));  assert.equal(shared.writes, 0);
+});
+
+test('dashboard primary metrics count properties and active tenants from existing rows', () => {
+  const {context} = setupMinimal();
+  const metrics = context.buildPrimaryMetrics_({
+    Tenants: [
+      tenantRow(),
+      tenantRow({tenant_id: 'T-002', active: 'False'}),
+      tenantRow({tenant_id: 'T-003', active: 'true'}),
+    ],
+    Leases: [],
+    Properties: [
+      {property_id: 'PROP-AA-01'},
+      {property_id: 'PROP-AA-02'},
+    ],
+    OutstandingRent: [],
+  }, '2026-12', TODAY);
+
+  assert.equal(metrics.total_properties, 2);
+  assert.equal(metrics.active_tenants, 2, 'True and lowercase true are active');
+  assert.equal(metrics.late_tenants, 0);
+});
+
+test('the balance freshness message is plain language and names the month', () => {
+  const {context} = setupMinimal();
+  const runDate = '2026-12-15';
+  const status = context.buildOutstandingRentStatus_({
+    Tenants: [tenantRow(), tenantRow({tenant_id: 'T-002'})],
+    OutstandingRent: [
+      {
+        outstanding_id: 'OST-00001', tenant_id: 'T-001', rent_period: '2026-12',
+        amount_cents: '50000', as_of_date: '2026-11-30',
+        updated_at: '2026-11-30T10:00:00-05:00',
+      },
+      {
+        outstanding_id: 'OST-00002', tenant_id: 'T-002', rent_period: '2026-12',
+        amount_cents: 'not-a-number', as_of_date: '2026-12-01',
+        updated_at: '2026-12-01T10:00:00-05:00',
+      },
+    ],
+  }, '2026-12', runDate);
+
+  assert.equal(status.status, 'NEEDS_UPDATE');
+  assert.equal(
+    status.message,
+    '2 rent balances need updating for December 2026. ' +
+      'The total above is not confirmed as current.'
+  );
+  assert.equal(status.message.includes('stale'), false,
+    'the landlord-facing message uses no internal status vocabulary');
+
+  const none = context.buildOutstandingRentStatus_({
+    Tenants: [tenantRow()], OutstandingRent: [],
+  }, '2026-12', runDate);
+  assert.equal(none.status, 'NO_BALANCES');
+  assert.equal(none.message, 'No rent balances recorded for December 2026 yet.');
+});
+
+test('rentPeriodDisplayLabel_ formats a valid period and leaves anything else unchanged', () => {
+  const {context} = setupMinimal();
+  assert.equal(context.rentPeriodDisplayLabel_('2026-11'), 'November 2026');
+  assert.equal(context.rentPeriodDisplayLabel_('2026-01'), 'January 2026');
+  assert.equal(context.rentPeriodDisplayLabel_(''), '');
+  assert.equal(context.rentPeriodDisplayLabel_('2026-13'), '2026-13');
+  assert.equal(context.rentPeriodDisplayLabel_('not-a-period'), 'not-a-period');
 });
 
 test('the dashboard reads the workbook once and performs no writes', () => {
