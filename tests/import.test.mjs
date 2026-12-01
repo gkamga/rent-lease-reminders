@@ -98,7 +98,7 @@ function createRuntime() {
   };
 
   const context = vm.createContext(sandbox);
-  const files = ['src/services/Schema.gs', 'src/services/Import.gs'];
+  const files = ['src/services/Schema.gs', 'src/services/LedgerMath.gs', 'src/services/Import.gs'];
   for (const file of files) {
     vm.runInContext(readFileSync(join(root, file), 'utf8'), context, { filename: file });
   }

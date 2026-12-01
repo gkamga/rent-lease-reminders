@@ -132,74 +132,61 @@ test('outstandingSnapshotAssessment_ classifies missing/paid/stale/current/inval
   assert.equal(assess({ amount_cents: '50.00', as_of_date: '2026-12-02' }, '2026-12', '2026-12-06').status, 'INVALID');
 });
 
-test('overdueFeeForLease_ returns fixed, percent, and unverified zero', () => {
-  const lease = { lease_id: 'L-001', rent_cents: '150000', late_fee_policy_id: 'FP-FIX50' };
-  const pctLease = { lease_id: 'L-002', rent_cents: '185000', late_fee_policy_id: 'FP-PCT5' };
-  const noLink = { lease_id: 'L-003', rent_cents: '100000', late_fee_policy_id: '' };
-  const policies = [
-    { policy_id: 'FP-FIX50', type: 'FIXED', amount_or_rate: '5000', active: 'True' },
-    { policy_id: 'FP-PCT5', type: 'PERCENT', amount_or_rate: '0.05', active: 'True' },
-  ];
-  const fixed = PURE.overdueFeeForLease_(lease, policies);
+test('overdueFeeForLease_ uses the per-lease Late Fee Amount, zero means none', () => {
+  const lease = { lease_id: 'L-001', rent_cents: '150000', tenant_rent_cents: '150000', late_fee_cents: '5000' };
+  const noLink = { lease_id: 'L-003', rent_cents: '100000', tenant_rent_cents: '100000', late_fee_cents: '0' };
+  const legacy = { lease_id: 'L-004', rent_cents: '100000', tenant_rent_cents: '100000', late_fee_policy_id: 'FP-FIX50' };
+
+  const fixed = PURE.overdueFeeForLease_(lease, [], '2026-12');
   assert.equal(fixed.fee_cents, 5000);
   assert.equal(fixed.authorized, true);
-  assert.equal(fixed.policy.policy_id, 'FP-FIX50');
-  const pct = PURE.overdueFeeForLease_(pctLease, policies);
-  assert.equal(pct.fee_cents, 9250);
-  assert.equal(pct.policy.policy_id, 'FP-PCT5');
-  assert.equal(PURE.overdueFeeForLease_(noLink, policies).fee_cents, 0);
-  assert.equal(PURE.overdueFeeForLease_(noLink, policies).authorized, false);
+  assert.equal(fixed.source, 'LEASE_LATE_FEE');
+
+  assert.equal(PURE.overdueFeeForLease_(noLink, [], '2026-12').fee_cents, 0);
+  assert.equal(PURE.overdueFeeForLease_(noLink, [], '2026-12').authorized, false);
+  // A legacy policy link is never used for a new notification.
+  assert.equal(PURE.overdueFeeForLease_(legacy, [], '2026-12').fee_cents, 0);
 });
 
 test('overdueFeeForLease_ honors a recorded waiver for the period', () => {
-  const lease = { lease_id: 'L-009', rent_cents: '160000', late_fee_policy_id: 'FP-FIX50' };
-  const policies = [{ policy_id: 'FP-FIX50', type: 'FIXED', amount_or_rate: '5000', active: 'True' }];
+  const lease = { lease_id: 'L-009', rent_cents: '160000', tenant_rent_cents: '160000', late_fee_cents: '5000' };
   const credited = [
     { lease_id: 'L-009', rent_period: '2026-12', category: 'LATE_FEE', status: 'POSTED', amount_cents: '5000' },
     { lease_id: 'L-009', rent_period: '2026-12', category: 'ADJUSTMENT', status: 'POSTED', amount_cents: '-5000' },
   ];
-  const netted = PURE.overdueFeeForLease_(lease, policies, credited, '2026-12');
+  const netted = PURE.overdueFeeForLease_(lease, credited, '2026-12');
   assert.equal(netted.fee_cents, 0);
   assert.equal(netted.waived, true);
 
   const waivedStatus = [
     { lease_id: 'L-009', rent_period: '2026-12', category: 'LATE_FEE', status: 'WAIVED', amount_cents: '5000' },
   ];
-  assert.equal(PURE.overdueFeeForLease_(lease, policies, waivedStatus, '2026-12').fee_cents, 0);
+  assert.equal(PURE.overdueFeeForLease_(lease, waivedStatus, '2026-12').fee_cents, 0);
 
   // A credit recorded for a different period never suppresses the fee.
   const otherPeriod = [
     { lease_id: 'L-009', rent_period: '2026-11', category: 'LATE_FEE', status: 'POSTED', amount_cents: '5000' },
     { lease_id: 'L-009', rent_period: '2026-11', category: 'ADJUSTMENT', status: 'POSTED', amount_cents: '-5000' },
   ];
-  assert.equal(PURE.overdueFeeForLease_(lease, policies, otherPeriod, '2026-12').fee_cents, 5000);
+  assert.equal(PURE.overdueFeeForLease_(lease, otherPeriod, '2026-12').fee_cents, 5000);
 });
 
 test('overdueFeeForLease_ uses the recorded posted fee net of a partial credit', () => {
-  const lease = { lease_id: 'L-009', rent_cents: '160000', late_fee_policy_id: 'FP-FIX50' };
-  const policies = [{ policy_id: 'FP-FIX50', type: 'FIXED', amount_or_rate: '5000', active: 'True' }];
+  const lease = { lease_id: 'L-009', rent_cents: '160000', tenant_rent_cents: '160000', late_fee_cents: '5000' };
   const partial = [
     { lease_id: 'L-009', rent_period: '2026-12', category: 'LATE_FEE', status: 'POSTED', amount_cents: '5000' },
     { lease_id: 'L-009', rent_period: '2026-12', category: 'ADJUSTMENT', status: 'POSTED', amount_cents: '-2000' },
   ];
-  const result = PURE.overdueFeeForLease_(lease, policies, partial, '2026-12');
-  assert.equal(result.fee_cents, 3000, 'the recorded net fee wins over the full policy fee');
+  const result = PURE.overdueFeeForLease_(lease, partial, '2026-12');
+  assert.equal(result.fee_cents, 3000, 'the recorded net fee wins over the configured amount');
   assert.equal(result.source, 'LEDGER');
 });
 
-test('overdueFeeForLease_ refuses a not-yet-effective or over-ceiling policy', () => {
-  const lease = { lease_id: 'L-001', rent_cents: '150000', late_fee_policy_id: 'FP-LATE' };
-  const late = [{ policy_id: 'FP-LATE', type: 'FIXED', amount_or_rate: '5000', active: 'True', effective_from: '2026-12-10' }];
-  const notEffective = PURE.overdueFeeForLease_(lease, late, [], '2026-12');
-  assert.equal(notEffective.fee_cents, 0);
-  assert.equal(notEffective.authorized, false);
-  assert.equal(notEffective.reason, 'POLICY_NOT_EFFECTIVE');
-
-  const huge = [{ policy_id: 'FP-LATE', type: 'PERCENT', amount_or_rate: '1000', active: 'True', effective_from: '2026-01-01' }];
-  const overCeiling = PURE.overdueFeeForLease_(lease, huge, [], '2026-12');
-  assert.equal(overCeiling.fee_cents, 0);
-  assert.equal(overCeiling.authorized, false);
-  assert.equal(overCeiling.reason, 'FEE_AMOUNT_INVALID');
+test('overdueFeeForLease_ never falls back to a legacy policy', () => {
+  const lease = { lease_id: 'L-001', rent_cents: '150000', late_fee_policy_id: 'FP-FIX50', late_fee_cents: '0' };
+  const result = PURE.overdueFeeForLease_(lease, [], '2026-12');
+  assert.equal(result.fee_cents, 0);
+  assert.equal(result.authorized, false);
 });
 
 // ---------------------------------------------------------------------------
@@ -404,8 +391,9 @@ function serviceRuntime(seed) {
 const TENANT_COLS = ['tenant_id', 'name', 'first_name', 'last_name', 'property', 'property_id',
   'unit', 'email', 'phone_e164', 'city', 'state', 'zip', 'active', 'email_allowed', 'sms_consent',
   'sms_opt_out', 'preferred_channel', 'occupancy', 'updated_at'];
-const LEASE_COLS = ['lease_id', 'tenant_id', 'start_date', 'end_date', 'rent_cents', 'due_day',
-  'status', 'renewal_status', 'superseded_by_lease_id', 'late_fee_policy_id', 'updated_at'];
+const LEASE_COLS = ['lease_id', 'tenant_id', 'start_date', 'end_date', 'rent_cents',
+  'tenant_rent_cents', 'due_day', 'status', 'renewal_status', 'superseded_by_lease_id',
+  'late_fee_policy_id', 'late_fee_cents', 'updated_at'];
 const CHARGE_COLS = ['charge_id', 'lease_id', 'tenant_id', 'rent_period', 'category',
   'amount_cents', 'due_date', 'policy_id', 'status', 'created_at', 'created_by',
   'unique_key', 'note'];
@@ -435,8 +423,8 @@ function baseSeed(ss) {
     { tenant_id: 'T-002', name: 'Taylor Sample', property: 'Prop 02', property_id: 'PROP-AA-02', unit: 'Unit-002', email: 'tenant002@rent-fixture.test', phone_e164: '+14785550102', active: 'True', email_allowed: 'True', sms_consent: 'True', sms_opt_out: 'False', occupancy: 'VACANT', updated_at: '2026-11-01T00:00:00Z' },
   ]);
   seedSheet(ss, 'Leases', LEASE_COLS, [
-    { lease_id: 'L-001', tenant_id: 'T-001', start_date: '2026-01-01', end_date: '2027-01-20', rent_cents: '150000', due_day: '1', status: 'ACTIVE', renewal_status: 'PENDING', superseded_by_lease_id: '', late_fee_policy_id: 'FP-FIX50', updated_at: '2026-11-01T00:00:00Z' },
-    { lease_id: 'L-002', tenant_id: 'T-002', start_date: '2026-01-01', end_date: '2027-01-20', rent_cents: '185000', due_day: '1', status: 'ACTIVE', renewal_status: 'PENDING', superseded_by_lease_id: '', late_fee_policy_id: 'FP-PCT5', updated_at: '2026-11-01T00:00:00Z' },
+    { lease_id: 'L-001', tenant_id: 'T-001', start_date: '2026-01-01', end_date: '2027-01-20', rent_cents: '150000', tenant_rent_cents: '150000', due_day: '1', status: 'ACTIVE', renewal_status: 'PENDING', superseded_by_lease_id: '', late_fee_policy_id: 'FP-FIX50', late_fee_cents: '5000', updated_at: '2026-11-01T00:00:00Z' },
+    { lease_id: 'L-002', tenant_id: 'T-002', start_date: '2026-01-01', end_date: '2027-01-20', rent_cents: '185000', tenant_rent_cents: '185000', due_day: '1', status: 'ACTIVE', renewal_status: 'PENDING', superseded_by_lease_id: '', late_fee_policy_id: 'FP-PCT5', late_fee_cents: '0', updated_at: '2026-11-01T00:00:00Z' },
   ]);
   seedSheet(ss, 'FeePolicies', ['policy_id', 'lease_id_or_scope', 'type', 'amount_or_rate', 'base', 'effective_from', 'grace_rule', 'approved_by', 'active', 'notes'], [
     { policy_id: 'FP-FIX50', type: 'FIXED', amount_or_rate: '5000', active: 'True', effective_from: '2026-01-01' },
@@ -618,15 +606,20 @@ test('getDashboard_ exposes the landlord-facing primary metrics', () => {
   assert.equal(dash.success, true, JSON.stringify(dash.errors));
   const m = dash.primaryMetrics;
   assert.deepEqual(Object.keys(m).sort(),
-    ['active_tenants', 'expiring_leases', 'late_tenants',
-      'total_outstanding_rent_cents', 'total_properties', 'vacant_units']);
+    ['active_properties', 'active_tenants', 'ambiguous_lease_count', 'applicable_lease_count',
+      'expiring_leases', 'late_tenants', 'monthly_tenant_rent_cents', 'tenant_rent_missing_count',
+      'total_monthly_rent_cents', 'total_outstanding_rent_cents', 'total_rent_missing_count',
+      'vacant_units']);
   // T-001 owes 40000; the late fee is never added to the dashboard total.
   assert.equal(m.total_outstanding_rent_cents, 40000);
   assert.equal(m.late_tenants, 1);
   assert.equal(m.vacant_units, 1); // T-002 is marked Vacant.
   assert.equal(m.expiring_leases, 2); // L-001 and L-002 end 2027-01-20.
-  assert.equal(m.total_properties, 0, 'baseSeed has no Properties rows');
+  assert.equal(m.active_properties, 0, 'baseSeed has no Properties rows');
   assert.equal(m.active_tenants, 2);
+  assert.equal(m.total_monthly_rent_cents, 335000); // 150000 + 185000
+  assert.equal(m.monthly_tenant_rent_cents, 335000); // conventional tenants
+  assert.equal(m.tenant_rent_missing_count, 0);
   assert.equal(dash.outstanding_rent_status.status, 'CURRENT');
   assert.equal(dash.outstanding_rent_status.needs_update, false);
 });
@@ -642,9 +635,11 @@ test('dashboard flags stale balances without dropping them or adding an extra me
 
   const dash = context.getDashboard_('2026-12', { today: '2026-12-06' });
   assert.deepEqual(Object.keys(dash.primaryMetrics).sort(),
-    ['active_tenants', 'expiring_leases', 'late_tenants',
-      'total_outstanding_rent_cents', 'total_properties', 'vacant_units'],
-    'the freshness indication is not an extra metric');
+    ['active_properties', 'active_tenants', 'ambiguous_lease_count', 'applicable_lease_count',
+      'expiring_leases', 'late_tenants', 'monthly_tenant_rent_cents', 'tenant_rent_missing_count',
+      'total_monthly_rent_cents', 'total_outstanding_rent_cents', 'total_rent_missing_count',
+      'vacant_units'],
+    'the freshness indication is not an extra metric; ambiguous_lease_count marks an incomplete rent total');
   // Both latest recorded amounts remain visible; the stale one is not silently
   // relabelled as a confirmed current balance.
   assert.equal(dash.primaryMetrics.total_outstanding_rent_cents, 70000);

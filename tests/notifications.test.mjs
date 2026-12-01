@@ -282,8 +282,10 @@ function tenantRow(overrides = {}) {
 function leaseRow(overrides = {}) {
   return {
     lease_id: 'L-001', tenant_id: 'T-001', start_date: '2026-01-01',
-    end_date: '2027-01-20', rent_cents: '150000', due_day: '1', status: 'ACTIVE',
+    end_date: '2027-01-20', rent_cents: '150000', tenant_rent_cents: '150000',
+    due_day: '1', status: 'ACTIVE',
     renewal_status: 'PENDING', superseded_by_lease_id: '', late_fee_policy_id: 'FP-FIX50',
+    late_fee_cents: '0',
     updated_at: '2026-11-19T18:00:00-05:00',
     ...overrides,
   };
@@ -481,14 +483,14 @@ test('UP-13 / F1: a superseded predecessor never supplies the upcoming amount', 
       leaseRow({ lease_id: 'L-001', end_date: '2026-12-31', rent_cents: '150000',
         superseded_by_lease_id: 'L-002' }),
       leaseRow({ lease_id: 'L-002', start_date: '2026-12-01', end_date: '2027-12-31',
-        rent_cents: '160000', superseded_by_lease_id: '' }),
+        rent_cents: '160000', tenant_rent_cents: '160000', superseded_by_lease_id: '' }),
     ],
     Charges: [chargeRow({ lease_id: 'L-001', unique_key: 'L-001|2026-12|RENT' })],
   });
   const email = decisionFor(preview(data, '2026-11-25').workflows.UPCOMING_RENT, 'EMAIL');
   assert.equal(email.reason_code, 'ELIGIBLE');
   assert.equal(email.lease_id, 'L-002');
-  assert.equal(email.amount_snapshot_cents, 160000, 'the covering lease rent is authoritative');
+  assert.equal(email.amount_snapshot_cents, 160000, 'the covering lease Tenant Rent is authoritative');
 });
 
 test('UP-14 / F1: extra charges under other leases never suppress or inflate the notice', () => {
@@ -508,16 +510,26 @@ test('UP-14 / F1: extra charges under other leases never suppress or inflate the
   assert.equal(email.amount_snapshot_cents, 150000);
 });
 
-test('UP-16: a lease with no valid rent amount is suppressed, never guessed', () => {
-  for (const rent of ['', '0', '-150000', '1500.5', 'not-cents']) {
+test('UP-16: a lease with no valid Tenant Rent is suppressed, never guessed', () => {
+  // INC-10 (FR-03): the upcoming amount is Tenant Rent. An unrecorded or
+  // malformed Tenant Rent is TENANT_RENT_UNKNOWN; an explicit zero is a fully
+  // subsidized tenant (NO_TENANT_RENT). Neither invents an amount.
+  for (const tenantRent of ['', '-150000', '1500.5', 'not-cents']) {
     const email = decisionFor(preview(syntheticData({
-      Leases: [leaseRow({ rent_cents: rent })],
+      Leases: [leaseRow({ tenant_rent_cents: tenantRent })],
       Charges: [],
     }), '2026-11-25').workflows.UPCOMING_RENT, 'EMAIL');
-    assert.equal(email.reason_code, 'INVALID_LEASE_RENT', `rent=${JSON.stringify(rent)}`);
+    assert.equal(email.reason_code, 'TENANT_RENT_UNKNOWN', `tenant_rent=${JSON.stringify(tenantRent)}`);
     assert.equal(email.amount_snapshot_cents, 0, 'no amount is invented');
-    assert.match(email.reason_detail, /no valid monthly rent amount/);
+    assert.match(email.reason_detail, /no recorded Tenant Rent/);
   }
+
+  const zero = decisionFor(preview(syntheticData({
+    Leases: [leaseRow({ tenant_rent_cents: '0' })],
+    Charges: [],
+  }), '2026-11-25').workflows.UPCOMING_RENT, 'EMAIL');
+  assert.equal(zero.reason_code, 'NO_TENANT_RENT', 'fully subsidized tenant receives no demand');
+  assert.equal(zero.amount_snapshot_cents, 0);
 });
 
 test('UP-17: 2026-12-26 previews 2027-01 from lease rent with no charges or SMS consent', () => {
@@ -545,8 +557,11 @@ test('UP-17: 2026-12-26 previews 2027-01 from lease rent with no charges or SMS 
 // Overdue rent
 // ---------------------------------------------------------------------------
 
-test('OV-01: a positive snapshot + computed fee is eligible regardless of reconciliation', () => {
-  const data = syntheticData({ Reconciliation: [readyRow({ status: 'OPEN' })] });
+test('OV-01: a positive snapshot + configured fee is eligible regardless of reconciliation', () => {
+  const data = syntheticData({
+    Leases: [leaseRow({ late_fee_cents: '5000' })],
+    Reconciliation: [readyRow({ status: 'OPEN' })],
+  });
   const email = decisionFor(preview(data, '2026-12-06').workflows.OVERDUE_RENT, 'EMAIL');
   assert.equal(email.reason_code, 'ELIGIBLE', 'reconciliation no longer gates overdue');
   assert.equal(email.amount_snapshot_cents, 45000);
@@ -554,13 +569,14 @@ test('OV-01: a positive snapshot + computed fee is eligible regardless of reconc
   assert.equal(email.amount_breakdown.unpaid_fee_cents, 5000);
 });
 
-test('OV-02: an unpaid tenant with no active fee policy is rent-only, never a fee', () => {
-  const data = syntheticData({ Leases: [leaseRow({ late_fee_policy_id: '' })] });
+test('OV-02: an unpaid tenant with no configured Late Fee Amount is rent-only, never a fee', () => {
+  // The lease keeps a legacy policy link; INC-10 provides no fallback to it.
+  const data = syntheticData({ Leases: [leaseRow({ late_fee_policy_id: 'FP-FIX50', late_fee_cents: '0' })] });
   const email = decisionFor(preview(data, '2026-12-06').workflows.OVERDUE_RENT, 'EMAIL');
   assert.equal(email.reason_code, 'ELIGIBLE');
   assert.equal(email.amount_snapshot_cents, 40000);
   assert.equal(email.amount_breakdown.unpaid_fee_cents, 0);
-  assert.ok(email.warnings.some(warning => warning.type === 'FEE_POLICY_NOT_AUTHORIZED'));
+  assert.ok(email.warnings.some(warning => warning.type === 'LATE_FEE_NOT_CONFIGURED'));
 });
 
 test('OV-03: a missing snapshot produces no overdue reminder and no warning', () => {
@@ -757,6 +773,7 @@ test('TPL-06: a long SMS reports segmentation without truncation', () => {
 
 test('TPL-08: prior balance is never merged into the snapshot overdue amount', () => {
   const data = syntheticData({
+    Leases: [leaseRow({ late_fee_cents: '5000' })],
     Charges: [chargeRow(), chargeRow({ charge_id: 'C-00002', rent_period: '2026-11',
       due_date: '2026-11-01', unique_key: 'L-001|2026-11|RENT' })],
   });

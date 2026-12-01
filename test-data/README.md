@@ -64,6 +64,8 @@ The seed includes a **signed replacement lease** for `T-006` (`L-051`) to exerci
 
 ## Accounting and timing rules
 
+- **Tenant Rent vs Total Rent.** `Leases.rent_cents` is Total Rent; `Leases.tenant_rent_cents` is the tenant's own share. Every lease in this baseline is conventional and unsubsidized, so Tenant Rent equals Total Rent. The upcoming-rent reminder amount is Tenant Rent; a zero Tenant Rent produces no payment demand and a blank Tenant Rent suppresses the reminder for landlord verification. A synthetic scenario that models a subsidized tenant must set `tenant_rent_cents` below `rent_cents`; never infer it from Total Rent.
+- **Late Fee Amount.** `Leases.late_fee_cents` is the single fixed per-lease amount used for new notifications (`0` = no new fee; no policy fallback). The baseline sets it to `0`. Any posted `LATE_FEE` charge already recorded for a lease/period remains authoritative as an incurred historical fee.
 - Unpaid current-period rent = sum(current-period `RENT` charges) − valid allocations to those charges.
 - Unpaid current-period late fees = posted `LATE_FEE` charges − valid fee allocations + posted signed `ADJUSTMENT` credits, floored at zero.
 - Prior balance is calculated from earlier periods and shown **separately** from current rent in tenant statements. Do not use the aggregate `total_due_cents` as if it represented only current-month rent.

@@ -2,7 +2,9 @@
 
 **Document type:** Read-only assessment + implementation plan (no code changes).
 **Supersedes:** conflicting product/backlog requirements in `docs/01-PRD.md` (Simplified MVP 1.2), `docs/02-ARCHITECTURE.md` and `docs/03-IMPLEMENTATION-PLAN.md` where they contradict this specification. Preserves all financial-integrity, notification-safety, consent, delivery-gate and production-readiness requirements.
-**Status:** Owner-reviewed on 2026-11-28. D1–D5 are resolved (recorded in §12). D3 was **revised on 2026-11-28** to a single mandatory nonnegative Late Fee Amount, superseding the prior tri-state model. D5 was **approved on 2026-11-29** as a simple tenant-level pause with an optional resume date and reason, applying to both email and SMS. D4 (renewal fixture change) still requires independent review and separate authorization during INC-11. None of D3/D5 affect INC-09. **INC-09 (FR-01, FR-04, FR-08) is implemented and merged** (PR #27, merge `187775f`); owner manual acceptance remains pending, so INC-09 is not yet marked fully accepted. INC-10/11/12/13 remain unauthorized. **No implementation, merge, deployment, trigger installation, provider call or live delivery is authorized by this document for INC-10–INC-13.**
+**Status:** Owner-reviewed on 2026-11-28. D1–D5 are resolved (recorded in §12). D3 was **revised on 2026-11-28** to a single mandatory nonnegative Late Fee Amount, superseding the prior tri-state model. D5 was **approved on 2026-11-29** as a simple tenant-level pause with an optional resume date and reason, applying to both email and SMS. D4 (renewal fixture change) still requires independent review and separate authorization during INC-11. **INC-09 (FR-01, FR-04, FR-08) is implemented, merged (PR #27, merge `187775f`) and formally ACCEPTED** (owner acceptance 2026-11-30; all seven manual-acceptance checks passed; 762 Node + 15 Python = 777 passing tests). **INC-10 (FR-02, FR-03) is AUTHORIZED** for implementation (owner authorization 2026-11-30). INC-11/12/13 remain unauthorized. No live delivery, provider call or trigger installation is authorized by this document.
+
+> **Additional INC-10 clarifications (2026-11-29).** Following the owner's manual review of the corrected INC-09 dashboard, a bounded set of INC-10 clarifications was incorporated into §11 (and §12 D3): dashboard organization (balance-confirmation warning into Needs attention, balanced metric grid, metric consistency for inactive properties, Total/Tenant Rent metrics), Late Fee Amount field placement and Settings removal, Ledger audit-coverage preservation, and scope discipline. These clarifications supplement the approved INC-10 requirements. INC-10 implementation is now authorized (owner authorization 2026-11-30); protected-fixture baseline changes remain subject to separate owner authorization (§12, D4-style review).
 
 ---
 
@@ -22,7 +24,7 @@ Verified repo facts are cited by `file:line`. Proposed design decisions are mark
 
 > **Repository-status correction (2026-11-28).** The baseline table above originally stated the working tree was "clean (git status reports nothing to commit)". That was imprecise: the plan document itself was created as a new, untracked file, so `git status` in fact reported `?? docs/PRE-PRODUCTION-ENHANCEMENTS-PLAN.md` (untracked, not ignored, inside the working tree) with no modifications to any tracked file. No tracked file was changed. This correction stands; the document is now tracked and committed with the INC-09 work.
 
-> **Post-merge status (2026-11-30).** The INC-09 manual-acceptance correction merged as PR #27 (`187775f`). Local `main` is synchronized with `origin/main` and the working tree is clean. `npm run check` passes on `main`: 762 Node + 15 Python tests, `validate:data` PASS, and the security scan PASS (153 files, protected fixtures unchanged). Manual acceptance remains pending with the owner; INC-09 is not yet marked fully accepted.
+> **Post-merge status (2026-11-30).** The INC-09 manual-acceptance correction merged as PR #27 (`187775f`). Local `main` is synchronized with `origin/main`. `npm run check` passes on `main`: 762 Node + 15 Python tests, `validate:data` PASS, and the security scan PASS (153 files, protected fixtures unchanged). **INC-09 is formally ACCEPTED** (owner acceptance 2026-11-30; all seven manual-acceptance checks passed), and **INC-10 is AUTHORIZED**.
 
 ---
 
@@ -447,6 +449,8 @@ Renumbered into the existing backlog as **INC-09 through INC-13**, superseding t
 
 ### INC-10 — Financial and notification calculations (FR-02, FR-03)
 
+> **Implementation status (2026-12-01):** implemented on branch `inc-10-financial-calculations`; evidence in `docs/INC-10-REPORT.md`. Pending owner review and merge; not deployed.
+
 Preserved owner-approved requirements (do not narrow or replace these during implementation):
 
 - **Tenant Rent and Total Rent** replace the existing Rent column on the Tenants page. Both amounts remain enterable through the existing tenant management workflow (tenant add/edit; no forced navigation to another page). No Government Rent column and no separate rent-management page.
@@ -463,6 +467,33 @@ Implementation scope:
 - Upcoming = Tenant Rent; zero-tenant-rent suppression; subsidized wording/guards; late-payment semantics per owner decision D1; Ledger capture.
 - **Rollback:** additive columns; financial history untouched; notification amount reverts to prior source.
 - **Review:** **`financial-integrity-reviewer` required** (ledger-adjacent amount sources, fee eligibility, notification amounts).
+
+**Additional owner clarifications (incorporated 2026-11-29).** These supplement the requirements above; they do not narrow or replace them.
+
+*Dashboard organization (fold into INC-10 — do not reopen INC-09):*
+
+- Move the outstanding-rent balance confirmation warning into the existing **Needs attention** section; do not maintain a separate warning section for the same actionable information. Use concise, nontechnical wording.
+- Preserve the existing balance-freshness safeguards and the **Update balances** action, and clearly indicate when displayed outstanding rent is not confirmed as current.
+- The actual balance-confirmation rule is already implemented and must be preserved — no arbitrary new freshness rule may be introduced without approval: `outstandingSnapshotAssessment_` (`src/services/OutstandingRent.gs:85-103`) marks a positive snapshot `STALE` when its `as_of_date` falls before the period start (`YYYY-MM-01`) or after the run date, and `INVALID` when the amount is unparseable; `buildOutstandingRentStatus_` (`src/services/Dashboard.gs:495-544`) sets `needs_update` when any snapshot is stale or invalid and emits the "not confirmed as current" message. A missing row is `MISSING` (never a balance, never a warning). There is no time-age rule.
+- Arrange the dashboard metric cards in a balanced responsive grid.
+- Add **Total Rent** and **Tenant Rent** dashboard metrics once FR-03 lands (part of the INC-10 financial requirements).
+- **Metric-consistency finding (verified — resolve in INC-10):** `total_properties` is `properties.length` (`src/services/Dashboard.gs:480`) and therefore includes deactivated properties, while `countVacantUnits_` (`src/services/Dashboard.gs:391-442`) counts every tenant-less property record — including deactivated ones — as a vacant unit and does not filter the "Vacant" tenant branch by property `active`. `active_tenants` is consistent (counts tenants whose `active` flag is true; `deactivateProperty_` blocks deactivation while an active tenant still references the property, `src/services/TenantLease.gs:458-466`). INC-10 must adopt one consistent treatment of inactive properties across **Total Properties** and **Vacant Units**; do not invent a new rule without approval.
+
+*Late Fee Amount:*
+
+- Configure the late fee directly on the Leases page via a single **Late Fee Amount ($)** field: default `$0` for existing and new leases; zero and positive fixed amounts allowed; empty and negative rejected.
+- Do not require the landlord to create or select a late-fee policy. Remove the landlord-facing **Late Fee Policies** management section from Settings, and remove **Add Policy** / **Select Policy** from the lease workflow.
+- No legacy fee-policy fallback for new notifications; preserve historical financial records and applicable fee-authorization safeguards; keep `FEE_AUTO_POST_ENABLED=false`; capture actual late-fee changes in `AuditLog` for the future Ledger.
+
+*Ledger coverage (during INC-10):*
+
+- The dedicated Ledger remains mandatory under INC-12; **Settings → Recent activity is not a substitute**.
+- Preserve operational audit coverage during INC-10 so rent changes, late-fee changes, lease changes and outstanding-balance operations remain available to the future Ledger.
+
+*Scope and simplicity:*
+
+- Do not reopen INC-09 for the minor dashboard-layout corrections above; fold them into INC-10.
+- Do not introduce unnecessary configuration options, infrastructure, duplicate data models, payment-tracking requirements or accounting complexity.
 
 ### INC-11 — Lease expiration timing (FR-06)
 - Change lease-expiration notifications to **three calendar months** before expiration.
@@ -549,6 +580,7 @@ A single, mandatory, nonnegative monetary **Late Fee Amount** is associated with
 
 - A simple editable **Late Fee Amount ($)** field, default `$0.00`, with the instruction "Enter 0 if no late fee applies."
 - Remove the landlord-facing Add Policy / Select Policy complexity.
+- Remove the landlord-facing **Late Fee Policies** management section from Settings.
 - Do not expose legacy-policy fallback or percentage configuration.
 
 **Notification calculations** — unchanged formulas; the "applicable outstanding late fee" is the configured per-lease Late Fee Amount, subject to fee eligibility and authorization safeguards:
@@ -594,14 +626,14 @@ D3 (FR-02/INC-10) and D5 (§5.1/INC-13) do not affect INC-09's scope, schema, se
 
 | Req | Existing implementation | Gap | Proposed change | Primary files | Increment | Status |
 |---|---|---|---|---|---|---|
-| FR-01 | `Properties` schema + `listProperties_` + tenant linkage | No create/edit/deactivate; no unit/active/updated_at; no property duplicate guard; no audit | Add property CRUD, unit/active/updated_at, duplicate guard, Ledger capture | `Schema.gs`, `TenantLease.gs`, `Code.gs`, `Index.html` | INC-09 | Implemented (INC-09, merged `6829868`) |
-| FR-02 | Policy-based fees (`saveFeePolicy_`, `late_fee_policy_id`) | No per-lease fixed amount; zero rejected; policy complexity on lease page | Add mandatory nonnegative `late_fee_cents` (default 0); replace selector with `Late Fee Amount`; `late_fee_cents` authoritative, no legacy-policy fallback | `Schema.gs`, `LateFee.gs`, `OutstandingRent.gs`, `Validation.gs`, `Index.html` | INC-10 | Open |
-| FR-03 | Single `rent_cents`; snapshot overdue; upcoming uses full rent | No tenant/total split; no zero-tenant suppression; no Total-Rent−payments path; no subsidized guards | Add `tenant_rent_cents` (retain `rent_cents`=Total); upcoming=tenant rent; late-payment semantics + guards | `Schema.gs`, `Validation.gs`, `Eligibility.gs`, `Templates.gs`, `Import.gs` | INC-10 | Open |
-| FR-04 | Independent `updated_at` columns | Always bumped (no change detection); not displayed/sortable | Change detection; display + sort | `TenantLease.gs`, `Index.html` | INC-09 | Implemented (INC-09, merged `6829868`) |
+| FR-01 | `Properties` schema + `listProperties_` + tenant linkage | No create/edit/deactivate; no unit/active/updated_at; no property duplicate guard; no audit | Add property CRUD, unit/active/updated_at, duplicate guard, Ledger capture | `Schema.gs`, `TenantLease.gs`, `Code.gs`, `Index.html` | INC-09 | **Implemented and ACCEPTED** (INC-09, merged `6829868`, accepted 2026-11-30) |
+| FR-02 | Policy-based fees (`saveFeePolicy_`, `late_fee_policy_id`) | No per-lease fixed amount; zero rejected; policy complexity on lease page | Add mandatory nonnegative `late_fee_cents` (default 0); replace selector with `Late Fee Amount`; `late_fee_cents` authoritative, no legacy-policy fallback | `Schema.gs`, `LateFee.gs`, `OutstandingRent.gs`, `Validation.gs`, `Index.html` | INC-10 | **Implemented** (INC-10; fixture regeneration pending) |
+| FR-03 | Single `rent_cents`; snapshot overdue; upcoming uses full rent | No tenant/total split; no zero-tenant suppression; no Total-Rent−payments path; no subsidized guards | Add `tenant_rent_cents` (retain `rent_cents`=Total); upcoming=tenant rent; late-payment semantics + guards | `Schema.gs`, `Validation.gs`, `Eligibility.gs`, `Templates.gs`, `Import.gs` | INC-10 | **Implemented** (INC-10; fixture regeneration pending) |
+| FR-04 | Independent `updated_at` columns | Always bumped (no change detection); not displayed/sortable | Change detection; display + sort | `TenantLease.gs`, `Index.html` | INC-09 | **Implemented and ACCEPTED** (INC-09, merged `6829868`, accepted 2026-11-30) |
 | FR-05 | `AuditLog` + `getAuditLog` | No Ledger tab; missing property/pause ops; no plain-language/filter/export | Ledger tab + `listLedgerEntries_` + capture for new ops | `Schema.gs`, `TenantLease.gs`, `Code.gs`, `Index.html` | INC-12 (+capture in 09/10/11) | INC-09 capture implemented; Ledger UI pending INC-12 |
 | FR-06 | `RENEWAL_LEAD_MONTHS_ = 2` | Wrong lead time; two-month dashboard; oracle pinned to 2mo | Constant→3; dashboard→3mo; oracle regeneration; transition | `Calendar.gs`, `Dashboard.gs`, `Index.html`, `test-data/*` | INC-11 | Open |
 | FR-07 | `SendLog`/`RunLog` + `getRecentReminders` | No reporting tab; no full report/summary/filters/export | `getNotificationReport_` + Notifications tab + CSV | `Dispatcher.gs`, `Code.gs`, `Index.html` | INC-12 | Open |
-| FR-08 | Four tiles + diagnostic exceptions/notes | Named diagnostics present; missing business metrics | Remove/relocate diagnostics; add metrics | `Dashboard.gs`, `Index.html` | INC-09 | Implemented for INC-09 scope (INC-10/11/12 metrics pending) |
+| FR-08 | Four tiles + diagnostic exceptions/notes | Named diagnostics present; missing business metrics | Remove/relocate diagnostics; add metrics | `Dashboard.gs`, `Index.html` | INC-09 | **Implemented and ACCEPTED** for INC-09 scope (INC-10/11/12 metrics pending) |
 
 ---
 
@@ -644,4 +676,4 @@ D3 (FR-02/INC-10) and D5 (§5.1/INC-13) do not affect INC-09's scope, schema, se
 
 **Decisions requiring owner approval.** D1 (late-payment formula scope — resolved), D2 (rent lives on lease — resolved), D3 (simplified Late Fee Amount — resolved, revised 2026-11-28), D4 (fixture/oracle regeneration — resolved in principle, separate review at INC-11), D5 (tenant-level pause — resolved 2026-11-29).
 
-**Recommended next action.** D1, D2, D3, D4 and D5 are resolved. **INC-09 (FR-01, FR-04, FR-08) is authorized** and is the first implementation increment. INC-10 (FR-02/03), INC-11 (FR-06), INC-12 (FR-05/07) and INC-13 (§5.1–5.8) remain unauthorized until separately approved. No live delivery, deployment, trigger installation, scope addition or fee auto-posting is authorized.
+**Recommended next action.** D1, D2, D3, D4 and D5 are resolved. **INC-09 (FR-01, FR-04, FR-08) is accepted** (owner acceptance 2026-11-30). **INC-10 (FR-02, FR-03) is authorized** and is the next implementation increment. INC-11 (FR-06), INC-12 (FR-05/07) and INC-13 (§5.1–5.8) remain unauthorized until separately approved. No live delivery, deployment, trigger installation, scope addition or fee auto-posting is authorized.

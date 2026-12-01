@@ -43,7 +43,10 @@ This data structure follows the MVP architecture's canonical Google Sheet tab na
 | `Tenants.occupancy` | `OCCUPIED`, `VACANT` | Unit-level occupancy. Vacant units are excluded from rent reminders and counted on the dashboard; blank defaults to `OCCUPIED`. |
 | `OutstandingRent.amount_cents` | non-negative integer | Accountant-confirmed unpaid rent in integer US cents, **excluding late fees**. The latest `updated_at` row per tenant + `rent_period` wins; `0` means paid in full. |
 | `Properties.address_1` | string | **Deliberately non-mailable placeholder**, not a real street location. |
-| `Leases.rent_cents` | positive integer | Monthly rent in integer US cents; e.g. `150000` = $1,500. |
+| `Leases.rent_cents` | positive integer | **Total Rent** in integer US cents; e.g. `150000` = $1,500. |
+| `Leases.tenant_rent_cents` | non-negative integer | **Tenant Rent** (the tenant's own share) in integer US cents, `0 <= tenant_rent <= rent_cents`. This synthetic baseline uses conventional, unsubsidized leases, so it equals `rent_cents`; `0` means fully subsidized and blank means unrecorded (never assumed equal to Total Rent). |
+| `Leases.late_fee_cents` | non-negative integer | The single authoritative fixed **Late Fee Amount** in integer US cents; `0` means no new late fee applies. It is the only source for a new notification fee and has no legacy-policy fallback. |
+| `Leases.late_fee_policy_id` | policy ID / blank | **Legacy** fee-policy link retained as historical evidence only. It does not authorize a new notification fee. |
 | `Leases.start_date`, `end_date` | ISO date | Lease period endpoints inclusive. Dates are not exact timestamps. |
 | `Leases.status` | `ACTIVE`, `EXPIRED`, `FUTURE` | Historical and signed future leases may coexist. |
 | `Leases.renewal_status` | `PENDING`, `INTERESTED`, `RENEWED`, `DECLINED`, `SIGNED`, `NOT_APPLICABLE` | Keep distinct from lease lifecycle status. |

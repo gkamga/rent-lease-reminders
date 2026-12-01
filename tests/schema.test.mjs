@@ -212,6 +212,7 @@ function createInc01Runtime() {
 
   const sourceFiles = [
     'src/services/Schema.gs',
+    'src/services/LedgerMath.gs',
     'src/services/Import.gs',
   ];
 
@@ -297,7 +298,7 @@ function createInc01Runtime() {
 
 test('schema version matches 1.1', () => {
   const { context } = createInc01Runtime();
-  assert.equal(context.SCHEMA_VERSION_, '1.1');
+  assert.equal(context.SCHEMA_VERSION_, '1.2');
 });
 
 test('all canonical tab names are defined', () => {
@@ -686,7 +687,7 @@ test('tab schema columns are non-empty and have primaryKeys', () => {
 
 test('schema stores rowCount metadata', () => {
   const { context } = createInc01Runtime();
-  assert.equal(context.SCHEMA_VERSION_, '1.1');
+  assert.equal(context.SCHEMA_VERSION_, '1.2');
 });
 
 test('tab names include all canonical production tabs from the architecture', () => {

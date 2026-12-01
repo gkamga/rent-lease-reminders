@@ -3,7 +3,7 @@
  * INC-01: All pure functions — no Apps Script globals, testable in isolation.
  */
 
-var SCHEMA_VERSION_ = '1.1';
+var SCHEMA_VERSION_ = '1.2';
 
 /** Column headers for all structured tabs, matching the synthetic data dictionary. */
 var TAB_SCHEMAS_ = {
@@ -38,8 +38,9 @@ var TAB_SCHEMAS_ = {
   },
   Leases: {
     columns: [
-      'lease_id', 'tenant_id', 'start_date', 'end_date', 'rent_cents', 'due_day',
-      'status', 'renewal_status', 'superseded_by_lease_id', 'late_fee_policy_id',
+      'lease_id', 'tenant_id', 'start_date', 'end_date', 'rent_cents',
+      'tenant_rent_cents', 'due_day', 'status', 'renewal_status',
+      'superseded_by_lease_id', 'late_fee_policy_id', 'late_fee_cents',
       'updated_at',
     ],
     required: ['lease_id', 'tenant_id', 'start_date', 'end_date', 'rent_cents', 'due_day', 'status'],

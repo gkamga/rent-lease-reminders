@@ -797,8 +797,8 @@ test('the full synthetic fixture round-trips and keeps a 50+ tenant dashboard', 
   assert.equal(dashboard.primaryMetrics.late_tenants, 32);
   assert.equal(dashboard.primaryMetrics.vacant_units, 0);
   assert.equal(dashboard.primaryMetrics.expiring_leases, 5);
-  assert.equal(dashboard.primaryMetrics.total_properties, 12,
-    'every property record is counted; no new query or schema is involved');
+  assert.equal(dashboard.primaryMetrics.active_properties, 12,
+    'every property record is active in the fixture (none deactivated)');
   assert.equal(dashboard.primaryMetrics.active_tenants, 47,
     'active tenants come from the existing Tenants rows');
   assert.ok(dashboard.kpis.rent_charged_cents > 0);
@@ -829,7 +829,7 @@ test('dashboard primary metrics count properties and active tenants from existin
     OutstandingRent: [],
   }, '2026-12', TODAY);
 
-  assert.equal(metrics.total_properties, 2);
+  assert.equal(metrics.active_properties, 2);
   assert.equal(metrics.active_tenants, 2, 'True and lowercase true are active');
   assert.equal(metrics.late_tenants, 0);
 });

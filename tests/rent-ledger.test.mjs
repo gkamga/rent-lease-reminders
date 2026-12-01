@@ -434,7 +434,8 @@ test('generateRentCharges refuses duplicate charges for unresolved overlapping a
   // is billed, so the tenant never receives two rent charges for one period.
   const linked = context.saveLease_({
     lease_id: 'L-001', tenant_id: 'T-001', start_date: '2026-01-01',
-    end_date: '2026-12-31', rent_cents: '150000', due_day: '1', status: 'ACTIVE',
+    end_date: '2026-12-31', rent_cents: '150000', tenant_rent_cents: '150000',
+    due_day: '1', status: 'ACTIVE', late_fee_cents: '0',
     superseded_by_lease_id: 'L-002',
   });
   assert.equal(linked.success, true);
@@ -470,13 +471,15 @@ test('a successor covering an already-billed month does not duplicate the tenant
   // the rest of June. The month is already billed under L-001.
   const created = context.saveLease_({
     tenant_id: 'T-001', start_date: '2026-06-16', end_date: '2027-05-31',
-    rent_cents: '150000', due_day: '1', status: 'ACTIVE',
+    rent_cents: '150000', tenant_rent_cents: '150000', due_day: '1', status: 'ACTIVE',
+    late_fee_cents: '0',
   });
   assert.equal(created.success, true);
   const linked = context.saveLease_({
     lease_id: 'L-001', tenant_id: 'T-001',
     start_date: '2026-06-01', end_date: '2026-06-15',
-    rent_cents: '150000', due_day: '1', status: 'ACTIVE',
+    rent_cents: '150000', tenant_rent_cents: '150000', due_day: '1', status: 'ACTIVE',
+    late_fee_cents: '0',
     superseded_by_lease_id: created.lease_id,
   });
   assert.equal(linked.success, true);
@@ -572,7 +575,8 @@ test('generated charges preserve historical rent when the lease amount changes',
 
   const result = context.saveLease_({
     lease_id: 'L-001', tenant_id: 'T-001', start_date: '2026-01-01',
-    end_date: '2027-12-31', rent_cents: '175000', due_day: '1', status: 'ACTIVE',
+    end_date: '2027-12-31', rent_cents: '175000', tenant_rent_cents: '175000',
+    due_day: '1', status: 'ACTIVE', late_fee_cents: '0',
   });
   assert.equal(result.success, true);
 

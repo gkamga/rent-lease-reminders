@@ -265,21 +265,6 @@
       .summary-tile.pending .summary-value { color: var(--warning); }
       .summary-tile.alert .summary-value { color: var(--danger); }
       .summary-tile.good .summary-value { color: var(--success); }
-      .dashboard-note {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: .5rem;
-        flex-wrap: wrap;
-        grid-column: 1 / -1;
-        margin-top: .75rem;
-        padding: .55rem .7rem;
-        border: 1px solid var(--border);
-        border-left: 4px solid var(--warning);
-        border-radius: var(--radius);
-        background: var(--warning-bg);
-        font-size: .82rem;
-      }
       .money { white-space: nowrap; font-variant-numeric: tabular-nums; }
       .section-title { margin: 1.25rem 0 .5rem; font-size: 1rem; }
 
@@ -561,6 +546,8 @@
                     <th>Property / Unit</th>
                     <th>Contact</th>
                     <th>Leases</th>
+                    <th>Total Rent</th>
+                    <th>Tenant Rent</th>
                     <th>Status</th>
                     <th>SMS</th>
                     <th class="clickable" onclick="sortTenantsByUpdated()">Last Updated</th>
@@ -605,7 +592,9 @@
                     <th>Tenant</th>
                     <th>Start</th>
                     <th>End</th>
-                    <th>Rent</th>
+                    <th>Tenant Rent</th>
+                    <th>Total Rent</th>
+                    <th>Late Fee</th>
                     <th>Due</th>
                     <th>Status</th>
                     <th>Renewal</th>
@@ -880,6 +869,17 @@
             </select>
           </div>
           <div class="form-group">
+            <label for="tf-rent-total">Total Rent (cents)</label>
+            <input id="tf-rent-total" type="number" min="1" step="1" placeholder="e.g. 180000 = $1,800">
+          </div>
+          <div class="form-group">
+            <label for="tf-rent-tenant">Tenant Rent (cents)</label>
+            <input id="tf-rent-tenant" type="number" min="0" step="1" placeholder="e.g. 45000 = $450 · 0 if fully subsidized">
+          </div>
+          <div class="form-group full">
+            <div class="scope-note" id="tf-rent-note">Rent is stored on the tenant's lease. Saving here updates that lease; it never creates a second copy on the tenant record.</div>
+          </div>
+          <div class="form-group">
             <label for="tf-channel">Preferred Channel</label>
             <select id="tf-channel">
               <option value="">—</option>
@@ -924,8 +924,17 @@
             <input id="lf-end" type="date">
           </div>
           <div class="form-group">
-            <label for="lf-rent">Monthly Rent (cents) *</label>
-            <input id="lf-rent" type="number" min="0" step="1" placeholder="e.g. 150000 = $1,500">
+            <label for="lf-rent">Total Rent (cents) *</label>
+            <input id="lf-rent" type="number" min="1" step="1" placeholder="e.g. 180000 = $1,800">
+          </div>
+          <div class="form-group">
+            <label for="lf-tenant-rent">Tenant Rent (cents) *</label>
+            <input id="lf-tenant-rent" type="number" min="0" step="1" placeholder="e.g. 45000 = $450 · 0 if fully subsidized">
+          </div>
+          <div class="form-group">
+            <label for="lf-late-fee">Late Fee Amount ($)</label>
+            <input id="lf-late-fee" type="number" min="0" step="0.01" value="0.00" placeholder="0.00">
+            <small>Enter 0 if no late fee applies.</small>
           </div>
           <div class="form-group">
             <label for="lf-dueday">Due Day (1-31) *</label>
@@ -950,10 +959,6 @@
               <option value="SIGNED">Signed</option>
               <option value="NOT_APPLICABLE">N/A</option>
             </select>
-          </div>
-          <div class="form-group">
-            <label for="lf-fee-policy">Late Fee Policy</label>
-            <input id="lf-fee-policy" placeholder="e.g. FP-FIX50">
           </div>
           <div class="form-group">
             <label for="lf-superseded">Superseded By Lease</label>
@@ -1108,50 +1113,14 @@
           script's owner settings; this page only reports the active state.
         </div>
 
-        <div class="card settings-section" id="late-fees-section">
+        <div class="card settings-section">
           <div class="card-header">
             <h3>Late fees</h3>
-            <span class="badge badge-status" id="late-fee-status">—</span>
           </div>
           <div class="scope-note">
-            A late fee appears in the overdue reminder only when the lease authorizes an
-            active policy and a positive outstanding rent was entered for the month.
-            It becomes applicable on the 6th, after a grace period through the 5th.
-            Saving a policy never posts a charge or a fee.
-          </div>
-          <div id="late-fee-msg" aria-live="polite"></div>
-          <div id="late-fee-list" class="detail-grid" style="margin-top:.5rem"></div>
-          <div class="search-bar" style="margin-top:.5rem">
-            <button class="btn btn-sm" onclick="resetFeePolicyForm()">New policy</button>
-          </div>
-          <div class="form-grid" style="margin-top:.5rem">
-            <div class="form-group">
-              <label for="lf-policy-scope">Applies to</label>
-              <select id="lf-policy-scope"></select>
-            </div>
-            <div class="form-group">
-              <label for="lf-policy-type">Fee type</label>
-              <select id="lf-policy-type" onchange="updateFeePolicyAmountLabel()">
-                <option value="FIXED">Fixed amount</option>
-                <option value="PERCENT">Percentage of monthly rent</option>
-              </select>
-            </div>
-            <div class="form-group">
-              <label for="lf-policy-amount" id="lf-policy-amount-label">Fee amount (dollars)</label>
-              <input id="lf-policy-amount" inputmode="decimal" placeholder="50.00">
-            </div>
-            <div class="form-group">
-              <label for="lf-policy-effective">Effective from</label>
-              <input id="lf-policy-effective" type="date">
-            </div>
-            <div class="form-group full">
-              <label for="lf-policy-notes">Notes (optional)</label>
-              <input id="lf-policy-notes" maxlength="500">
-            </div>
-          </div>
-          <div id="lf-policy-errors" class="error-text"></div>
-          <div class="form-actions">
-            <button class="btn btn-primary" onclick="saveLateFeePolicy()" id="lf-policy-save">Save late-fee policy</button>
+            The late-fee amount is configured per lease on the Leases page.
+            Enter 0 if no late fee applies. A late fee appears in the overdue
+            reminder only when a positive outstanding rent was entered for the month.
           </div>
         </div>
         <details class="technical-panel" style="margin-top:1rem">
@@ -1383,6 +1352,9 @@
         // selectable even if deactivated so the historical assignment is not
         // silently dropped; new assignments are limited to active properties.
         editingTenantPropertyId: null,
+        // Lease whose rent the tenant form is allowed to edit (null when the
+        // tenant has no unique applicable lease).
+        editingTenantLeaseId: null,
         editingLeaseId: null,
         editingPropertyId: null,
         tenantUpdatedSort: 'none',
@@ -1400,10 +1372,6 @@
         notificationDate: '',
         notificationDecisions: [],
         reminderType: 'UPCOMING_RENT',
-        // Simplified MVP 1.2 late-fee settings.
-        feePolicies: [],
-        lateFeeLeases: [],
-        editingFeePolicyId: '',
         searchTimers: {},
         health: <?!= JSON.stringify(health).replace(/</g, '\\u003c') ?>,
       };
@@ -1639,19 +1607,30 @@
         var late = parseInt(m.late_tenants, 10) || 0;
         var vacant = parseInt(m.vacant_units, 10) || 0;
         var expiring = parseInt(m.expiring_leases, 10) || 0;
-        var properties = parseInt(m.total_properties, 10) || 0;
+        var properties = parseInt(m.active_properties, 10) || 0;
         var activeTenants = parseInt(m.active_tenants, 10) || 0;
+        var totalMonthlyRent = parseInt(m.total_monthly_rent_cents, 10) || 0;
+        var monthlyTenantRent = parseInt(m.monthly_tenant_rent_cents, 10) || 0;
+        var tenantRentMissing = parseInt(m.tenant_rent_missing_count, 10) || 0;
+        var totalRentMissing = parseInt(m.total_rent_missing_count, 10) || 0;
+        var rentAmbiguous = parseInt(m.ambiguous_lease_count, 10) || 0;
         var status = data.outstanding_rent_status || {};
-        var needsUpdate = status.needs_update === true;
         var noBalances = status.status === 'NO_BALANCES';
 
         // Cards show a business label and its value only. Freshness or a
-        // missing balance is communicated once in the note below, never as a
-        // technical caption repeated on several cards. A period with no
-        // recorded balances shows a dash rather than a confirmed zero.
+        // missing balance is communicated once under Needs attention, never as
+        // a technical caption repeated on several cards. A period with no
+        // recorded balances shows a dash rather than a confirmed zero, and an
+        // incomplete Tenant Rent total is never presented as confirmed.
         var html = '';
-        html += dashboardTile('Total properties', String(properties));
+        html += dashboardTile('Active properties', String(properties));
         html += dashboardTile('Active tenants', String(activeTenants));
+        html += dashboardTile('Total monthly rent',
+          (rentAmbiguous > 0 || totalRentMissing > 0) ? '—' : formatDashboardMoney(totalMonthlyRent),
+          (rentAmbiguous > 0 || totalRentMissing > 0) ? '' : 'good');
+        html += dashboardTile('Monthly tenant rent',
+          (tenantRentMissing > 0 || rentAmbiguous > 0) ? '—' : formatDashboardMoney(monthlyTenantRent),
+          (tenantRentMissing > 0 || rentAmbiguous > 0) ? '' : 'good');
         html += dashboardTile('Total outstanding rent',
           noBalances ? '—' : formatDashboardMoney(total),
           noBalances ? '' : (total > 0 ? 'alert' : 'good'));
@@ -1663,31 +1642,80 @@
         html += dashboardTile('Leases expiring within 2 months', String(expiring),
           expiring > 0 ? 'pending' : 'good');
 
-        // One concise, actionable freshness message. The Outstanding Rent page
-        // remains the place to correct stale or missing entries.
-        if (needsUpdate || noBalances) {
-          var note = status.message || (noBalances
-            ? 'No rent balances recorded for this period yet.'
-            : 'Outstanding rent needs updating.');
-          html += '<div class="dashboard-note">' +
-            '<span>' + escapeHtml(note) + '</span>' +
-            '<button class="btn btn-sm" onclick="navigateDashboard(\'outstanding\', \'' +
-              escapeHtml(data.period || '') + '\')">Update balances</button>' +
-            '</div>';
-        }
-
+        // Freshness and incomplete-rent messages are actionable warnings, so
+        // they live once in the Needs attention section below, not on the
+        // metric cards. A period with no recorded balances already shows '—'
+        // rather than a confirmed zero.
         document.getElementById('dash-kpis').innerHTML = html;
+      }
+
+      // Balance-confirmation and incomplete-rent warnings shown once, under
+      // Needs attention, alongside the actionable control that resolves them.
+      function dashboardAttentionNotices(data) {
+        var m = data.primaryMetrics || {};
+        var status = data.outstanding_rent_status || {};
+        var tenantRentMissing = parseInt(m.tenant_rent_missing_count, 10) || 0;
+        var totalRentMissing = parseInt(m.total_rent_missing_count, 10) || 0;
+        var rentAmbiguous = parseInt(m.ambiguous_lease_count, 10) || 0;
+        var notices = [];
+        if (status.needs_update === true || status.status === 'NO_BALANCES') {
+          notices.push({
+            severity: 'MEDIUM',
+            text: status.message || (status.status === 'NO_BALANCES'
+              ? 'No rent balances recorded for this period yet.'
+              : 'Outstanding rent needs updating.'),
+            page: 'outstanding',
+            label: 'Update balances',
+          });
+        }
+        if (tenantRentMissing > 0) {
+          notices.push({
+            severity: 'INFO',
+            text: tenantRentMissing + ' lease' + (tenantRentMissing === 1 ? '' : 's') +
+              ' needs a Tenant Rent amount before the monthly tenant total is complete.',
+            page: 'leases',
+            label: 'Review leases',
+          });
+        }
+        if (totalRentMissing > 0) {
+          notices.push({
+            severity: 'INFO',
+            text: totalRentMissing + ' lease' + (totalRentMissing === 1 ? '' : 's') +
+              ' has an unreadable Total Rent, so the monthly rent total is incomplete.',
+            page: 'leases',
+            label: 'Review leases',
+          });
+        }
+        if (rentAmbiguous > 0) {
+          notices.push({
+            severity: 'MEDIUM',
+            text: rentAmbiguous + ' tenant' + (rentAmbiguous === 1 ? '' : 's') +
+              ' has more than one applicable lease for this period, so the monthly rent total is unknown until the overlap is resolved.',
+            page: 'leases',
+            label: 'Resolve leases',
+          });
+        }
+        return notices;
       }
 
       function renderDashboardAttention(data) {
         var target = document.getElementById('dash-exceptions');
         var attention = groupDashboardAttention(data.exceptions || []);
+        var notices = dashboardAttentionNotices(data);
 
-        if (attention.length === 0) {
+        if (attention.length === 0 && notices.length === 0) {
           target.innerHTML = '<div class="success-msg">Nothing needs your attention right now.</div>';
           return;
         }
         var html = '<div class="exception-list">';
+        notices.forEach(function (notice) {
+          html += '<div class="exception-item severity-' + escapeHtml(notice.severity) + '">' +
+            '<div class="exception-title">' + escapeHtml(notice.text) + '</div>' +
+            '<button class="btn btn-sm" onclick="navigateDashboard(\'' +
+              escapeHtml(notice.page) + '\', \'' + escapeHtml(data.period || '') + '\')">' +
+              escapeHtml(notice.label) + '</button>' +
+            '</div>';
+        });
         attention.forEach(function (item) {
           html += '<div class="exception-item severity-' + escapeHtml(item.severity) + '">' +
             '<div class="exception-title">' + escapeHtml(item.text) + '</div>' +
@@ -1825,6 +1853,12 @@
           var propertyText = escapeHtml(t.property_label || t.property || '—') +
             (t.unit ? '<br><small>' + escapeHtml(t.unit) + '</small>' : '') +
             (t.address_1 ? '<br><small>' + escapeHtml(t.address_1) + '</small>' : '');
+          // Rent columns are read from the applicable lease. An ambiguous or
+          // missing lease is shown as unknown, never as a confirmed $0.00.
+          var rentTotalText = (t.applicable_lease_ambiguous || t.rent_cents === null ||
+            t.rent_cents === undefined) ? '—' : (t.rent_dollars || '—');
+          var rentTenantText = (t.applicable_lease_ambiguous || t.tenant_rent_cents === null ||
+            t.tenant_rent_cents === undefined) ? '—' : (t.tenant_rent_dollars || '—');
 
           tr.innerHTML =
             '<td><input type="checkbox" class="tenant-select" value="' + escapeHtml(t.tenant_id) + '"></td>' +
@@ -1834,6 +1868,8 @@
             '<td>' + propertyText + '</td>' +
             '<td><small>' + escapeHtml(t.email) + '<br>' + escapeHtml(t.phone_e164) + '</small></td>' +
             '<td>' + (t.leaseCount || 0) + '</td>' +
+            '<td>' + escapeHtml(rentTotalText) + '</td>' +
+            '<td>' + escapeHtml(rentTenantText) + '</td>' +
             '<td>' + activeBadge + ' ' + occupancyBadge + '</td>' +
             '<td>' + smsBadge + '</td>' +
             '<td><small>' + escapeHtml(t.updated_at_display || '—') + '</small></td>' +
@@ -2195,6 +2231,7 @@
       function openTenantForm(tenantId) {
         state.editingTenantId = tenantId || null;
         state.editingTenantPropertyId = null;
+        state.editingTenantLeaseId = null;
         document.getElementById('tenant-form-errors').textContent = '';
         document.getElementById('tenant-form-msg').innerHTML = '';
         document.getElementById('tenant-save-btn').disabled = false;
@@ -2220,6 +2257,23 @@
               document.getElementById('tf-channel').value = t.preferred_channel || '';
               document.getElementById('tf-occupancy').value = t.occupancy || 'OCCUPIED';
               document.getElementById('tf-email-allowed').checked = t.email_allowed;
+
+              // Rent is read from the applicable lease and saved back to it.
+              state.editingTenantLeaseId = t.applicable_lease_id || null;
+              var rentTotalInput = document.getElementById('tf-rent-total');
+              var rentTenantInput = document.getElementById('tf-rent-tenant');
+              rentTotalInput.value = (t.rent_cents === null || t.rent_cents === undefined)
+                ? '' : String(t.rent_cents);
+              rentTenantInput.value = (t.tenant_rent_cents === null || t.tenant_rent_cents === undefined)
+                ? '' : String(t.tenant_rent_cents);
+              rentTotalInput.disabled = !state.editingTenantLeaseId;
+              rentTenantInput.disabled = !state.editingTenantLeaseId;
+              document.getElementById('tf-rent-note').textContent = t.applicable_lease_ambiguous
+                ? 'More than one applicable lease covers the current period. Resolve the overlap on the Leases page before entering rent.'
+                : (!state.editingTenantLeaseId
+                  ? 'No applicable lease covers the current period. Add or activate a lease on the Leases page before entering rent.'
+                  : 'Rent is stored on lease ' + state.editingTenantLeaseId +
+                    '. Saving here updates that lease; it never creates a second copy on the tenant record.');
 
               // Set property dropdown
               var sel = document.getElementById('tf-property');
@@ -2251,6 +2305,12 @@
           document.getElementById('tf-occupancy').value = 'OCCUPIED';
           document.getElementById('tf-email-allowed').checked = true;
           document.getElementById('tf-property').value = '';
+          document.getElementById('tf-rent-total').value = '';
+          document.getElementById('tf-rent-tenant').value = '';
+          document.getElementById('tf-rent-total').disabled = true;
+          document.getElementById('tf-rent-tenant').disabled = true;
+          document.getElementById('tf-rent-note').textContent =
+            'Save the tenant first, then add a lease. Rent is stored on the lease.';
           showModal('tenant-modal');
         }
       }
@@ -2265,6 +2325,46 @@
         if (!propertyId) {
           document.getElementById('tenant-form-errors').textContent = 'Property is required.';
           return;
+        }
+
+        // Rent is entered here but written to the applicable lease. Submit it
+        // only when a lease is loaded and both amounts are present; a blank
+        // field leaves the lease rent unchanged (an unrecorded Tenant Rent is
+        // never invented). The server re-validates before any write.
+        var rentTotalValue = document.getElementById('tf-rent-total').value;
+        var rentTenantValue = document.getElementById('tf-rent-tenant').value;
+        var rentTotalCents = null;
+        var rentTenantCents = null;
+        if (state.editingTenantLeaseId && rentTotalValue !== '' && rentTenantValue !== '') {
+          // Reject fractional input instead of silently truncating it: money is
+          // integer cents only.
+          if (!/^\d+$/.test(rentTotalValue.trim())) {
+            document.getElementById('tenant-form-errors').textContent =
+              'Total Rent must be a whole number of cents.';
+            return;
+          }
+          if (!/^\d+$/.test(rentTenantValue.trim())) {
+            document.getElementById('tenant-form-errors').textContent =
+              'Tenant Rent must be a whole number of cents.';
+            return;
+          }
+          rentTotalCents = parseInt(rentTotalValue, 10);
+          rentTenantCents = parseInt(rentTenantValue, 10);
+          if (isNaN(rentTotalCents) || rentTotalCents <= 0) {
+            document.getElementById('tenant-form-errors').textContent =
+              'Total Rent must be a positive number (in cents).';
+            return;
+          }
+          if (isNaN(rentTenantCents) || rentTenantCents < 0) {
+            document.getElementById('tenant-form-errors').textContent =
+              'Tenant Rent must be a non-negative number (in cents). Enter 0 for a fully subsidized tenant.';
+            return;
+          }
+          if (rentTenantCents > rentTotalCents) {
+            document.getElementById('tenant-form-errors').textContent =
+              'Tenant Rent cannot exceed Total Rent.';
+            return;
+          }
         }
 
         var data = {
@@ -2285,6 +2385,10 @@
           occupancy: document.getElementById('tf-occupancy').value,
           property: '',  // will be set server-side
         };
+        if (rentTotalCents !== null) {
+          data.rent_cents = String(rentTotalCents);
+          data.tenant_rent_cents = String(rentTenantCents);
+        }
 
         document.getElementById('tenant-save-btn').disabled = true;
         document.getElementById('tenant-form-errors').textContent = '';
@@ -2763,7 +2867,9 @@
             '<td class="clickable" onclick="showLeaseDetail(\'' + l.lease_id + '\')">' + escapeHtml(l.tenant_name || '') + '</td>' +
             '<td>' + escapeHtml(l.start_date) + '</td>' +
             '<td>' + escapeHtml(l.end_date) + '</td>' +
+            '<td>' + (l.tenant_rent_cents === null ? '—' : l.tenant_rent_dollars) + '</td>' +
             '<td>' + l.rent_dollars + '</td>' +
+            '<td>' + (l.late_fee_cents > 0 ? l.late_fee_dollars : '—') + '</td>' +
             '<td>' + (l.due_day ? 'Day ' + l.due_day : '') + '</td>' +
             '<td>' + statusBadge + '</td>' +
             '<td>' + renewalBadge + '</td>' +
@@ -3017,10 +3123,11 @@
                 document.getElementById('lf-start').value = l.start_date;
                 document.getElementById('lf-end').value = l.end_date;
                 document.getElementById('lf-rent').value = l.rent_cents;
+                document.getElementById('lf-tenant-rent').value = l.tenant_rent_cents === null ? '' : l.tenant_rent_cents;
+                document.getElementById('lf-late-fee').value = (l.late_fee_cents / 100).toFixed(2);
                 document.getElementById('lf-dueday').value = l.due_day;
                 document.getElementById('lf-status').value = l.status;
                 document.getElementById('lf-renewal').value = l.renewal_status || '';
-                document.getElementById('lf-fee-policy').value = l.late_fee_policy_id || '';
                 loadLeaseSuccessorOptions(l.tenant_id, l.superseded_by_lease_id || '', function () {
                   showModal('lease-modal');
                 });
@@ -3037,10 +3144,11 @@
             document.getElementById('lf-start').value = '';
             document.getElementById('lf-end').value = '';
             document.getElementById('lf-rent').value = '';
+            document.getElementById('lf-tenant-rent').value = '';
+            document.getElementById('lf-late-fee').value = '0.00';
             document.getElementById('lf-dueday').value = '1';
             document.getElementById('lf-status').value = 'ACTIVE';
             document.getElementById('lf-renewal').value = '';
-            document.getElementById('lf-fee-policy').value = '';
             resetLeaseSuccessorOptions();
             showModal('lease-modal');
           });
@@ -3064,8 +3172,30 @@
           return;
         }
         var rent = document.getElementById('lf-rent').value;
-        if (!rent || parseInt(rent, 10) <= 0) {
-          document.getElementById('lease-form-errors').textContent = 'Rent must be a positive number (in cents).';
+        // Integer cents only: reject fractional input rather than truncating it.
+        if (!rent || !/^\d+$/.test(String(rent).trim()) || parseInt(rent, 10) <= 0) {
+          document.getElementById('lease-form-errors').textContent = 'Total Rent must be a positive whole number of cents.';
+          return;
+        }
+        var tenantRent = document.getElementById('lf-tenant-rent').value;
+        if (tenantRent === '' || tenantRent === null || parseInt(tenantRent, 10) < 0) {
+          document.getElementById('lease-form-errors').textContent =
+            'Tenant Rent must be a non-negative number (in cents). Enter 0 for a fully subsidized tenant.';
+          return;
+        }
+        if (!/^\d+$/.test(String(tenantRent).trim())) {
+          document.getElementById('lease-form-errors').textContent =
+            'Tenant Rent must be a whole number of cents.';
+          return;
+        }
+        if (parseInt(tenantRent, 10) > parseInt(rent, 10)) {
+          document.getElementById('lease-form-errors').textContent = 'Tenant Rent cannot exceed Total Rent.';
+          return;
+        }
+        var lateFeeCents = parseDollarsToCents(document.getElementById('lf-late-fee').value);
+        if (lateFeeCents === null) {
+          document.getElementById('lease-form-errors').textContent =
+            'Late Fee Amount must be a non-negative dollar amount. Enter 0 if no late fee applies.';
           return;
         }
 
@@ -3075,10 +3205,11 @@
           start_date: startDate,
           end_date: endDate,
           rent_cents: String(parseInt(rent, 10)),
+          tenant_rent_cents: String(parseInt(tenantRent, 10)),
           due_day: document.getElementById('lf-dueday').value || '1',
           status: document.getElementById('lf-status').value,
           renewal_status: document.getElementById('lf-renewal').value || '',
-          late_fee_policy_id: document.getElementById('lf-fee-policy').value.trim() || '',
+          late_fee_cents: String(lateFeeCents),
           superseded_by_lease_id: document.getElementById('lf-superseded').value || '',
           clear_superseded: !!state.editingLeaseId && state.leaseSuccessorLoaded &&
             !document.getElementById('lf-superseded').value,
@@ -3140,12 +3271,13 @@
               '<div class="detail-item"><div class="detail-label">Tenant</div><div class="detail-value">' + escapeHtml(l.tenant_name || l.tenant_id) + '</div></div>' +
               '<div class="detail-item"><div class="detail-label">Start Date</div><div class="detail-value">' + escapeHtml(l.start_date) + '</div></div>' +
               '<div class="detail-item"><div class="detail-label">End Date</div><div class="detail-value">' + escapeHtml(l.end_date) + '</div></div>' +
-              '<div class="detail-item"><div class="detail-label">Monthly Rent</div><div class="detail-value">' + l.rent_dollars + '</div></div>' +
+              '<div class="detail-item"><div class="detail-label">Total Rent</div><div class="detail-value">' + l.rent_dollars + '</div></div>' +
+              '<div class="detail-item"><div class="detail-label">Tenant Rent</div><div class="detail-value">' + (l.tenant_rent_cents === null ? '—' : l.tenant_rent_dollars) + '</div></div>' +
+              '<div class="detail-item"><div class="detail-label">Late Fee Amount</div><div class="detail-value">' + (l.late_fee_cents > 0 ? l.late_fee_dollars : 'None ($0.00)') + '</div></div>' +
               '<div class="detail-item"><div class="detail-label">Due Day</div><div class="detail-value">' + (l.due_day ? 'Day ' + l.due_day : '—') + '</div></div>' +
               '<div class="detail-item"><div class="detail-label">Status</div><div class="detail-value">' + statusBadge + '</div></div>' +
               (l.renewal_status ? '<div class="detail-item"><div class="detail-label">Renewal Status</div><div class="detail-value">' + escapeHtml(l.renewal_status) + '</div></div>' : '') +
               (l.superseded_by_lease_id ? '<div class="detail-item"><div class="detail-label">Superseded By</div><div class="detail-value">' + escapeHtml(l.superseded_by_lease_id) + '</div></div>' : '') +
-              (l.late_fee_policy_id ? '<div class="detail-item"><div class="detail-label">Fee Policy</div><div class="detail-value">' + escapeHtml(l.late_fee_policy_id) + '</div></div>' : '') +
               '</div>';
 
             document.getElementById('detail-lease-content').innerHTML = html;
@@ -3189,7 +3321,6 @@
       function openSettings() {
         showModal('settings-modal');
         loadSettingsInfo();
-        loadLateFeeSettings();
         loadNotificationScheduleStatus();
         loadRecentReminders();
         loadEmailDelivery();
@@ -3239,215 +3370,6 @@
         });
       }
 
-
-      // ============================================================
-      // Late-fee settings (Simplified MVP 1.2)
-      // ============================================================
-      function feePolicyAmountLabel(policy) {
-        if (!policy) return '';
-        if (policy.type === 'PERCENT') {
-          return (Number(policy.amount_or_rate) * 100).toFixed(2) + '% of monthly rent';
-        }
-        return formatDashboardMoney(parseInt(policy.amount_or_rate, 10) || 0);
-      }
-
-      function feePolicyScopeLabel(policy) {
-        if (!policy) return '';
-        if (policy.lease_id_or_scope === 'ALL_ACTIVE_LEASES') return 'All active leases';
-        return policy.lease_id_or_scope || '—';
-      }
-
-      function renderFeePolicyList() {
-        var target = document.getElementById('late-fee-list');
-        var badge = document.getElementById('late-fee-status');
-        var policies = state.feePolicies || [];
-        if (badge) {
-          badge.textContent = policies.length +
-            (policies.length === 1 ? ' policy' : ' policies');
-        }
-        if (policies.length === 0) {
-          target.innerHTML = '<div class="scope-note">No late-fee policy is configured. ' +
-            'Overdue reminders show outstanding rent only.</div>';
-          return;
-        }
-        var html = '';
-        policies.forEach(function (policy) {
-          html += '<div class="fee-policy-item">' +
-            '<span class="policy-id">' + escapeHtml(policy.policy_id) + '</span>' +
-            '<span>' + escapeHtml(feePolicyAmountLabel(policy)) + '</span>' +
-            '<span>' + escapeHtml(feePolicyScopeLabel(policy)) + '</span>' +
-            '<span class="badge ' + (policy.active ? 'badge-active' : 'badge-inactive') + '">' +
-              (policy.active ? 'Active' : 'Inactive') + '</span>' +
-            '<button class="btn btn-sm" onclick="editFeePolicy(\'' +
-              escapeHtml(policy.policy_id) + '\')">Edit</button>' +
-            '</div>';
-        });
-        target.innerHTML = html;
-      }
-
-      function populateFeePolicyScopes() {
-        var select = document.getElementById('lf-policy-scope');
-        if (!select) return;
-        var previous = select.value;
-        var html = '<option value="ALL_ACTIVE_LEASES">All active leases</option>';
-        (state.lateFeeLeases || []).forEach(function (lease) {
-          if (lease.status !== 'ACTIVE' && lease.status !== 'FUTURE') return;
-          var label = lease.lease_id +
-            (lease.tenant_name ? ' · ' + lease.tenant_name : '') +
-            (lease.rent_dollars ? ' · ' + lease.rent_dollars + '/mo' : '') +
-            (lease.status !== 'ACTIVE' ? ' · ' + lease.status.toLowerCase() : '');
-          html += '<option value="' + escapeHtml(lease.lease_id) + '">' +
-            escapeHtml(label) + '</option>';
-        });
-        select.innerHTML = html;
-        if (previous && optionExists(select, previous)) select.value = previous;
-      }
-
-      function updateFeePolicyAmountLabel() {
-        var type = document.getElementById('lf-policy-type').value;
-        var label = document.getElementById('lf-policy-amount-label');
-        var input = document.getElementById('lf-policy-amount');
-        if (type === 'PERCENT') {
-          label.textContent = 'Rate (% of monthly rent)';
-          input.placeholder = '5';
-        } else {
-          label.textContent = 'Fee amount (dollars)';
-          input.placeholder = '50.00';
-        }
-      }
-
-      function resetFeePolicyForm() {
-        state.editingFeePolicyId = '';
-        document.getElementById('lf-policy-type').value = 'FIXED';
-        document.getElementById('lf-policy-amount').value = '';
-        document.getElementById('lf-policy-effective').value = todayDateString();
-        document.getElementById('lf-policy-notes').value = '';
-        document.getElementById('lf-policy-errors').textContent = '';
-        document.getElementById('late-fee-msg').innerHTML = '';
-        var scope = document.getElementById('lf-policy-scope');
-        if (scope) scope.value = 'ALL_ACTIVE_LEASES';
-        updateFeePolicyAmountLabel();
-      }
-
-      function editFeePolicy(policyId) {
-        var policy = null;
-        (state.feePolicies || []).forEach(function (candidate) {
-          if (String(candidate.policy_id) === String(policyId)) policy = candidate;
-        });
-        if (!policy) return;
-        state.editingFeePolicyId = policy.policy_id;
-        document.getElementById('lf-policy-type').value = policy.type || 'FIXED';
-        document.getElementById('lf-policy-amount').value = policy.type === 'PERCENT'
-          ? String(Math.round(Number(policy.amount_or_rate) * 10000) / 100)
-          : (parseInt(policy.amount_or_rate, 10) / 100).toFixed(2);
-        document.getElementById('lf-policy-effective').value = policy.effective_from || '';
-        document.getElementById('lf-policy-notes').value = policy.notes || '';
-        document.getElementById('lf-policy-errors').textContent = '';
-        document.getElementById('late-fee-msg').innerHTML =
-          '<div class="scope-note">Editing ' + escapeHtml(policy.policy_id) + '.</div>';
-        var scope = document.getElementById('lf-policy-scope');
-        if (scope) {
-          var value = policy.lease_id_or_scope || 'ALL_ACTIVE_LEASES';
-          if (!optionExists(scope, value)) {
-            var option = document.createElement('option');
-            option.value = value;
-            option.textContent = value;
-            scope.appendChild(option);
-          }
-          scope.value = value;
-        }
-        updateFeePolicyAmountLabel();
-      }
-
-      function saveLateFeePolicy() {
-        var errors = document.getElementById('lf-policy-errors');
-        var message = document.getElementById('late-fee-msg');
-        errors.textContent = '';
-        message.innerHTML = '';
-        var type = document.getElementById('lf-policy-type').value;
-        var raw = String(document.getElementById('lf-policy-amount').value || '').trim();
-        var amountOrRate = '';
-        if (type === 'PERCENT') {
-          var percent = Number(raw.replace('%', '').trim());
-          if (!isFinite(percent) || percent <= 0 || percent > 100) {
-            errors.textContent = 'Enter a percentage greater than 0 and at most 100.';
-            return;
-          }
-          amountOrRate = String(percent / 100);
-        } else {
-          var cents = parseDollarsToCents(raw);
-          if (cents === null || cents <= 0) {
-            errors.textContent = 'Enter a fixed fee greater than $0.';
-            return;
-          }
-          amountOrRate = String(cents);
-        }
-
-        var payload = {
-          policy_id: state.editingFeePolicyId || '',
-          lease_id_or_scope: document.getElementById('lf-policy-scope').value,
-          type: type,
-          amount_or_rate: amountOrRate,
-          effective_from: document.getElementById('lf-policy-effective').value,
-          active: true,
-          notes: document.getElementById('lf-policy-notes').value,
-        };
-        var button = document.getElementById('lf-policy-save');
-        button.disabled = true;
-        serverCall('saveFeePolicy', [payload], {
-          success: function (result) {
-            button.disabled = false;
-            if (!result || result.success === false) {
-              errors.textContent = ((result && result.errors) || ['Could not save the late-fee policy.'])
-                .join(' ');
-              return;
-            }
-            state.editingFeePolicyId = '';
-            var unlinkedCount = (result.unlinked_lease_ids || []).length;
-            message.innerHTML = '<div class="success-msg">Saved ' +
-              escapeHtml(result.policy_id) + ' and applied it to ' +
-              (result.applied_lease_ids || []).length + ' lease(s)' +
-              (unlinkedCount > 0 ? ', removed it from ' + unlinkedCount + ' lease(s)' : '') +
-              '. No fee was posted.</div>';
-            loadLateFeeSettings();
-          },
-          failure: function (err) {
-            button.disabled = false;
-            errors.textContent = 'Could not save the late-fee policy: ' + err;
-          },
-        });
-      }
-
-      function loadLateFeeSettings() {
-        var target = document.getElementById('late-fee-list');
-        if (!target) return;
-        target.innerHTML = '<div class="scope-note">Loading late-fee policies…</div>';
-        serverCall('listFeePolicies', [], {
-          success: function (policies) {
-            state.feePolicies = Array.isArray(policies) ? policies : [];
-            renderFeePolicyList();
-          },
-          failure: function (err) {
-            target.innerHTML = '<div class="error-text">Could not load late-fee policies: ' +
-              escapeHtml(err) + '</div>';
-          },
-        });
-        serverCall('listLeases', [{}], {
-          success: function (leases) {
-            state.lateFeeLeases = Array.isArray(leases) ? leases : [];
-            populateFeePolicyScopes();
-          },
-          failure: function () {
-            state.lateFeeLeases = [];
-            populateFeePolicyScopes();
-          },
-        });
-        document.getElementById('lf-policy-effective').value =
-          document.getElementById('lf-policy-effective').value || todayDateString();
-        updateFeePolicyAmountLabel();
-      }
-
-      // ============================================================
       // Notifications (INC-06 dry run; simplified preview flow)
       // ============================================================
       function notificationSelectedType() {
@@ -3894,10 +3816,10 @@
         var readiness = '<span class="badge badge-warning">PREVIEW ONLY — NOTHING IS SENT</span>';
         var warnings = workflow.warnings || [];
         for (var w = 0; w < warnings.length; w++) {
-          if (warnings[w].type === 'FEE_POLICY_NOT_AUTHORIZED') {
+          if (warnings[w].type === 'LATE_FEE_NOT_CONFIGURED') {
             readiness += '<div class="scope-note" style="margin-top:.5rem">Some tenants ' +
-              'have no authorized late-fee policy; their reminder shows outstanding rent only. ' +
-              'Review the late-fee policy in Settings.</div>';
+              'have no configured Late Fee Amount; their reminder shows outstanding rent only. ' +
+              'Set the Late Fee Amount on each lease (enter 0 if no late fee applies).</div>';
             break;
           }
         }

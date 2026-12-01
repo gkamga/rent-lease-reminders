@@ -238,6 +238,10 @@ function createRuntime(ss, options = {}) {
     'src/services/Import.gs',
     'src/services/DateTime.gs',
     'src/services/Validation.gs',
+    'src/services/LedgerMath.gs',
+    // Tenant rent is read from / written to the applicable lease, whose
+    // eligibility is defined in RentLedger.gs.
+    'src/services/RentLedger.gs',
     'src/services/TenantLease.gs',
   ];
   for (const file of files) {
@@ -427,7 +431,7 @@ test('validateLeaseData_ accepts valid data', () => {
     tenant_id: 'T-001',
     start_date: '2026-01-01',
     end_date: '2027-01-01',
-    rent_cents: '150000',
+    rent_cents: '150000', tenant_rent_cents: '150000', late_fee_cents: '0',
     due_day: '1',
     status: 'ACTIVE',
   };
@@ -442,7 +446,7 @@ test('validateLeaseData_ rejects inverted dates', () => {
     tenant_id: 'T-001',
     start_date: '2027-01-01',
     end_date: '2026-01-01',
-    rent_cents: '150000',
+    rent_cents: '150000', tenant_rent_cents: '150000', late_fee_cents: '0',
     due_day: '1',
     status: 'ACTIVE',
   };
@@ -457,7 +461,7 @@ test('validateLeaseData_ checks tenant reference', () => {
     tenant_id: 'T-NONEXISTENT',
     start_date: '2026-01-01',
     end_date: '2027-01-01',
-    rent_cents: '150000',
+    rent_cents: '150000', tenant_rent_cents: '150000', late_fee_cents: '0',
     due_day: '1',
     status: 'ACTIVE',
   };
@@ -476,7 +480,7 @@ test('validateLeaseData_ detects overlapping leases', () => {
     tenant_id: 'T-001',
     start_date: '2026-06-01',
     end_date: '2026-12-01',
-    rent_cents: '150000',
+    rent_cents: '150000', tenant_rent_cents: '150000', late_fee_cents: '0',
     due_day: '1',
     status: 'ACTIVE',
   };
@@ -738,7 +742,7 @@ function smsTenant(overrides) {
 function smsLease(overrides) {
   return Object.assign({
     lease_id: 'L-001', tenant_id: 'T-001', start_date: '2026-01-01',
-    end_date: '2027-12-31', rent_cents: '150000', due_day: '1',
+    end_date: '2027-12-31', rent_cents: '150000', tenant_rent_cents: '150000', late_fee_cents: '0', due_day: '1',
     status: 'ACTIVE', renewal_status: 'PENDING', superseded_by_lease_id: '',
     late_fee_policy_id: '', updated_at: 'now',
   }, overrides || {});
@@ -1431,7 +1435,7 @@ test('listLeases_ returns decorated results', () => {
 
   const leaseRows = [
     { lease_id: 'L-001', tenant_id: 'T-001', start_date: '2026-01-01', end_date: '2027-01-01',
-      rent_cents: '150000', due_day: '1', status: 'ACTIVE', renewal_status: 'PENDING',
+      rent_cents: '150000', tenant_rent_cents: '150000', late_fee_cents: '0', due_day: '1', status: 'ACTIVE', renewal_status: 'PENDING',
       superseded_by_lease_id: '', late_fee_policy_id: '', updated_at: 'now' },
   ];
   populateSheet(context, ss, 'Leases', leaseRows);
@@ -1454,8 +1458,8 @@ test('listLeases_ filters by status', () => {
   populateSheet(context, ss, 'Tenants', tenantRows);
 
   const leaseRows = [
-    { lease_id: 'L-001', tenant_id: 'T-001', start_date: '2026-01-01', end_date: '2027-01-01', rent_cents: '1000', due_day: '1', status: 'ACTIVE', renewal_status: '', superseded_by_lease_id: '', late_fee_policy_id: '', updated_at: 'now' },
-    { lease_id: 'L-002', tenant_id: 'T-001', start_date: '2025-01-01', end_date: '2025-12-31', rent_cents: '1000', due_day: '1', status: 'EXPIRED', renewal_status: '', superseded_by_lease_id: '', late_fee_policy_id: '', updated_at: 'now' },
+    { lease_id: 'L-001', tenant_id: 'T-001', start_date: '2026-01-01', end_date: '2027-01-01', rent_cents: '1000', tenant_rent_cents: '1000', late_fee_cents: '0', due_day: '1', status: 'ACTIVE', renewal_status: '', superseded_by_lease_id: '', late_fee_policy_id: '', updated_at: 'now' },
+    { lease_id: 'L-002', tenant_id: 'T-001', start_date: '2025-01-01', end_date: '2025-12-31', rent_cents: '1000', tenant_rent_cents: '1000', late_fee_cents: '0', due_day: '1', status: 'EXPIRED', renewal_status: '', superseded_by_lease_id: '', late_fee_policy_id: '', updated_at: 'now' },
   ];
   populateSheet(context, ss, 'Leases', leaseRows);
 
@@ -1485,7 +1489,7 @@ test('getLease_ returns decorated lease', () => {
 
   const leaseRows = [
     { lease_id: 'L-001', tenant_id: 'T-001', start_date: '2026-01-01', end_date: '2027-01-01',
-      rent_cents: '150000', due_day: '1', status: 'ACTIVE', renewal_status: 'PENDING',
+      rent_cents: '150000', tenant_rent_cents: '150000', late_fee_cents: '0', due_day: '1', status: 'ACTIVE', renewal_status: 'PENDING',
       superseded_by_lease_id: '', late_fee_policy_id: 'FP-FIX50', updated_at: 'now' },
   ];
   populateSheet(context, ss, 'Leases', leaseRows);
@@ -1513,7 +1517,7 @@ test('saveLease_ creates new lease', () => {
     tenant_id: 'T-001',
     start_date: '2027-01-01',
     end_date: '2027-12-31',
-    rent_cents: '200000',
+    rent_cents: '200000', tenant_rent_cents: '200000', late_fee_cents: '0',
     due_day: '1',
     status: 'ACTIVE',
   };
@@ -1546,7 +1550,7 @@ test('saveLease_ detects overlapping dates and still saves', () => {
   populateSheet(context, ss, 'Tenants', tenantRows);
 
   const leaseRows = [
-    { lease_id: 'L-001', tenant_id: 'T-001', start_date: '2026-01-01', end_date: '2027-01-01', rent_cents: '150000', due_day: '1', status: 'ACTIVE', renewal_status: '', superseded_by_lease_id: '', late_fee_policy_id: '', updated_at: 'now' },
+    { lease_id: 'L-001', tenant_id: 'T-001', start_date: '2026-01-01', end_date: '2027-01-01', rent_cents: '150000', tenant_rent_cents: '150000', late_fee_cents: '0', due_day: '1', status: 'ACTIVE', renewal_status: '', superseded_by_lease_id: '', late_fee_policy_id: '', updated_at: 'now' },
   ];
   populateSheet(context, ss, 'Leases', leaseRows);
 
@@ -1554,7 +1558,7 @@ test('saveLease_ detects overlapping dates and still saves', () => {
     tenant_id: 'T-001',
     start_date: '2026-06-01',
     end_date: '2026-12-31',
-    rent_cents: '150000',
+    rent_cents: '150000', tenant_rent_cents: '150000', late_fee_cents: '0',
     due_day: '1',
     status: 'ACTIVE',
   };
@@ -1582,7 +1586,7 @@ function setupSupersessionContext(leases, tenants) {
 function supersessionLease(id, tenantId, start, end, successor, status) {
   return {
     lease_id: id, tenant_id: tenantId, start_date: start, end_date: end,
-    rent_cents: '150000', due_day: '1', status: status || 'ACTIVE',
+    rent_cents: '150000', tenant_rent_cents: '150000', late_fee_cents: '0', due_day: '1', status: status || 'ACTIVE',
     renewal_status: '', superseded_by_lease_id: successor || '',
     late_fee_policy_id: '', updated_at: 'now',
   };
@@ -1597,7 +1601,7 @@ test('saveLease_ preserves superseded_by_lease_id when an edit omits the field',
   const result = context.saveLease_({
     lease_id: 'L-001', tenant_id: 'T-001',
     start_date: '2026-01-01', end_date: '2027-01-31',
-    rent_cents: '150000', due_day: '1', status: 'ACTIVE',
+    rent_cents: '150000', tenant_rent_cents: '150000', late_fee_cents: '0', due_day: '1', status: 'ACTIVE',
   });
   assert.equal(result.success, true);
   assert.equal(context.getLease_('L-001').superseded_by_lease_id, 'L-002');
@@ -1606,7 +1610,7 @@ test('saveLease_ preserves superseded_by_lease_id when an edit omits the field',
   const blank = context.saveLease_({
     lease_id: 'L-001', tenant_id: 'T-001',
     start_date: '2026-01-01', end_date: '2027-01-31',
-    rent_cents: '150000', due_day: '1', status: 'ACTIVE',
+    rent_cents: '150000', tenant_rent_cents: '150000', late_fee_cents: '0', due_day: '1', status: 'ACTIVE',
     superseded_by_lease_id: '',
   });
   assert.equal(blank.success, true);
@@ -1622,7 +1626,7 @@ test('saveLease_ clears superseded_by_lease_id only on an explicit clear', () =>
   const result = context.saveLease_({
     lease_id: 'L-001', tenant_id: 'T-001',
     start_date: '2026-01-01', end_date: '2027-01-31',
-    rent_cents: '150000', due_day: '1', status: 'ACTIVE',
+    rent_cents: '150000', tenant_rent_cents: '150000', late_fee_cents: '0', due_day: '1', status: 'ACTIVE',
     superseded_by_lease_id: '', clear_superseded: true,
   });
   assert.equal(result.success, true);
@@ -1640,7 +1644,7 @@ test('saveLease_ refuses self-reference, missing, cross-tenant and gap successor
   const base = {
     lease_id: 'L-001', tenant_id: 'T-001',
     start_date: '2026-01-01', end_date: '2027-01-31',
-    rent_cents: '150000', due_day: '1', status: 'ACTIVE',
+    rent_cents: '150000', tenant_rent_cents: '150000', late_fee_cents: '0', due_day: '1', status: 'ACTIVE',
   };
 
   const self = context.saveLease_(Object.assign({}, base, { superseded_by_lease_id: 'L-001' }));
@@ -1669,7 +1673,7 @@ test('saveLease_ refuses a supersession cycle', () => {
   const result = context.saveLease_({
     lease_id: 'L-002', tenant_id: 'T-001',
     start_date: '2026-01-01', end_date: '2028-01-31',
-    rent_cents: '150000', due_day: '1', status: 'ACTIVE',
+    rent_cents: '150000', tenant_rent_cents: '150000', late_fee_cents: '0', due_day: '1', status: 'ACTIVE',
     superseded_by_lease_id: 'L-001',
   });
   assert.equal(result.success, false);
@@ -1685,7 +1689,7 @@ test('editing a lease refuses to invalidate a link held by another lease', () =>
   const result = context.saveLease_({
     lease_id: 'L-002', tenant_id: 'T-002',
     start_date: '2027-02-01', end_date: '2028-01-31',
-    rent_cents: '150000', due_day: '1', status: 'FUTURE',
+    rent_cents: '150000', tenant_rent_cents: '150000', late_fee_cents: '0', due_day: '1', status: 'FUTURE',
   });
   assert.equal(result.success, false);
   assert.ok(result.errors.some(e => e.indexOf('Affected lease L-001') !== -1));
@@ -1700,7 +1704,7 @@ test('saveLease_ writes a LEASE_UPDATED audit row', () => {
   const result = context.saveLease_({
     lease_id: 'L-001', tenant_id: 'T-001',
     start_date: '2026-01-01', end_date: '2027-01-31',
-    rent_cents: '160000', due_day: '1', status: 'ACTIVE',
+    rent_cents: '160000', tenant_rent_cents: '160000', late_fee_cents: '0', due_day: '1', status: 'ACTIVE',
   });
   assert.equal(result.success, true);
   const audit = context.getRows_('AuditLog').find(a => a.action === 'LEASE_UPDATED');
@@ -2128,7 +2132,7 @@ function leaseRowWithDates(leaseId, tenantId, startDate, endDate, extra = {}) {
     tenant_id: tenantId,
     start_date: startDate,
     end_date: endDate,
-    rent_cents: '150000',
+    rent_cents: '150000', tenant_rent_cents: '150000', late_fee_cents: '0',
     due_day: '1',
     status: 'ACTIVE',
     renewal_status: '',
@@ -2240,7 +2244,7 @@ test('B-01: saveLease_ then reread survives Sheets coercing dates to Date cells'
     tenant_id: 'T-001',
     start_date: '2027-01-01',
     end_date: '2027-12-31',
-    rent_cents: '200000',
+    rent_cents: '200000', tenant_rent_cents: '200000', late_fee_cents: '0',
     due_day: '1',
     status: 'ACTIVE',
   });
@@ -2309,7 +2313,7 @@ test('B-01: editing a lease with Date inputs writes canonical strings', () => {
     tenant_id: 'T-001',
     start_date: sheetDate(2026, 2, 1),
     end_date: sheetDate(2027, 1, 28),
-    rent_cents: '175000',
+    rent_cents: '175000', tenant_rent_cents: '175000', late_fee_cents: '0',
     due_day: '1',
     status: 'ACTIVE',
   });
@@ -2743,12 +2747,213 @@ test('FR-04: saveLease_ changed edit bumps updated_at and audits', () => {
   ]);
 
   const result = context.saveLease_(Object.assign({}, smsLease({
-    lease_id: 'L-001', rent_cents: '160000', updated_at: 'old',
+    lease_id: 'L-001', rent_cents: '160000', tenant_rent_cents: '160000', late_fee_cents: '0', updated_at: 'old',
   })));
   assert.equal(result.success, true);
   assert.equal(result.unchanged, false);
   const row = context.getRows_('Leases').find(l => l.lease_id === 'L-001');
   assert.notEqual(row.updated_at, 'old', 'a real change must bump the timestamp');
+});
+
+// =====================================================================
+// INC-10 FR-03: Tenant Rent / Total Rent through the tenant workflow
+// =====================================================================
+
+function tenantSavePayload(overrides) {
+  return Object.assign({
+    tenant_id: 'T-001', name: 'Tenant One', property_id: 'P1', unit: 'Unit-1',
+    email: 'tenant@rent-fixture.test', phone_e164: '+14785550101',
+    city: '', state: '', zip: '', active: 'True', email_allowed: 'True',
+    preferred_channel: 'BOTH', occupancy: 'OCCUPIED',
+  }, overrides || {});
+}
+
+function wideLease(overrides) {
+  return smsLease(Object.assign({
+    start_date: '2020-01-01', end_date: '2099-12-31',
+  }, overrides || {}));
+}
+
+test('the Tenants tab stores no rent columns; the lease is authoritative', () => {
+  const ss = new MockSpreadsheet('Test');
+  const { context } = createRuntime(ss);
+  const cols = context.TAB_SCHEMAS_.Tenants.columns;
+  assert.equal(cols.includes('rent_cents'), false, 'no Total Rent on the Tenant record');
+  assert.equal(cols.includes('tenant_rent_cents'), false, 'no Tenant Rent on the Tenant record');
+});
+
+test('saveTenant_ writes rent to the applicable lease and leaves the tenant timestamp alone', () => {
+  const { context } = setupSmsContext(
+    [smsTenant({ updated_at: 'tenant-old' })],
+    [wideLease({ lease_id: 'L-001', updated_at: 'lease-old' })]
+  );
+  const auditBefore = context.getRows_('AuditLog').length;
+
+  const result = context.saveTenant_(tenantSavePayload({
+    rent_cents: '180000', tenant_rent_cents: '45000',
+  }));
+  assert.equal(result.success, true, (result.errors || []).join('; '));
+  assert.equal(result.rent_updated, true);
+
+  const lease = context.getRows_('Leases').find(l => l.lease_id === 'L-001');
+  assert.equal(lease.rent_cents, '180000', 'Total Rent is written to the lease');
+  assert.equal(lease.tenant_rent_cents, '45000', 'Tenant Rent is written to the lease');
+  assert.notEqual(lease.updated_at, 'lease-old', 'rent-only change updates the lease timestamp');
+
+  const tenant = context.getRows_('Tenants').find(t => t.tenant_id === 'T-001');
+  assert.equal(tenant.updated_at, 'tenant-old', 'rent-only change does not bump the tenant timestamp');
+
+  const audit = context.getRows_('AuditLog');
+  assert.equal(audit.length, auditBefore + 1, 'exactly one modification entry');
+  assert.equal(audit[audit.length - 1].action, 'LEASE_UPDATED');
+  assert.ok(/Tenant Rent/.test(audit[audit.length - 1].reason), audit[audit.length - 1].reason);
+  assert.equal(audit.some(e => e.action === 'TENANT_UPDATED'), false,
+    'a rent-only change writes no tenant audit entry');
+});
+
+test('saveTenant_ tenant-only change updates the tenant and leaves the lease untouched', () => {
+  const { context } = setupSmsContext(
+    [smsTenant({ updated_at: 'tenant-old' })],
+    [wideLease({ lease_id: 'L-001', updated_at: 'lease-old', rent_cents: '150000' })]
+  );
+
+  // The real tenant form submits the prefilled (equal) rent alongside a
+  // tenant-only edit; that must not touch the lease or bump its timestamp.
+  const result = context.saveTenant_(tenantSavePayload({
+    name: 'Tenant One Renamed', rent_cents: '150000', tenant_rent_cents: '150000',
+  }));
+  assert.equal(result.success, true);
+  assert.equal(result.rent_updated, false);
+
+  const tenant = context.getRows_('Tenants').find(t => t.tenant_id === 'T-001');
+  assert.equal(tenant.name, 'Tenant One Renamed');
+  assert.notEqual(tenant.updated_at, 'tenant-old', 'a tenant change bumps the tenant timestamp');
+
+  const lease = context.getRows_('Leases').find(l => l.lease_id === 'L-001');
+  assert.equal(lease.updated_at, 'lease-old', 'a tenant-only change does not touch the lease');
+});
+
+test('saveTenant_ applies a multi-record change and audits both records', () => {
+  const { context } = setupSmsContext(
+    [smsTenant({ updated_at: 'tenant-old' })],
+    [wideLease({ lease_id: 'L-001', updated_at: 'lease-old' })]
+  );
+
+  const result = context.saveTenant_(tenantSavePayload({
+    name: 'Tenant One Renamed', rent_cents: '180000', tenant_rent_cents: '45000',
+  }));
+  assert.equal(result.success, true);
+
+  const tenant = context.getRows_('Tenants').find(t => t.tenant_id === 'T-001');
+  const lease = context.getRows_('Leases').find(l => l.lease_id === 'L-001');
+  assert.equal(tenant.name, 'Tenant One Renamed');
+  assert.notEqual(tenant.updated_at, 'tenant-old');
+  assert.equal(lease.rent_cents, '180000');
+  assert.notEqual(lease.updated_at, 'lease-old');
+
+  const actions = context.getRows_('AuditLog').map(e => e.action);
+  assert.ok(actions.includes('TENANT_UPDATED'));
+  assert.ok(actions.includes('LEASE_UPDATED'));
+});
+
+test('saveTenant_ rejects invalid rent before writing any record', () => {
+  const cases = [
+    { rent_cents: '180000', tenant_rent_cents: '180001' }, // tenant > total
+    { rent_cents: '0', tenant_rent_cents: '0' }, // total must be positive
+    { rent_cents: '180000', tenant_rent_cents: '-1' }, // negative
+    { rent_cents: '180000', tenant_rent_cents: '1.5' }, // fractional
+  ];
+  for (const rent of cases) {
+    const { context } = setupSmsContext(
+      [smsTenant({ updated_at: 'tenant-old' })],
+      [wideLease({ lease_id: 'L-001', updated_at: 'lease-old', rent_cents: '150000', tenant_rent_cents: '150000' })]
+    );
+    const auditBefore = context.getRows_('AuditLog').length;
+
+    const result = context.saveTenant_(tenantSavePayload({
+      // A valid tenant rename must not be persisted when the rent is invalid.
+      name: 'Should Not Persist', rent_cents: rent.rent_cents,
+      tenant_rent_cents: rent.tenant_rent_cents,
+    }));
+    assert.equal(result.success, false, JSON.stringify(rent));
+    assert.ok(result.errors.length > 0);
+
+    const tenant = context.getRows_('Tenants').find(t => t.tenant_id === 'T-001');
+    assert.equal(tenant.name, 'Tenant One', 'the tenant change is not partially persisted');
+    assert.equal(tenant.updated_at, 'tenant-old');
+    const lease = context.getRows_('Leases').find(l => l.lease_id === 'L-001');
+    assert.equal(lease.rent_cents, '150000', 'the lease is not partially written');
+    assert.equal(lease.tenant_rent_cents, '150000');
+    assert.equal(lease.updated_at, 'lease-old');
+    assert.equal(context.getRows_('AuditLog').length, auditBefore, 'no audit entry for a refused save');
+  }
+});
+
+test('saveTenant_ refuses rent entry when the tenant has no applicable lease', () => {
+  const { context } = setupSmsContext(
+    [smsTenant()],
+    [smsLease({ lease_id: 'L-001', start_date: '2020-01-01', end_date: '2021-12-31', updated_at: 'lease-old' })]
+  );
+  const auditBefore = context.getRows_('AuditLog').length;
+
+  const result = context.saveTenant_(tenantSavePayload({
+    rent_cents: '180000', tenant_rent_cents: '45000',
+  }));
+  assert.equal(result.success, false);
+  assert.match(result.errors.join(' '), /no applicable lease/i);
+  assert.equal(context.getRows_('Leases')[0].updated_at, 'lease-old');
+  assert.equal(context.getRows_('AuditLog').length, auditBefore);
+});
+
+test('saveTenant_ refuses rent entry when multiple applicable leases are ambiguous', () => {
+  const { context } = setupSmsContext(
+    [smsTenant()],
+    [
+      wideLease({ lease_id: 'L-001', updated_at: 'lease-old' }),
+      wideLease({ lease_id: 'L-002', updated_at: 'lease-old' }),
+    ]
+  );
+  const auditBefore = context.getRows_('AuditLog').length;
+
+  const result = context.saveTenant_(tenantSavePayload({
+    rent_cents: '180000', tenant_rent_cents: '45000',
+  }));
+  assert.equal(result.success, false);
+  assert.match(result.errors.join(' '), /more than one applicable lease/i);
+  assert.equal(context.getRows_('Leases').every(l => l.updated_at === 'lease-old'), true);
+  assert.equal(context.getRows_('AuditLog').length, auditBefore);
+});
+
+test('saveTenant_ unchanged save with equal rent writes nothing', () => {
+  const { context } = setupSmsContext(
+    [smsTenant({ updated_at: 'tenant-old' })],
+    [wideLease({ lease_id: 'L-001', updated_at: 'lease-old', rent_cents: '180000', tenant_rent_cents: '45000' })]
+  );
+  const auditBefore = context.getRows_('AuditLog').length;
+
+  const result = context.saveTenant_(tenantSavePayload({
+    rent_cents: '180000', tenant_rent_cents: '45000',
+  }));
+  assert.equal(result.success, true);
+  assert.equal(result.unchanged, true);
+  assert.equal(result.rent_updated, false);
+  assert.equal(context.getRows_('Tenants').find(t => t.tenant_id === 'T-001').updated_at, 'tenant-old');
+  assert.equal(context.getRows_('Leases').find(l => l.lease_id === 'L-001').updated_at, 'lease-old');
+  assert.equal(context.getRows_('AuditLog').length, auditBefore);
+});
+
+test('getTenant_ exposes applicable rent for the form and flags ambiguity', () => {
+  const { context } = setupSmsContext(
+    [smsTenant()],
+    [wideLease({ lease_id: 'L-001', rent_cents: '180000', tenant_rent_cents: '45000' })]
+  );
+  const tenant = context.getTenant_('T-001');
+  assert.equal(tenant.applicable_lease_id, 'L-001');
+  assert.equal(tenant.applicable_lease_ambiguous, false);
+  assert.equal(tenant.rent_cents, 180000);
+  assert.equal(tenant.tenant_rent_cents, 45000);
+  assert.equal(tenant.rent_dollars, '$1800.00');
+  assert.equal(tenant.tenant_rent_dollars, '$450.00');
 });
 
 // =====================================================================

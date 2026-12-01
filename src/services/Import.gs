@@ -73,6 +73,21 @@ function buildImportPreview_(importRows) {
       continue;
     }
 
+    // INC-10: imports must obey the same integer-cent amount rules as a save.
+    // A persisted tenant_rent_cents greater than Total Rent would otherwise
+    // produce an inflated upcoming payment demand, and an over-ceiling or
+    // negative amount would be silently dropped on read. Fail closed here.
+    if (tabName === 'Leases') {
+      var leaseAmountErrors = validateImportedLeaseAmounts_(rows);
+      if (leaseAmountErrors.length > 0) {
+        errors.push({ tab: tabName, type: 'invalid_lease_amounts', details: leaseAmountErrors });
+        summary[tabName] = {
+          status: 'ERROR', reason: 'Invalid lease amounts', errorCount: leaseAmountErrors.length,
+        };
+        continue;
+      }
+    }
+
     // Detect duplicate unique keys for Charges tab
     if (tabName === 'Charges') {
       var uniqueKeyDups = findDuplicateUniqueKeys_(rows);
@@ -329,6 +344,63 @@ function sanitizeImportedTenantRows_(rows) {
 }
 
 /**
+ * Backfill the INC-10 lease columns on imported rows that predate them, so a
+ * legacy import produces the same system-initialized state as the migration:
+ * `late_fee_cents` defaults to `0` ("no late fee applies") and
+ * `tenant_rent_cents` stays empty ("unrecorded").
+ */
+/**
+ * Validate the INC-10 lease amount columns on imported rows. Missing
+ * `tenant_rent_cents`/`late_fee_cents` are allowed (a legacy import) and are
+ * defaulted by `backfillLeaseImportColumns_`; a supplied value must be a valid
+ * integer within the ledger ceiling, Tenant Rent may not exceed Total Rent, and
+ * Total Rent must be positive. Returns one human-readable error per bad row.
+ */
+function validateImportedLeaseAmounts_(rows) {
+  var errors = [];
+  for (var i = 0; i < (rows || []).length; i++) {
+    var row = rows[i] || {};
+    var total = parsePositiveCents_(row.rent_cents);
+    if (total === null) {
+      errors.push('Row ' + (i + 1) +
+        ': rent_cents (Total Rent) must be a positive integer within the ledger ceiling.');
+      continue;
+    }
+    var tenantRaw = row.tenant_rent_cents;
+    if (!(tenantRaw === undefined || tenantRaw === null || String(tenantRaw).trim() === '')) {
+      var tenant = parseNonNegativeCents_(tenantRaw);
+      if (tenant === null) {
+        errors.push('Row ' + (i + 1) +
+          ': tenant_rent_cents (Tenant Rent) must be a non-negative integer within the ledger ceiling.');
+      } else if (tenant > total) {
+        errors.push('Row ' + (i + 1) +
+          ': tenant_rent_cents (Tenant Rent) cannot exceed rent_cents (Total Rent).');
+      }
+    }
+    var feeRaw = row.late_fee_cents;
+    if (!(feeRaw === undefined || feeRaw === null || String(feeRaw).trim() === '')) {
+      if (parseNonNegativeCents_(feeRaw) === null) {
+        errors.push('Row ' + (i + 1) +
+          ': late_fee_cents (Late Fee Amount) must be a non-negative integer within the ledger ceiling.');
+      }
+    }
+  }
+  return errors;
+}
+
+function backfillLeaseImportColumns_(rows) {
+  for (var i = 0; i < (rows || []).length; i++) {
+    var row = rows[i];
+    if (row.tenant_rent_cents === undefined) {row.tenant_rent_cents = '';}
+    if (row.late_fee_cents === undefined || row.late_fee_cents === null ||
+        String(row.late_fee_cents).trim() === '') {
+      row.late_fee_cents = '0';
+    }
+  }
+  return rows;
+}
+
+/**
  * Merge imported tenant rows over the stored ones by tenant_id.
  *
  * An import is not a deletion. A tenant omitted from the file is retained
@@ -387,6 +459,12 @@ function executeImport_(importRows) {
           rows = mergeImportedTenantRows_(
             getRows_('Tenants') || [], sanitizeImportedTenantRows_(rows)
           );
+        } else if (tabName === 'Leases') {
+          // INC-10: a legacy lease import (without the new columns) gets the
+          // same system-initialized defaults as the migration — no late fee,
+          // and an unrecorded Tenant Rent that is never assumed to equal Total
+          // Rent.
+          rows = backfillLeaseImportColumns_(rows);
         }
         setRows_(tabName, rows);
         imported.push(tabName);
