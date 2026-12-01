@@ -1,6 +1,6 @@
 # INC-09 Report — Core usability (FR-01, FR-04, FR-08)
 
-**Status:** Implemented and merged (PR #26, merge `6829868`). The narrowly scoped manual-acceptance correction is recorded in §18 and merged as PR #27 (merge `187775f`); owner manual acceptance remains pending, so INC-09 is not yet marked fully accepted. No live delivery, deployment, trigger installation, scope addition or fee auto-posting occurred.
+**Status:** **ACCEPTED** (owner acceptance 2026-11-30). Implemented and merged (PR #26, merge `6829868`), with the narrowly scoped manual-acceptance correction recorded in §18 and merged as PR #27 (merge `187775f`). All seven outstanding manual-acceptance checks passed (§19). Final engineering baseline: 762 Node + 15 Python = 777 passing tests. No live delivery, deployment, trigger installation, scope addition or fee auto-posting occurred.
 
 **Authorization:** Conditional owner authorization recorded in `docs/PRE-PRODUCTION-ENHANCEMENTS-PLAN.md` §12 (owner review, 2026-11-28). All decisions D1–D5 are now resolved; none of the future-increment decisions (D3/INC-10, D5/INC-13) affect INC-09 scope, schema, security, data integrity or acceptance criteria. Final remediation (six review findings) authorized 2026-11-29.
 
@@ -288,4 +288,18 @@ Non-blocking notes and dispositions:
 8. Unchanged saves produce no misleading modification events.
 9. Email and SMS delivery remain disabled.
 
-Previously completed INC-09 acceptance tests need not be repeated unless a regression is identified. INC-09 remains not fully accepted until the owner confirms this checklist.
+Previously completed INC-09 acceptance tests need not be repeated unless a regression is identified.
+
+## 19. Owner acceptance (2026-11-30)
+
+The owner formally confirmed all seven outstanding manual-acceptance checks passed:
+
+1. Update balances action works.
+2. Missing outstanding balance information displays dashes rather than zero.
+3. Mobile rendering is usable.
+4. Settings → Recent activity displays audit entries.
+5. The underlying DEV AuditLog captures actual business operations.
+6. Actual changes update the correct Last Updated timestamp; unchanged saves preserve timestamps and do not generate misleading audit entries.
+7. Email and SMS remain disabled, and no unintended notifications were sent.
+
+**INC-09 is formally ACCEPTED.** The conditional authorization gate is satisfied; no further INC-09 acceptance confirmation or reassessment is requested. INC-10 is authorized as the next increment.
