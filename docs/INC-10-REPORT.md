@@ -1,6 +1,6 @@
 # INC-10 Report — Simplified Late Fee Amount and Tenant/Total Rent (FR-02, FR-03)
 
-**Status:** Implemented, locally validated, protected fixtures updated under the owner's 2026-12-01 authorization, and the 2026-12-01 final-acceptance corrections applied (§18). Focused independent financial-integrity review and verification: **PASS**, no remaining blocker/major findings. Pending merge. **Not merged and not deployed.** INC-09 is ACCEPTED; INC-10 is AUTHORIZED (owner authorization 2026-11-30; protected-fixture decisions approved 2026-12-01; final-acceptance directive 2026-12-01).
+**Status:** **MERGED to `main` as merge commit `2dda6f4` (PR #28) on 2026-12-01.** Implemented, locally validated, protected fixtures updated under the owner's 2026-12-01 authorization, with the 2026-12-01 final-acceptance corrections applied (§18). Focused independent financial-integrity review and verification: **PASS**, no remaining blocker/major findings. **DEV manual acceptance is PENDING. Not deployed to DEV or PROD; no live delivery.** INC-09 is ACCEPTED; INC-10 is AUTHORIZED (owner authorization 2026-11-30; protected-fixture decisions approved 2026-12-01; final-acceptance directive 2026-12-01).
 
 **Branch:** `inc-10-financial-calculations` (base `main` @ `9813d81`).
 
@@ -23,7 +23,9 @@
 | Base | `main` @ `9813d81` |
 | INC-09 acceptance docs commit | `5b58db0` |
 | INC-10 implementation commit | `95173dd` |
-| Completion commit | the commit that adds this report (fixtures, tests, dashboard relocation, docs) |
+| Completion commit | `a6eefc5` (fixtures, import gate, dashboard relocation, docs) |
+| Final-acceptance correction commit | `914596a` |
+| Merge commit (PR #28) | `2dda6f4` |
 
 ## 3. Changed-file inventory (this completion change)
 
@@ -319,3 +321,13 @@ Do **not** assume the previous application version can safely write to the migra
 16. **Independent Last Updated.** Rent-only change bumps the lease timestamp only; tenant-only change bumps the tenant timestamp only.
 17. **No-op save.** Saving with no changes writes nothing and records no audit.
 18. **Email and SMS disabled.** `getHealth()` shows `DISABLED`; no trigger exists; no message is sent.
+
+## 22. Post-merge record (2026-12-01)
+
+- **PR #28 merged** into `main` with a normal merge commit (no squash/rebase/force-push): `2dda6f4` (`Merge pull request #28`, branch `inc-10-financial-calculations`). Head at merge: `914596a`.
+- **Local `main` synchronized** with `origin/main` at `2dda6f4`; working tree clean.
+- **`npm ci --ignore-scripts` + `npm run check` on merged `main`:** 810 Node tests (810 pass, 0 fail) and 15 Python tests (OK); `validate:data` PASS; security scan PASS (155 files; protected fixtures unchanged); `npm audit --audit-level=high` reports 0 vulnerabilities.
+- **Oracles on merged `main`:** 300/300 fixture channel decisions, 3/3 aggregate run rows, 194/194 financial balances.
+- **Post-merge GitHub CI:** Foundation validation run `46591220351` passed on `main` at `2dda6f4`.
+- **Scope:** the merge adds the INC-10 implementation (`95173dd`), the completion change (`a6eefc5`), the final-acceptance correction (`914596a`) and the INC-09 authorization docs (`5b58db0`). Protected fixtures changed only in the authorized INC-10 artifacts; the correction commit changed none.
+- **DEV manual acceptance remains PENDING. Nothing was deployed, no trigger installed, no Script Property changed, and no email/SMS sent.**

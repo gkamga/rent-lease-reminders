@@ -449,7 +449,7 @@ Renumbered into the existing backlog as **INC-09 through INC-13**, superseding t
 
 ### INC-10 — Financial and notification calculations (FR-02, FR-03)
 
-> **Implementation status (2026-12-01):** implemented on branch `inc-10-financial-calculations`; evidence in `docs/INC-10-REPORT.md`. Pending owner review and merge; not deployed.
+> **Implementation status (2026-12-01):** **merged to `main`** with a normal merge commit (`2dda6f4`, PR #28); evidence and the owner acceptance checklist are in `docs/INC-10-REPORT.md`. The final-acceptance corrections (portfolio rent metrics, tenant rent entry, partially subsidized safeguard) are included. **DEV manual acceptance is pending; not deployed to DEV or PROD; no live delivery.**
 
 Preserved owner-approved requirements (do not narrow or replace these during implementation):
 
