@@ -34,7 +34,7 @@ HEADERS = {
     "Landlords": ["landlord_id","display_name","business_name","contact_name","email","phone_e164","login_email","city","state","zip","time_zone","account_status","is_synthetic"],
     "Properties": ["property_id","property_label","address_1","city","state","zip","time_zone","owner_id","location_is_fictional"],
     "Tenants": ["tenant_id","name","first_name","last_name","property","property_id","unit","email","phone_e164","city","state","zip","active","email_allowed","sms_consent","sms_opt_out","preferred_channel","occupancy","updated_at"],
-    "Leases": ["lease_id","tenant_id","start_date","end_date","rent_cents","due_day","status","renewal_status","superseded_by_lease_id","late_fee_policy_id","updated_at"],
+    "Leases": ["lease_id","tenant_id","start_date","end_date","rent_cents","tenant_rent_cents","due_day","status","renewal_status","superseded_by_lease_id","late_fee_policy_id","late_fee_cents","updated_at"],
     "Charges": ["charge_id","lease_id","tenant_id","rent_period","category","amount_cents","due_date","policy_id","status","created_at","created_by","unique_key","note"],
     "Payments": ["payment_id","tenant_id","received_date","amount_cents","reference","status","reconciled_at","reconciled_by","reverses_payment_id","created_at","note"],
     "Allocations": ["allocation_id","payment_id","charge_id","amount_cents","status","created_at"],
@@ -165,17 +165,24 @@ for i, city in enumerate(cities, 1):
     if i == 4: renewal="DECLINED"
     if i > 47: renewal="NOT_APPLICABLE"
     policy_id = "FP-FIX50" if i==1 or i%3 == 0 else "FP-FIX75" if i%3 == 1 else "FP-PCT5"
+    # INC-10 owner decision: every existing synthetic lease is a conventional,
+    # unsubsidized lease, so Tenant Rent equals Total Rent. The Late Fee Amount
+    # initializes to 0 ("no new fee applies"); the legacy policy link and the
+    # posted historical fee charges are retained as historical evidence only.
     lease = add("Leases", lease_id=f"L-{i:03d}", tenant_id=tid, start_date=start, end_date=end,
-        rent_cents=rent_cents, due_day=1, status="ACTIVE" if active else "EXPIRED",
+        rent_cents=rent_cents, tenant_rent_cents=rent_cents, due_day=1,
+        status="ACTIVE" if active else "EXPIRED",
         renewal_status=renewal, superseded_by_lease_id="L-051" if i==6 else "",
-        late_fee_policy_id=policy_id, updated_at="2026-11-19T18:00:00-05:00")
+        late_fee_policy_id=policy_id, late_fee_cents=0,
+        updated_at="2026-11-19T18:00:00-05:00")
     leases_by_tenant[tid] = lease
 
 # One signed successor lease to exercise renewal suppression. No current-period double rent.
+successor_rent = leases_by_tenant["T-006"]["rent_cents"]+5000
 add("Leases", lease_id="L-051", tenant_id="T-006", start_date="2027-02-01", end_date="2028-01-31",
-    rent_cents=leases_by_tenant["T-006"]["rent_cents"]+5000, due_day=1, status="FUTURE",
+    rent_cents=successor_rent, tenant_rent_cents=successor_rent, due_day=1, status="FUTURE",
     renewal_status="SIGNED", superseded_by_lease_id="", late_fee_policy_id="FP-FIX50",
-    updated_at="2026-11-19T18:00:00-05:00")
+    late_fee_cents=0, updated_at="2026-11-19T18:00:00-05:00")
 
 for pid, fee_type, rate, base, rule, note in [
     ("FP-FIX50","FIXED","5000","UNPAID_RENT","Assess on 6th, if unpaid after grace","TEST ONLY — $50 placeholder, not legal advice"),
@@ -432,30 +439,21 @@ for i in range(1,51):
                 unpaid_rent_cents=r,unpaid_fee_cents=fee,prior_balance_cents=older+opening,total_due_cents=r+fee+opening+older,
                 review_status="READY",last_calculated_at=UPDATED)
 
-# ACCOUNTANT-CONFIRMED OUTSTANDING RENT (Simplified MVP 1.1).
+# ACCOUNTANT-CONFIRMED OUTSTANDING RENT (Simplified MVP 1.2 / INC-10).
 # One latest snapshot per tenant for the overdue target month, sourced from the
 # reconciled unpaid rent so the synthetic baseline stays traceable. The late fee
-# is computed from the lease's approved policy at send time, never posted.
-def resolve_fee_cents(policy, base_cents):
-    if policy["type"] == "FIXED":
-        return int(policy["amount_or_rate"])
-    if policy["type"] == "PERCENT":
-        return int(float(policy["amount_or_rate"]) * base_cents + 0.5)
-    return 0
-
+# is the recorded ledger fee/waiver if present, otherwise the lease's configured
+# per-lease Late Fee Amount; it is computed at send time and never posted.
 def overdue_fee_for(lease):
-    pid = lease.get("late_fee_policy_id", "") or ""
-    if not pid:
-        return 0
-    # A recorded POSTED fee (net of posted adjustments) or waiver is
-    # authoritative; otherwise compute the lease's active policy.
+    # INC-10 rule. A fee already recorded for this lease + period (posted net of
+    # posted adjustments, or a waiver) is authoritative and is preserved even
+    # when the configured amount is zero. Otherwise the single per-lease
+    # configured Late Fee Amount applies; zero means no new fee and there is no
+    # legacy-policy fallback.
     net, found = late_fee_ledger_net(lease["lease_id"])
     if found:
         return net
-    for p in DATA["FeePolicies"]:
-        if p["policy_id"] == pid and p["active"] in ("True", True):
-            return resolve_fee_cents(p, int(lease["rent_cents"] or 0))
-    return 0
+    return int(lease.get("late_fee_cents") or 0)
 
 def late_fee_ledger_net(lease_id):
     posted = 0
@@ -533,7 +531,9 @@ for run_date,nt in schedules:
                 _snap = outstanding_by_tid.get(tid, 0)
                 amount_snapshot = (_snap + overdue_fee_for(lease)) if _snap > 0 else 0
             elif nt=="UPCOMING_RENT":
-                amount_snapshot = lease["rent_cents"]
+                # INC-10: the upcoming amount is the Tenant Rent (equal to Total
+                # Rent for these conventional synthetic leases).
+                amount_snapshot = int(lease["tenant_rent_cents"] or 0)
             else:
                 amount_snapshot = 0
             add("ExpectedNotifications",run_date=run_date,notice_type=nt,tenant_id=tid,lease_id=lease["lease_id"],

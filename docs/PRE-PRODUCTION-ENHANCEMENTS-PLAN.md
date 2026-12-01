@@ -449,6 +449,8 @@ Renumbered into the existing backlog as **INC-09 through INC-13**, superseding t
 
 ### INC-10 — Financial and notification calculations (FR-02, FR-03)
 
+> **Implementation status (2026-12-01):** implemented on branch `inc-10-financial-calculations`; evidence in `docs/INC-10-REPORT.md`. Pending owner review and merge; not deployed.
+
 Preserved owner-approved requirements (do not narrow or replace these during implementation):
 
 - **Tenant Rent and Total Rent** replace the existing Rent column on the Tenants page. Both amounts remain enterable through the existing tenant management workflow (tenant add/edit; no forced navigation to another page). No Government Rent column and no separate rent-management page.

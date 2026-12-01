@@ -71,8 +71,11 @@ function dashboardFixture(overrides = {}) {
       late_tenants: 2,
       vacant_units: 1,
       expiring_leases: 1,
-      total_properties: 3,
+      active_properties: 3,
       active_tenants: 2,
+      total_monthly_rent_cents: 444000,
+      monthly_tenant_rent_cents: 444000,
+      tenant_rent_missing_count: 0,
     },
     outstanding_rent_status: {
       status: 'CURRENT', needs_update: false,
@@ -659,10 +662,12 @@ test('INC-05: the dashboard is the landing page and renders the landlord-facing 
   assert.deepEqual(dashboardCalls[dashboardCalls.length - 1].args, ['2026-12']);
 
   const kpis = document.getElementById('dash-kpis').innerHTML;
-  assert.equal((kpis.match(/summary-tile/g) || []).length, 6,
-    'the dashboard shows the six landlord-facing metrics');
-  assert.ok(kpis.includes('summary-label">Total properties</div><div class="summary-value">3</div>'));
+  assert.equal((kpis.match(/summary-tile/g) || []).length, 8,
+    'the dashboard shows the eight landlord-facing metrics');
+  assert.ok(kpis.includes('summary-label">Active properties</div><div class="summary-value">3</div>'));
   assert.ok(kpis.includes('summary-label">Active tenants</div><div class="summary-value">2</div>'));
+  assert.ok(kpis.includes('summary-label">Total monthly rent</div><div class="summary-value">$4,440.00</div>'));
+  assert.ok(kpis.includes('summary-label">Monthly tenant rent</div><div class="summary-value">$4,440.00</div>'));
   assert.ok(kpis.includes('summary-label">Total outstanding rent</div><div class="summary-value">$3,940.00</div>'));
   assert.ok(kpis.includes(
     'summary-label">Tenants with outstanding rent</div><div class="summary-value">2</div>'));
@@ -743,19 +748,25 @@ test('INC-05: stale balances show one plain-language needs-updating note', () =>
   context.loadDashboard();
 
   const kpis = document.getElementById('dash-kpis').innerHTML;
-  assert.equal((kpis.match(/summary-tile/g) || []).length, 6,
+  assert.equal((kpis.match(/summary-tile/g) || []).length, 8,
     'the needs-updating indication is not an extra metric');
-  assert.ok(kpis.includes('1 rent balance needs updating for December 2026'));
-  assert.ok(kpis.includes('The total above is not confirmed as current.'));
-  assert.ok(kpis.includes('Update balances'));
-  assert.equal(kpis.includes('1 balance(s) need updating'), false,
-    'the technical tile caption is removed');
-  assert.equal(kpis.includes('Latest recorded;'), false,
+  assert.equal(kpis.includes('1 rent balance needs updating'), false,
+    'the freshness warning is not repeated on the metric cards');
+
+  // INC-10: the balance-confirmation warning lives once under Needs attention,
+  // with the actionable Update balances control.
+  const attention = document.getElementById('dash-exceptions').innerHTML;
+  assert.ok(attention.includes('1 rent balance needs updating for December 2026'));
+  assert.ok(attention.includes('The total above is not confirmed as current.'));
+  assert.ok(attention.includes('Update balances'));
+  assert.equal(attention.includes('1 balance(s) need updating'), false,
+    'the technical caption is removed');
+  assert.equal(attention.includes('Latest recorded;'), false,
     'freshness is not repeated on a metric card');
-  assert.equal(kpis.includes('Confirmed unpaid rent, excluding late fees'), false,
+  assert.equal(attention.includes('Confirmed unpaid rent, excluding late fees'), false,
     'stale amounts are never labelled as confirmed current balances');
-  assert.equal((kpis.match(/needs updating for/g) || []).length, 1,
-    'the freshness warning appears exactly once');
+  assert.equal((attention.match(/needs updating for/g) || []).length, 1,
+    'the freshness warning appears exactly once, under Needs attention');
 });
 
 // ---------------------------------------------------------------------------
@@ -1155,10 +1166,18 @@ test('Simplified 1.2: the Reminders page is three cards plus recent history', ()
     'id="nt-recovery-controls"', 'id="nt-email-exception-body"',
     'id="nt-email-plan-body"', 'ACCEPTED means accepted by Google',
     'id="nt-sms-card"', 'id="nt-poll-sms"',
-    'id="late-fees-section"', 'id="lf-policy-save"',
   ]) {
     assert.ok(html.indexOf(marker) > settingsStart,
       `advanced control ${marker} lives in Settings`);
+  }
+  // INC-10 (FR-02): landlord-facing late-fee policy management is removed from
+  // Settings; the single Late Fee Amount is configured on the lease.
+  for (const removed of [
+    'id="late-fees-section"', 'id="lf-policy-save"', 'id="late-fee-list"',
+    'id="lf-policy-scope"', 'id="lf-policy-type"', 'id="lf-policy-amount"',
+  ]) {
+    assert.equal(html.includes(removed), false,
+      `late-fee policy control ${removed} is removed`);
   }
 
   const start = html.indexOf('// Notifications (INC-06 dry run; simplified preview flow)');
@@ -1644,59 +1663,49 @@ test('Simplified 1.2: recent reminders history shows recorded sends and the late
   assert.ok(runs.includes('held 2'));
 });
 
-test('Simplified 1.2: Settings saves a fixed or percentage late-fee policy', () => {
+test('INC-10: the lease form saves Total Rent, Tenant Rent and a fixed Late Fee Amount', () => {
   const { context, document, calls } = loadUi({
     responses: {
-      getAuditLog: [],
-      listFeePolicies: [{
-        policy_id: 'FP-FIX50', lease_id_or_scope: 'ALL_ACTIVE_LEASES', type: 'FIXED',
-        amount_or_rate: '5000', effective_from: '2026-01-01', active: true,
-      }],
-      listLeases: [{
-        lease_id: 'L-001', tenant_name: 'Alpha Tenant', rent_dollars: '$1,500.00',
-        rent_cents: 150000, status: 'ACTIVE',
-      }],
-      saveFeePolicy: { success: true, policy_id: 'FP-001', applied_lease_ids: ['L-001'] },
+      saveLease: { success: true, lease_id: 'L-001', isNew: true },
+      listLeases: [],
     },
   });
-  context.openSettings();
+  context.openLeaseForm(null);
+  document.getElementById('lf-tenant').value = 'T-001';
+  document.getElementById('lf-start').value = '2026-01-01';
+  document.getElementById('lf-end').value = '2027-01-31';
+  document.getElementById('lf-rent').value = '180000';
+  document.getElementById('lf-tenant-rent').value = '45000';
+  document.getElementById('lf-late-fee').value = '50.00';
+  document.getElementById('lf-dueday').value = '1';
+  document.getElementById('lf-status').value = 'ACTIVE';
+  document.getElementById('lf-renewal').value = '';
+  context.saveLeaseForm();
 
-  assert.ok(document.getElementById('late-fee-list').innerHTML.includes('FP-FIX50'));
-  assert.ok(document.getElementById('late-fee-list').innerHTML.includes('All active leases'));
-  assert.ok(document.getElementById('lf-policy-scope').innerHTML.includes('Alpha Tenant'));
+  const saved = calls.filter(call => call.method === 'saveLease').pop();
+  assert.ok(saved, 'the lease form submits saveLease');
+  assert.equal(saved.args[0].rent_cents, '180000');
+  assert.equal(saved.args[0].tenant_rent_cents, '45000');
+  assert.equal(saved.args[0].late_fee_cents, '5000', 'the dollar field is submitted in cents');
 
-  document.getElementById('lf-policy-scope').value = 'ALL_ACTIVE_LEASES';
-  document.getElementById('lf-policy-type').value = 'FIXED';
-  document.getElementById('lf-policy-amount').value = '50.00';
-  document.getElementById('lf-policy-effective').value = '2026-01-01';
-  context.saveLateFeePolicy();
+  document.getElementById('lf-tenant-rent').value = '180001';
+  context.saveLeaseForm();
+  assert.ok(document.getElementById('lease-form-errors').textContent.includes('cannot exceed Total Rent'),
+    'Tenant Rent may not exceed Total Rent');
+  assert.equal(calls.filter(call => call.method === 'saveLease').length, 1,
+    'an invalid lease is never submitted');
 
-  const saved = calls.filter(call => call.method === 'saveFeePolicy').pop();
-  assert.equal(saved.args[0].amount_or_rate, '5000');
-  assert.equal(saved.args[0].type, 'FIXED');
-  assert.equal(saved.args[0].lease_id_or_scope, 'ALL_ACTIVE_LEASES');
-  assert.ok(document.getElementById('late-fee-msg').innerHTML
-    .includes('No fee was posted'));
-
-  document.getElementById('lf-policy-type').value = 'PERCENT';
-  document.getElementById('lf-policy-amount').value = '5';
-  context.saveLateFeePolicy();
-  const percent = calls.filter(call => call.method === 'saveFeePolicy').pop();
-  assert.equal(percent.args[0].amount_or_rate, '0.05');
-  assert.equal(percent.args[0].type, 'PERCENT');
-
-  document.getElementById('lf-policy-type').value = 'FIXED';
-  document.getElementById('lf-policy-amount').value = '0';
-  context.saveLateFeePolicy();
-  assert.ok(document.getElementById('lf-policy-errors').textContent
-    .includes('greater than $0'));
+  document.getElementById('lf-tenant-rent').value = '';
+  context.saveLeaseForm();
+  assert.ok(document.getElementById('lease-form-errors').textContent.includes('Tenant Rent must be'),
+    'a missing Tenant Rent is never defaulted to Total Rent');
 });
 
-test('Simplified 1.2: an unverified fee policy is flagged and stays rent-only', () => {
+test('INC-10: an unconfigured Late Fee Amount is flagged and stays rent-only', () => {
   const fixture = notificationFixture();
   fixture.workflows.OVERDUE_RENT.warnings = [{
-    type: 'FEE_POLICY_NOT_AUTHORIZED',
-    detail: 'Lease L-001 does not authorize an active fee policy; the overdue reminder is rent-only.',
+    type: 'LATE_FEE_NOT_CONFIGURED',
+    detail: 'Lease L-001 has no configured Late Fee Amount; the overdue reminder is rent-only.',
   }];
   const { context, document } = loadUi({
     responses: {
@@ -1708,10 +1717,9 @@ test('Simplified 1.2: an unverified fee policy is flagged and stays rent-only', 
   context.selectNotificationType('OVERDUE_RENT');
   context.previewNotificationDryRun();
 
-  assert.ok(document.getElementById('nt-readiness').innerHTML
-    .includes('no authorized late-fee policy'));
-  assert.ok(document.getElementById('nt-readiness').innerHTML
-    .includes('Review the late-fee policy in Settings'));
+  const readiness = document.getElementById('nt-readiness').innerHTML;
+  assert.ok(readiness.includes('no configured Late Fee Amount'));
+  assert.ok(readiness.includes('Set the Late Fee Amount on each lease'));
 });
 
 // =====================================================================
@@ -1808,11 +1816,14 @@ test('INC-09: a period with no recorded balances is never a confirmed zero', () 
   assert.ok(kpis.includes(
     'summary-label">Tenants with outstanding rent</div><div class="summary-value">—</div>'),
     'an unrecorded tenant count is shown as a dash');
-  assert.ok(kpis.includes('No rent balances recorded for December 2026 yet.'));
-  assert.ok(kpis.includes('Update balances'));
+  assert.equal(kpis.includes('No rent balances recorded'), false,
+    'the no-balances notice is not rendered on the metric cards');
   assert.equal(kpis.includes('Confirmed unpaid rent, excluding late fees'), false,
     'a missing balance is never labelled a confirmed zero');
-  assert.equal(kpis.includes('No outstanding balances have been recorded'), false,
+  const attention = document.getElementById('dash-exceptions').innerHTML;
+  assert.ok(attention.includes('No rent balances recorded for December 2026 yet.'));
+  assert.ok(attention.includes('Update balances'));
+  assert.equal(attention.includes('No outstanding balances have been recorded'), false,
     'the developer-oriented no-balances message is removed from the dashboard (FR-08)');
 });
 

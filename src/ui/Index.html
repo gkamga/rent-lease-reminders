@@ -265,21 +265,6 @@
       .summary-tile.pending .summary-value { color: var(--warning); }
       .summary-tile.alert .summary-value { color: var(--danger); }
       .summary-tile.good .summary-value { color: var(--success); }
-      .dashboard-note {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: .5rem;
-        flex-wrap: wrap;
-        grid-column: 1 / -1;
-        margin-top: .75rem;
-        padding: .55rem .7rem;
-        border: 1px solid var(--border);
-        border-left: 4px solid var(--warning);
-        border-radius: var(--radius);
-        background: var(--warning-bg);
-        font-size: .82rem;
-      }
       .money { white-space: nowrap; font-variant-numeric: tabular-nums; }
       .section-title { margin: 1.25rem 0 .5rem; font-size: 1rem; }
 
@@ -1612,12 +1597,11 @@
         var monthlyTenantRent = parseInt(m.monthly_tenant_rent_cents, 10) || 0;
         var tenantRentMissing = parseInt(m.tenant_rent_missing_count, 10) || 0;
         var status = data.outstanding_rent_status || {};
-        var needsUpdate = status.needs_update === true;
         var noBalances = status.status === 'NO_BALANCES';
 
         // Cards show a business label and its value only. Freshness or a
-        // missing balance is communicated once in the note below, never as a
-        // technical caption repeated on several cards. A period with no
+        // missing balance is communicated once under Needs attention, never as
+        // a technical caption repeated on several cards. A period with no
         // recorded balances shows a dash rather than a confirmed zero, and an
         // incomplete Tenant Rent total is never presented as confirmed.
         var html = '';
@@ -1638,38 +1622,60 @@
         html += dashboardTile('Leases expiring within 2 months', String(expiring),
           expiring > 0 ? 'pending' : 'good');
 
-        // One concise, actionable freshness message. The Outstanding Rent page
-        // remains the place to correct stale or missing entries.
-        var notes = [];
-        if (needsUpdate || noBalances) {
-          notes.push(status.message || (noBalances
-            ? 'No rent balances recorded for this period yet.'
-            : 'Outstanding rent needs updating.'));
+        // Freshness and incomplete-rent messages are actionable warnings, so
+        // they live once in the Needs attention section below, not on the
+        // metric cards. A period with no recorded balances already shows '—'
+        // rather than a confirmed zero.
+        document.getElementById('dash-kpis').innerHTML = html;
+      }
+
+      // Balance-confirmation and incomplete-rent warnings shown once, under
+      // Needs attention, alongside the actionable control that resolves them.
+      function dashboardAttentionNotices(data) {
+        var m = data.primaryMetrics || {};
+        var status = data.outstanding_rent_status || {};
+        var tenantRentMissing = parseInt(m.tenant_rent_missing_count, 10) || 0;
+        var notices = [];
+        if (status.needs_update === true || status.status === 'NO_BALANCES') {
+          notices.push({
+            severity: 'MEDIUM',
+            text: status.message || (status.status === 'NO_BALANCES'
+              ? 'No rent balances recorded for this period yet.'
+              : 'Outstanding rent needs updating.'),
+            page: 'outstanding',
+            label: 'Update balances',
+          });
         }
         if (tenantRentMissing > 0) {
-          notes.push(tenantRentMissing + ' lease' + (tenantRentMissing === 1 ? '' : 's') +
-            ' needs a Tenant Rent amount before the monthly tenant total is complete.');
+          notices.push({
+            severity: 'INFO',
+            text: tenantRentMissing + ' lease' + (tenantRentMissing === 1 ? '' : 's') +
+              ' needs a Tenant Rent amount before the monthly tenant total is complete.',
+            page: 'leases',
+            label: 'Review leases',
+          });
         }
-        for (var n = 0; n < notes.length; n++) {
-          html += '<div class="dashboard-note">' +
-            '<span>' + escapeHtml(notes[n]) + '</span>' +
-            '<button class="btn btn-sm" onclick="navigateDashboard(\'outstanding\', \'' +
-              escapeHtml(data.period || '') + '\')">Update balances</button>' +
-            '</div>';
-        }
-
-        document.getElementById('dash-kpis').innerHTML = html;
+        return notices;
       }
 
       function renderDashboardAttention(data) {
         var target = document.getElementById('dash-exceptions');
         var attention = groupDashboardAttention(data.exceptions || []);
+        var notices = dashboardAttentionNotices(data);
 
-        if (attention.length === 0) {
+        if (attention.length === 0 && notices.length === 0) {
           target.innerHTML = '<div class="success-msg">Nothing needs your attention right now.</div>';
           return;
         }
         var html = '<div class="exception-list">';
+        notices.forEach(function (notice) {
+          html += '<div class="exception-item severity-' + escapeHtml(notice.severity) + '">' +
+            '<div class="exception-title">' + escapeHtml(notice.text) + '</div>' +
+            '<button class="btn btn-sm" onclick="navigateDashboard(\'' +
+              escapeHtml(notice.page) + '\', \'' + escapeHtml(data.period || '') + '\')">' +
+              escapeHtml(notice.label) + '</button>' +
+            '</div>';
+        });
         attention.forEach(function (item) {
           html += '<div class="exception-item severity-' + escapeHtml(item.severity) + '">' +
             '<div class="exception-title">' + escapeHtml(item.text) + '</div>' +
