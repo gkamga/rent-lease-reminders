@@ -117,6 +117,20 @@ function leaseLateFeeAmountCents_(lease) {
 }
 
 /**
+ * True when both rent amounts are recorded and the tenant's own contribution is
+ * greater than zero but less than the contractual Total Rent — a partially
+ * subsidized tenancy. A conventional lease has Tenant Rent equal to Total Rent;
+ * a fully subsidized lease has Tenant Rent zero. Missing/unrecorded amounts are
+ * not treated as partial; other checks handle them.
+ */
+function leaseIsPartiallySubsidized_(lease) {
+  var total = parsePositiveCents_(lease && lease.rent_cents);
+  var tenant = parseNonNegativeCents_(lease && lease.tenant_rent_cents);
+  if (total === null || tenant === null) {return false;}
+  return tenant > 0 && tenant < total;
+}
+
+/**
  * Sum the allocations that apply to one charge.
  * When excludePaymentId is supplied its allocations are ignored (used while
  * replacing a payment that is about to be reversed).

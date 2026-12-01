@@ -161,6 +161,24 @@ function overdueFeeForLease_(lease, charges, period) {
   if (configured === 0) {
     return { fee_cents: 0, authorized: false, source: 'LEASE_LATE_FEE' };
   }
+  // INC-10 owner decision: the configured amount is applied automatically only
+  // to a conventional lease — a recorded, positive Tenant Rent equal to Total
+  // Rent. A partial subsidy, a fully subsidized lease (Tenant Rent zero), or an
+  // unrecorded Tenant Rent cannot establish that the tenant's own contribution
+  // is unpaid, so the fee requires explicit owner approval. Only a fee recorded
+  // for this lease + period (handled above) is otherwise authoritative. This
+  // prevents misrepresenting an unpaid government contribution as tenant debt
+  // without inventing a payment split.
+  var totalCents = parsePositiveCents_(lease && lease.rent_cents);
+  var tenantCents = parseNonNegativeCents_(lease && lease.tenant_rent_cents);
+  var conventional = totalCents !== null && tenantCents !== null &&
+    tenantCents > 0 && tenantCents === totalCents;
+  if (!conventional) {
+    return {
+      fee_cents: 0, authorized: false, requiresAuthorization: true,
+      source: 'LEASE_LATE_FEE',
+    };
+  }
   return { fee_cents: configured, authorized: true, source: 'LEASE_LATE_FEE' };
 }
 

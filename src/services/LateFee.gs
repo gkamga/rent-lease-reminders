@@ -464,13 +464,34 @@ function generateLateFeeCandidates_(period, options) {
         continue;
       }
 
+      // INC-10 owner decision: for a partially subsidized lease the ledger's
+      // total-rent unpaid figure does not establish that the tenant's own
+      // contribution is unpaid. Propose a fee only when reconciled payments for
+      // the period by the grace deadline are provably below the tenant's
+      // recorded share. This reuses existing allocations and never invents a
+      // government/tenant payment split.
+      var unpaidBasis = unpaidAtDeadline;
+      if (leaseIsPartiallySubsidized_(lease)) {
+        var paidByDeadline = computeReconciledRentPaidByDeadline_(
+          charges, payments, allocations, lease.lease_id, period, deadline
+        );
+        unpaidBasis = Math.max(0, tenantPortion - paidByDeadline);
+        if (unpaidBasis <= 0) {
+          excluded.push({
+            lease_id: lease.lease_id, tenant_id: lease.tenant_id,
+            reason: 'TENANT_SHARE_UNVERIFIED', reasonLabel: 'TENANT_SHARE_UNVERIFIED',
+          });
+          continue;
+        }
+      }
+
       var uniqueKey = buildLateFeeUniqueKey_(lease.lease_id, period, '');
       var candidate = {
         lease_id: lease.lease_id,
         tenant_id: lease.tenant_id,
         rent_period: period,
         policy_id: '',
-        unpaid_rent_at_deadline_cents: unpaidAtDeadline,
+        unpaid_rent_at_deadline_cents: unpaidBasis,
         fee_amount_cents: feeAmount,
         grace_deadline: deadline,
         charge_id: null,
@@ -480,7 +501,7 @@ function generateLateFeeCandidates_(period, options) {
         var chargeId = nextLedgerId_('C-', 5, existingChargeIds);
         existingChargeIds.push(chargeId);
         var row = buildFeeChargeRow_(
-          chargeId, lease, period, '', feeAmount, unpaidAtDeadline, actor, now
+          chargeId, lease, period, '', feeAmount, unpaidBasis, actor, now
         );
         newRows.push(row);
         candidate.charge_id = chargeId;

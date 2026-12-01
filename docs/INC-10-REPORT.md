@@ -1,6 +1,6 @@
 # INC-10 Report — Simplified Late Fee Amount and Tenant/Total Rent (FR-02, FR-03)
 
-**Status:** Implemented, locally validated, protected fixtures updated under the owner's 2026-12-01 authorization, and independently reviewed (**PASS**, no blocker/major findings). Pending owner merge. **Not merged and not deployed.** INC-09 is ACCEPTED; INC-10 is AUTHORIZED (owner authorization 2026-11-30; protected-fixture decisions approved 2026-12-01).
+**Status:** Implemented, locally validated, protected fixtures updated under the owner's 2026-12-01 authorization, and the 2026-12-01 final-acceptance corrections applied (§18). Focused independent financial-integrity review and verification: **PASS**, no remaining blocker/major findings. Pending merge. **Not merged and not deployed.** INC-09 is ACCEPTED; INC-10 is AUTHORIZED (owner authorization 2026-11-30; protected-fixture decisions approved 2026-12-01; final-acceptance directive 2026-12-01).
 
 **Branch:** `inc-10-financial-calculations` (base `main` @ `9813d81`).
 
@@ -177,8 +177,8 @@ The reviewer also confirmed: no financial-history file changed; 194/194 balances
 ## 13. Remaining minor limitations
 
 - Legacy fee-policy RPCs (`listFeePolicies`/`saveFeePolicy`) remain owner-gated and inert for notification eligibility; no new path reads `late_fee_policy_id`. The landlord-facing policy UI is removed. `leaseFeeVerification_` and `resolveLateFeeAmount_` are now unused.
-- Monthly rent totals use the applicable active-lease set and may include a lease belonging to an inactive tenant or a deactivated property in inconsistent imported data. Per the owner instruction not to invent a new rule, the INC-10 metric-consistency fix was scoped to Total Properties and Vacant Units (both fixed); this remains a documented minor limitation.
-- A partially subsidized lease's fee-candidate note shows the contractual unpaid amount (Total Rent); this is informational and does not alter the fixed fee, the tenant-facing snapshot notice or auto-posting.
+- ~~Monthly rent totals may include an inactive tenant's or a deactivated property's lease.~~ **Resolved in the final-acceptance correction (§18.1).** Monthly rent totals now use only active tenants on active properties, exclude superseded/expired leases, and report ambiguous tenants instead of double-counting.
+- ~~A partially subsidized lease's fee-candidate note shows the contractual unpaid amount (Total Rent).~~ **Resolved in the final-acceptance correction (§18.3).** A partial subsidy's fee candidate and notice no longer infer tenant debt from the total-rent ledger; a partial-subsidy fee applies only when the tenant's own share is provably unpaid and the fee is explicitly approved.
 - Production tenant contribution amounts must be verified by the landlord; the synthetic baseline sets Tenant Rent equal to Total Rent and must not be read as a production assumption.
 
 ## 14. Confirmation — no unauthorized operations
@@ -195,10 +195,127 @@ No email or SMS send, provider call, deployment, `clasp push`/`deploy`/`run`, pr
 6. Audit: a rent/late-fee change records previous → new; an unchanged save writes nothing.
 7. Email and SMS remain `DISABLED`.
 
-## 16. Proposed deployment and rollback (not executed)
+## 16. Deployment and rollback
 
-Deploy only with separate authorization: `npm run check`, `createBackup`, `clasp push` and a new version as the owner (execute as owner, access only myself). Rollback: redeploy the prior version; the additive Leases columns are harmless if unused; `AuditLog` is append-only; the notification amount reverts to the prior source.
+See the owner-operated runbook in §19 and the rollback procedure in §20. Nothing in this report was deployed or executed against a Google workbook.
 
 ## 17. Recommended merge decision
 
-Ready for owner review: the local gate is green and the independent reviewer returned PASS with no blocker or major findings. Do not merge, deploy, or start INC-11 without explicit owner approval.
+The local gate is green, the 300/300, 3/3 and 194/194 oracles are preserved, and the focused independent financial-integrity review returned **PASS with no remaining blocker or major finding**. The first review pass identified one material gap — fully subsidized and unrecorded Tenant Rent could still auto-add the configured fee to an overdue notice — which was corrected in §18.3 and confirmed fixed by a verification pass. Merge only under the owner's conditional authorization; do not deploy, send, or start INC-11 without explicit owner approval.
+
+## 18. Final-acceptance corrections (owner directive, 2026-12-01)
+
+Narrow corrections requested after the completion report. No new financial model, no new management page, and no protected-fixture changes were introduced. The 300/300 channel decisions, 3/3 aggregate run rows and 194/194 balances remain unchanged.
+
+### 18.1 Dashboard portfolio rent metrics
+
+- `sumApplicableLeaseRent_` (`src/services/Dashboard.gs`) still starts from the charge-generation set (`eligibleLeasesForPeriod_`), then excludes leases whose tenant is inactive and leases on a deactivated property, reusing `normalizeActiveFlag_`/`propertyIsActive_`. A property absent from the list is treated as active, matching the vacancy count.
+- Applicable leases are grouped by tenant. A tenant with more than one applicable lease is **not** double-counted or silently resolved: it is excluded and counted in `ambiguous_lease_count`.
+- `primaryMetrics.ambiguous_lease_count` is returned; the UI shows `—` (never a confirmed total) for Total monthly rent and Monthly tenant rent when it is non-zero, and adds one **Resolve leases** notice under **Needs attention**.
+- A lease whose Total Rent cannot be parsed is never counted as `$0`: it is excluded from the sum and reported in `primaryMetrics.total_rent_missing_count`; the UI then shows `—` for Total monthly rent with a review notice. Monthly tenant rent remains shown when only Total Rent is unreadable.
+- Historical outstanding rent, fee obligations and all financial records are untouched; an inactive tenant's recorded outstanding balance still counts in the outstanding metric.
+
+### 18.2 Tenant Rent / Total Rent through the tenant workflow
+
+- The Tenants table now has exactly two rent columns: **Total Rent** and **Tenant Rent**, both read from the tenant's unique applicable lease.
+- The existing tenant form can enter and modify both amounts. The server (`saveTenant_`) writes them to the applicable lease via `resolveApplicableLeaseForTenant_` (the same `eligibleLeasesForPeriod_` definition). The Tenants tab gains **no** rent columns; the Lease remains the only authoritative record.
+- Missing or ambiguous applicable leases are refused with a clear message and no write. Invalid values (non-positive Total Rent, negative/fractional Tenant Rent, Tenant Rent > Total Rent, over the ledger ceiling) are rejected before any record is written, so a multi-record save never partially persists.
+- A rent-only change updates the applicable lease's `updated_at` and records one `LEASE_UPDATED` entry; the Tenant `updated_at` is untouched. A tenant-only change updates the Tenant and leaves the lease untouched. An unchanged save (including equal rent) writes nothing and records no audit.
+- Total Rent and Tenant Rent remain integer cents; the form submits strings in cents and the server re-validates.
+
+### 18.3 Partially subsidized tenant safeguards
+
+Owner scenario: Tenant Rent $450, Total Rent $1,800, payments $450, verified outstanding $1,350, configured fee $150. The system no longer infers a tenant fee from the total-rent outstanding amount:
+
+- `leaseIsPartiallySubsidized_` (`src/services/LedgerMath.gs`) identifies `0 < Tenant Rent < Total Rent`.
+- `generateLateFeeCandidates_` proposes a fee for a partial subsidy **only** when reconciled payments for the lease/period by the grace deadline are below the recorded Tenant Rent. Otherwise it excludes the lease with reason `TENANT_SHARE_UNVERIFIED`. The candidate's `unpaid_rent_at_deadline_cents` reports the provable tenant share, never the total-rent remainder. No government/tenant payment split was invented.
+- `overdueFeeForLease_` (`src/services/OutstandingRent.gs`) applies the configured amount automatically **only** to a conventional lease (a recorded, positive Tenant Rent equal to Total Rent). A partial subsidy, a fully subsidized lease (Tenant Rent `0`), or an unrecorded Tenant Rent returns `authorized: false, requiresAuthorization: true`, so the overdue reminder is rent-only and adds the `LATE_FEE_REQUIRES_AUTHORIZATION` warning at preview and dispatch, which share this function. A `POSTED`/`WAIVED` fee recorded for that lease + period still wins.
+- Positive fixed fees remain supported: a conventional lease still applies the configured amount automatically, and an approved partial-subsidy fee (generated only when the tenant share is provably unpaid) is included. Historical recorded fees are preserved; automatic posting remains disabled (`PROPOSED` until explicit owner approval).
+- Email/SMS copy was not changed (protected fixture). The templates present the landlord-verified outstanding snapshot and the approved fee amount; the full total-rent remainder is not labelled as verified personal tenant debt.
+
+### 18.4 Dependency advisory remediation
+
+GitHub CI's `npm audit --audit-level=high` failed on a newly published advisory (GHSA-ghv9-86vm-4v8m, published 2026-12-01) in the transitive dev dependency `cross-spawn@7.0.6`. A compatible patched `7.1.2` exists (CommonJS, satisfies the consumers' `^7` ranges). `package-lock.json` was updated to `7.1.2`; no dependency was added and `package.json` is unchanged. `npm audit --audit-level=high` now reports 0 vulnerabilities. This is a security-gate remediation, not an INC-10 application behavior change.
+
+### 18.5 Validation results after correction
+
+- **Node:** 810 tests, 810 pass, 0 fail (789 baseline + 21 focused tests).
+- **Python:** 15 tests, OK.
+- **Oracles:** 300/300 channel decisions, 3/3 aggregate run rows, 194/194 balances.
+- **Lint, `validate:data`, security scan:** PASS; protected fixtures unchanged.
+- **`npm audit --audit-level=high`:** 0 vulnerabilities.
+- A clean `npm ci --ignore-scripts` followed by `npm run check` passed.
+
+### 18.6 Residual limitations (non-blocking)
+
+- **Cross-tab write atomicity.** `saveTenant_` validates every amount and the lease before writing, but the Tenants and Leases sheet writes are two physical writes. A storage failure between them could leave the tenant change persisted without the rent change; the RPC surfaces the error and no success is claimed. Broader business-write/audit-write consistency remains assigned to INC-12 (owner-accepted limitation).
+- **Candidate listing field.** `generateLateFeeCandidates_` reports a partial lease's `unpaid_rent_at_deadline_cents` as the provable tenant share, while the later `buildLateFeeCandidates_` listing re-derives the total unpaid for a stored charge. This field is informational only; it never sets a fee amount or a notification total.
+- **Fractional input.** Both the lease form and the tenant form now reject fractional cents before submission rather than truncating them.
+
+## 19. DEV deployment runbook (owner-operated, not executed)
+
+> Replace `<DEV_SCRIPT_ID>`, `<DEV_DEPLOYMENT_ID>`, and `<VERSION>` with the values you read in steps 1–2. Do not commit real script IDs, deployment IDs, workbook IDs or URLs to this repository. The repository is disabled by default; this runbook does not enable live delivery.
+
+Clasp version: **3.4.1** (`node_modules/.bin/clasp`). Commands below use the repository scripts and the exact clasp 3.4.1 syntax.
+
+1. **Exact main commit.** After merging, run `git rev-parse HEAD` and `git log -1 --oneline`. Record the merge SHA. This is the source you deploy.
+2. **DEV project and deployment.** Read the local, git-ignored `.clasp.dev.json` for `scriptId` (DEV script ID) and rootDir `src`. List deployments and versions:
+   ```bash
+   npm run clasp:dev -- list-deployments
+   npm run clasp:dev -- list-versions
+   ```
+   Record the existing web-app deployment ID (the `/exec` deployment) and its current version, plus the immediately prior version for rollback. At the time this runbook was prepared the existing DEV deployment was at version **25** (INC-09 final correction), with rollback version **24** (INC-09 core usability). Re-read the IDs and versions from the commands; do not rely on this snapshot.
+3. **Synthetic DEV workbook verification.** In the Apps Script editor as the owner, run `verifyTabs()`. Before migration, expect a Leases header mismatch (missing `tenant_rent_cents`/`late_fee_cents`) and no other canonical mismatch. Confirm the workbook contains synthetic data only.
+4. **Private workbook backup.** Run `createBackup()` as the owner. Record the returned backup file ID and name in owner-controlled notes outside Git; run `verifyBackup(<fileId>)`.
+5. **Disabled delivery and absent triggers.** Run `getHealth()` and confirm `deliveryMode`/`smsDeliveryMode` `DISABLED`, `emailEnabled=false`, `smsEnabled=false`, `liveSendEnabled=false`, `smsKillSwitch=true`. Open **Triggers** in the editor and confirm none are installed. Do not install any.
+6. **Upload.** `npm run clasp:dev -- show-file-status` may list only `appsscript.json`, `.gs` and `.html` from `src`; no fixtures, tests, examples or credentials. Then `npm run clasp:dev -- push`.
+7. **New immutable version.** `npm run clasp:dev -- create-version "INC-10 <merge-sha>"`. Record the returned **version number** (`<VERSION>`).
+8. **Update the existing deployment.** Use the actual returned version number:
+   ```bash
+   npm run clasp:dev -- update-deployment <DEV_DEPLOYMENT_ID> --versionNumber <VERSION> --description "INC-10 <merge-sha>"
+   ```
+9. **Verify the deployment.** `npm run clasp:dev -- list-deployments` must show the existing deployment at `@<VERSION>` with the INC-10 description. Open its `/exec` URL as the owner and confirm **Execute as: Me**, **Who has access: Only myself**, and `getHealth()` reports `environment=DEV` with disabled delivery. The application version string is not bumped per increment (it remains `0.0.0-inc08`); identify the deployed code by the version number and description you recorded in steps 7–9. Never broaden access.
+10. **Migration (existing workbook only).** There is no public migration RPC; the additive migration runs under the existing owner save path. **Fixture initialization is different:** `initializeTabs()` creates missing tabs from the schema for a new/empty workbook and must not be used to "migrate" an existing tab's header. To migrate an existing workbook:
+    - In the DEV web app, open **Tenants & Properties → Leases**, open any existing lease, change nothing, and click **Save**. This invokes `saveLease_` → `migrateLeasesTabUnderLock_()` **before** validation/write; the lease is unchanged but the header is brought to canonical order.
+    - The migration is additive and idempotent. Canonical Leases header:
+      `lease_id, tenant_id, start_date, end_date, rent_cents, tenant_rent_cents, due_day, status, renewal_status, superseded_by_lease_id, late_fee_policy_id, late_fee_cents, updated_at`
+    - Backfill expectations: `late_fee_cents = '0'`; `tenant_rent_cents = ''` (empty, **unrecorded**). Tenant Rent is **never** copied from Total Rent. All existing `rent_cents`, identifiers, dates, statuses, renewal/supersession links and policy links are preserved.
+    - An unexpected Leases column fails closed; resolve it in the workbook before retrying.
+11. **Post-migration verification.** Run `verifyTabs()` again; Leases must report no mismatch. Confirm row counts and every financial/audit tab (`Charges`, `Payments`, `Allocations`, `OutstandingRent`, `Reconciliation`, `Holds`, `AuditLog`, `SendLog`, `RunLog`) are unchanged versus the backup; Leases rows keep their IDs and amounts. Save the same lease again and confirm `unchanged: true` with no new `AuditLog` entry.
+12. **Do not enter production rent amounts from this runbook.** Production Tenant Rent verification is an owner readiness prerequisite, not a migration step.
+
+## 20. Rollback (owner-operated)
+
+Do **not** assume the previous application version can safely write to the migrated workbook.
+
+1. **Code rollback.** List versions, then move the existing deployment back:
+   ```bash
+   npm run clasp:dev -- list-versions
+   npm run clasp:dev -- update-deployment <DEV_DEPLOYMENT_ID> --versionNumber 24 --description "Rollback to INC-09"
+   ```
+   (`create-deployment --deploymentId <DEV_DEPLOYMENT_ID> --versionNumber 24` is the clasp 3.4.1 alias.) Verify owner-only access again.
+2. **Workbook compatibility.** Version 24 predates `tenant_rent_cents`/`late_fee_cents`. Reads are header-mapped and tolerate extra columns, but its lease writer expects the old canonical order. **Suspend all lease and tenant mutations immediately after rollback** and keep delivery `DISABLED` until backward compatibility is verified or a compatible build is deployed. Do not run imports, rent saves, fee approvals or migration helpers on the rolled-back version.
+3. **Historical notification calculation differences.** Version 24 computed overdue fees from legacy policies and upcoming rent from a different source. Any preview or notice on the rolled-back version can differ from INC-10; delivery stays disabled, so no message is sent.
+4. **Preserve post-migration changes and audit history.** Do not automatically restore the pre-migration backup: that would discard business changes made after migration and is not a rollback. If a workbook restore is ever unavoidable, take a fresh backup first, record the changes that would be lost, and reconcile them after restore. `AuditLog` is append-only and must not be rewritten.
+5. **Exit criteria.** Re-enable mutations only after `verifyTabs()` is clean for the running version, a lease/tenant save round-trip preserves IDs and amounts, and delivery remains `DISABLED`.
+
+## 21. Manual DEV acceptance checklist (owner, synthetic records only, not executed)
+
+1. **Tenant Rent / Total Rent columns.** Tenants page shows exactly Total Rent and Tenant Rent, read from the applicable lease; unrecorded Tenant Rent shows `—`.
+2. **Rent entry through the tenant workflow.** Edit a tenant; enter/modify both amounts; save; the lease updates and the Tenants page reflects it without opening the Leases page.
+3. **Conventional / partially subsidized / fully subsidized.** Conventional: Tenant Rent = Total. Partial: e.g., 45000/180000. Fully subsidized: Tenant Rent = 0.
+4. **Rent validation.** Tenant Rent > Total, negative, fractional, zero Total, and over-ceiling values are rejected with no partial write.
+5. **Fixed Late Fee Amount.** One per-lease dollar amount defaults to 0.
+6. **Default zero.** A new lease has Late Fee Amount 0 and proposes no fee.
+7. **Settings.** No late-fee policy management remains in Settings.
+8. **Upcoming preview amounts.** Upcoming rent = Tenant Rent; zero → no demand; unrecorded → flagged.
+9. **Late-payment preview amounts.** Overdue = verified outstanding snapshot + approved fee only.
+10. **Authorized applicable late fees.** A conventional lease applies its configured fee; a partial-subsidy fee is included only after explicit approval, and only when the tenant share is provably unpaid.
+11. **Unsupported tenant fee assessments.** Partial subsidy with paid tenant share shows a rent-only reminder and a `LATE_FEE_REQUIRES_AUTHORIZATION` warning.
+12. **Eight dashboard metrics.** Active properties, active tenants, total monthly rent, monthly tenant rent, total outstanding rent, tenants with outstanding rent, vacant units, leases expiring within 2 months.
+13. **Accurate active-portfolio rent totals.** Inactive tenants and deactivated properties are excluded; superseded/expired leases are not counted; an ambiguous tenant or an unreadable Total Rent makes the total `—`.
+14. **Balance warning under Needs attention.** The outstanding-balance update prompt appears once, under Needs attention, with **Update balances**.
+15. **AuditLog capture.** Rent change records `LEASE_UPDATED` with previous → new; tenant change records `TENANT_UPDATED`; an unchanged save records nothing.
+16. **Independent Last Updated.** Rent-only change bumps the lease timestamp only; tenant-only change bumps the tenant timestamp only.
+17. **No-op save.** Saving with no changes writes nothing and records no audit.
+18. **Email and SMS disabled.** `getHealth()` shows `DISABLED`; no trigger exists; no message is sent.

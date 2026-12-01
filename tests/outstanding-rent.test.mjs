@@ -133,9 +133,9 @@ test('outstandingSnapshotAssessment_ classifies missing/paid/stale/current/inval
 });
 
 test('overdueFeeForLease_ uses the per-lease Late Fee Amount, zero means none', () => {
-  const lease = { lease_id: 'L-001', rent_cents: '150000', late_fee_cents: '5000' };
-  const noLink = { lease_id: 'L-003', rent_cents: '100000', late_fee_cents: '0' };
-  const legacy = { lease_id: 'L-004', rent_cents: '100000', late_fee_policy_id: 'FP-FIX50' };
+  const lease = { lease_id: 'L-001', rent_cents: '150000', tenant_rent_cents: '150000', late_fee_cents: '5000' };
+  const noLink = { lease_id: 'L-003', rent_cents: '100000', tenant_rent_cents: '100000', late_fee_cents: '0' };
+  const legacy = { lease_id: 'L-004', rent_cents: '100000', tenant_rent_cents: '100000', late_fee_policy_id: 'FP-FIX50' };
 
   const fixed = PURE.overdueFeeForLease_(lease, [], '2026-12');
   assert.equal(fixed.fee_cents, 5000);
@@ -149,7 +149,7 @@ test('overdueFeeForLease_ uses the per-lease Late Fee Amount, zero means none', 
 });
 
 test('overdueFeeForLease_ honors a recorded waiver for the period', () => {
-  const lease = { lease_id: 'L-009', rent_cents: '160000', late_fee_cents: '5000' };
+  const lease = { lease_id: 'L-009', rent_cents: '160000', tenant_rent_cents: '160000', late_fee_cents: '5000' };
   const credited = [
     { lease_id: 'L-009', rent_period: '2026-12', category: 'LATE_FEE', status: 'POSTED', amount_cents: '5000' },
     { lease_id: 'L-009', rent_period: '2026-12', category: 'ADJUSTMENT', status: 'POSTED', amount_cents: '-5000' },
@@ -172,7 +172,7 @@ test('overdueFeeForLease_ honors a recorded waiver for the period', () => {
 });
 
 test('overdueFeeForLease_ uses the recorded posted fee net of a partial credit', () => {
-  const lease = { lease_id: 'L-009', rent_cents: '160000', late_fee_cents: '5000' };
+  const lease = { lease_id: 'L-009', rent_cents: '160000', tenant_rent_cents: '160000', late_fee_cents: '5000' };
   const partial = [
     { lease_id: 'L-009', rent_period: '2026-12', category: 'LATE_FEE', status: 'POSTED', amount_cents: '5000' },
     { lease_id: 'L-009', rent_period: '2026-12', category: 'ADJUSTMENT', status: 'POSTED', amount_cents: '-2000' },
@@ -606,9 +606,10 @@ test('getDashboard_ exposes the landlord-facing primary metrics', () => {
   assert.equal(dash.success, true, JSON.stringify(dash.errors));
   const m = dash.primaryMetrics;
   assert.deepEqual(Object.keys(m).sort(),
-    ['active_properties', 'active_tenants', 'applicable_lease_count', 'expiring_leases',
-      'late_tenants', 'monthly_tenant_rent_cents', 'tenant_rent_missing_count',
-      'total_monthly_rent_cents', 'total_outstanding_rent_cents', 'vacant_units']);
+    ['active_properties', 'active_tenants', 'ambiguous_lease_count', 'applicable_lease_count',
+      'expiring_leases', 'late_tenants', 'monthly_tenant_rent_cents', 'tenant_rent_missing_count',
+      'total_monthly_rent_cents', 'total_outstanding_rent_cents', 'total_rent_missing_count',
+      'vacant_units']);
   // T-001 owes 40000; the late fee is never added to the dashboard total.
   assert.equal(m.total_outstanding_rent_cents, 40000);
   assert.equal(m.late_tenants, 1);
@@ -634,10 +635,11 @@ test('dashboard flags stale balances without dropping them or adding an extra me
 
   const dash = context.getDashboard_('2026-12', { today: '2026-12-06' });
   assert.deepEqual(Object.keys(dash.primaryMetrics).sort(),
-    ['active_properties', 'active_tenants', 'applicable_lease_count', 'expiring_leases',
-      'late_tenants', 'monthly_tenant_rent_cents', 'tenant_rent_missing_count',
-      'total_monthly_rent_cents', 'total_outstanding_rent_cents', 'vacant_units'],
-    'the freshness indication is not an extra metric');
+    ['active_properties', 'active_tenants', 'ambiguous_lease_count', 'applicable_lease_count',
+      'expiring_leases', 'late_tenants', 'monthly_tenant_rent_cents', 'tenant_rent_missing_count',
+      'total_monthly_rent_cents', 'total_outstanding_rent_cents', 'total_rent_missing_count',
+      'vacant_units'],
+    'the freshness indication is not an extra metric; ambiguous_lease_count marks an incomplete rent total');
   // Both latest recorded amounts remain visible; the stale one is not silently
   // relabelled as a confirmed current balance.
   assert.equal(dash.primaryMetrics.total_outstanding_rent_cents, 70000);

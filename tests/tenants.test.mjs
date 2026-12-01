@@ -239,6 +239,9 @@ function createRuntime(ss, options = {}) {
     'src/services/DateTime.gs',
     'src/services/Validation.gs',
     'src/services/LedgerMath.gs',
+    // Tenant rent is read from / written to the applicable lease, whose
+    // eligibility is defined in RentLedger.gs.
+    'src/services/RentLedger.gs',
     'src/services/TenantLease.gs',
   ];
   for (const file of files) {
@@ -2750,6 +2753,207 @@ test('FR-04: saveLease_ changed edit bumps updated_at and audits', () => {
   assert.equal(result.unchanged, false);
   const row = context.getRows_('Leases').find(l => l.lease_id === 'L-001');
   assert.notEqual(row.updated_at, 'old', 'a real change must bump the timestamp');
+});
+
+// =====================================================================
+// INC-10 FR-03: Tenant Rent / Total Rent through the tenant workflow
+// =====================================================================
+
+function tenantSavePayload(overrides) {
+  return Object.assign({
+    tenant_id: 'T-001', name: 'Tenant One', property_id: 'P1', unit: 'Unit-1',
+    email: 'tenant@rent-fixture.test', phone_e164: '+14785550101',
+    city: '', state: '', zip: '', active: 'True', email_allowed: 'True',
+    preferred_channel: 'BOTH', occupancy: 'OCCUPIED',
+  }, overrides || {});
+}
+
+function wideLease(overrides) {
+  return smsLease(Object.assign({
+    start_date: '2020-01-01', end_date: '2099-12-31',
+  }, overrides || {}));
+}
+
+test('the Tenants tab stores no rent columns; the lease is authoritative', () => {
+  const ss = new MockSpreadsheet('Test');
+  const { context } = createRuntime(ss);
+  const cols = context.TAB_SCHEMAS_.Tenants.columns;
+  assert.equal(cols.includes('rent_cents'), false, 'no Total Rent on the Tenant record');
+  assert.equal(cols.includes('tenant_rent_cents'), false, 'no Tenant Rent on the Tenant record');
+});
+
+test('saveTenant_ writes rent to the applicable lease and leaves the tenant timestamp alone', () => {
+  const { context } = setupSmsContext(
+    [smsTenant({ updated_at: 'tenant-old' })],
+    [wideLease({ lease_id: 'L-001', updated_at: 'lease-old' })]
+  );
+  const auditBefore = context.getRows_('AuditLog').length;
+
+  const result = context.saveTenant_(tenantSavePayload({
+    rent_cents: '180000', tenant_rent_cents: '45000',
+  }));
+  assert.equal(result.success, true, (result.errors || []).join('; '));
+  assert.equal(result.rent_updated, true);
+
+  const lease = context.getRows_('Leases').find(l => l.lease_id === 'L-001');
+  assert.equal(lease.rent_cents, '180000', 'Total Rent is written to the lease');
+  assert.equal(lease.tenant_rent_cents, '45000', 'Tenant Rent is written to the lease');
+  assert.notEqual(lease.updated_at, 'lease-old', 'rent-only change updates the lease timestamp');
+
+  const tenant = context.getRows_('Tenants').find(t => t.tenant_id === 'T-001');
+  assert.equal(tenant.updated_at, 'tenant-old', 'rent-only change does not bump the tenant timestamp');
+
+  const audit = context.getRows_('AuditLog');
+  assert.equal(audit.length, auditBefore + 1, 'exactly one modification entry');
+  assert.equal(audit[audit.length - 1].action, 'LEASE_UPDATED');
+  assert.ok(/Tenant Rent/.test(audit[audit.length - 1].reason), audit[audit.length - 1].reason);
+  assert.equal(audit.some(e => e.action === 'TENANT_UPDATED'), false,
+    'a rent-only change writes no tenant audit entry');
+});
+
+test('saveTenant_ tenant-only change updates the tenant and leaves the lease untouched', () => {
+  const { context } = setupSmsContext(
+    [smsTenant({ updated_at: 'tenant-old' })],
+    [wideLease({ lease_id: 'L-001', updated_at: 'lease-old', rent_cents: '150000' })]
+  );
+
+  // The real tenant form submits the prefilled (equal) rent alongside a
+  // tenant-only edit; that must not touch the lease or bump its timestamp.
+  const result = context.saveTenant_(tenantSavePayload({
+    name: 'Tenant One Renamed', rent_cents: '150000', tenant_rent_cents: '150000',
+  }));
+  assert.equal(result.success, true);
+  assert.equal(result.rent_updated, false);
+
+  const tenant = context.getRows_('Tenants').find(t => t.tenant_id === 'T-001');
+  assert.equal(tenant.name, 'Tenant One Renamed');
+  assert.notEqual(tenant.updated_at, 'tenant-old', 'a tenant change bumps the tenant timestamp');
+
+  const lease = context.getRows_('Leases').find(l => l.lease_id === 'L-001');
+  assert.equal(lease.updated_at, 'lease-old', 'a tenant-only change does not touch the lease');
+});
+
+test('saveTenant_ applies a multi-record change and audits both records', () => {
+  const { context } = setupSmsContext(
+    [smsTenant({ updated_at: 'tenant-old' })],
+    [wideLease({ lease_id: 'L-001', updated_at: 'lease-old' })]
+  );
+
+  const result = context.saveTenant_(tenantSavePayload({
+    name: 'Tenant One Renamed', rent_cents: '180000', tenant_rent_cents: '45000',
+  }));
+  assert.equal(result.success, true);
+
+  const tenant = context.getRows_('Tenants').find(t => t.tenant_id === 'T-001');
+  const lease = context.getRows_('Leases').find(l => l.lease_id === 'L-001');
+  assert.equal(tenant.name, 'Tenant One Renamed');
+  assert.notEqual(tenant.updated_at, 'tenant-old');
+  assert.equal(lease.rent_cents, '180000');
+  assert.notEqual(lease.updated_at, 'lease-old');
+
+  const actions = context.getRows_('AuditLog').map(e => e.action);
+  assert.ok(actions.includes('TENANT_UPDATED'));
+  assert.ok(actions.includes('LEASE_UPDATED'));
+});
+
+test('saveTenant_ rejects invalid rent before writing any record', () => {
+  const cases = [
+    { rent_cents: '180000', tenant_rent_cents: '180001' }, // tenant > total
+    { rent_cents: '0', tenant_rent_cents: '0' }, // total must be positive
+    { rent_cents: '180000', tenant_rent_cents: '-1' }, // negative
+    { rent_cents: '180000', tenant_rent_cents: '1.5' }, // fractional
+  ];
+  for (const rent of cases) {
+    const { context } = setupSmsContext(
+      [smsTenant({ updated_at: 'tenant-old' })],
+      [wideLease({ lease_id: 'L-001', updated_at: 'lease-old', rent_cents: '150000', tenant_rent_cents: '150000' })]
+    );
+    const auditBefore = context.getRows_('AuditLog').length;
+
+    const result = context.saveTenant_(tenantSavePayload({
+      // A valid tenant rename must not be persisted when the rent is invalid.
+      name: 'Should Not Persist', rent_cents: rent.rent_cents,
+      tenant_rent_cents: rent.tenant_rent_cents,
+    }));
+    assert.equal(result.success, false, JSON.stringify(rent));
+    assert.ok(result.errors.length > 0);
+
+    const tenant = context.getRows_('Tenants').find(t => t.tenant_id === 'T-001');
+    assert.equal(tenant.name, 'Tenant One', 'the tenant change is not partially persisted');
+    assert.equal(tenant.updated_at, 'tenant-old');
+    const lease = context.getRows_('Leases').find(l => l.lease_id === 'L-001');
+    assert.equal(lease.rent_cents, '150000', 'the lease is not partially written');
+    assert.equal(lease.tenant_rent_cents, '150000');
+    assert.equal(lease.updated_at, 'lease-old');
+    assert.equal(context.getRows_('AuditLog').length, auditBefore, 'no audit entry for a refused save');
+  }
+});
+
+test('saveTenant_ refuses rent entry when the tenant has no applicable lease', () => {
+  const { context } = setupSmsContext(
+    [smsTenant()],
+    [smsLease({ lease_id: 'L-001', start_date: '2020-01-01', end_date: '2021-12-31', updated_at: 'lease-old' })]
+  );
+  const auditBefore = context.getRows_('AuditLog').length;
+
+  const result = context.saveTenant_(tenantSavePayload({
+    rent_cents: '180000', tenant_rent_cents: '45000',
+  }));
+  assert.equal(result.success, false);
+  assert.match(result.errors.join(' '), /no applicable lease/i);
+  assert.equal(context.getRows_('Leases')[0].updated_at, 'lease-old');
+  assert.equal(context.getRows_('AuditLog').length, auditBefore);
+});
+
+test('saveTenant_ refuses rent entry when multiple applicable leases are ambiguous', () => {
+  const { context } = setupSmsContext(
+    [smsTenant()],
+    [
+      wideLease({ lease_id: 'L-001', updated_at: 'lease-old' }),
+      wideLease({ lease_id: 'L-002', updated_at: 'lease-old' }),
+    ]
+  );
+  const auditBefore = context.getRows_('AuditLog').length;
+
+  const result = context.saveTenant_(tenantSavePayload({
+    rent_cents: '180000', tenant_rent_cents: '45000',
+  }));
+  assert.equal(result.success, false);
+  assert.match(result.errors.join(' '), /more than one applicable lease/i);
+  assert.equal(context.getRows_('Leases').every(l => l.updated_at === 'lease-old'), true);
+  assert.equal(context.getRows_('AuditLog').length, auditBefore);
+});
+
+test('saveTenant_ unchanged save with equal rent writes nothing', () => {
+  const { context } = setupSmsContext(
+    [smsTenant({ updated_at: 'tenant-old' })],
+    [wideLease({ lease_id: 'L-001', updated_at: 'lease-old', rent_cents: '180000', tenant_rent_cents: '45000' })]
+  );
+  const auditBefore = context.getRows_('AuditLog').length;
+
+  const result = context.saveTenant_(tenantSavePayload({
+    rent_cents: '180000', tenant_rent_cents: '45000',
+  }));
+  assert.equal(result.success, true);
+  assert.equal(result.unchanged, true);
+  assert.equal(result.rent_updated, false);
+  assert.equal(context.getRows_('Tenants').find(t => t.tenant_id === 'T-001').updated_at, 'tenant-old');
+  assert.equal(context.getRows_('Leases').find(l => l.lease_id === 'L-001').updated_at, 'lease-old');
+  assert.equal(context.getRows_('AuditLog').length, auditBefore);
+});
+
+test('getTenant_ exposes applicable rent for the form and flags ambiguity', () => {
+  const { context } = setupSmsContext(
+    [smsTenant()],
+    [wideLease({ lease_id: 'L-001', rent_cents: '180000', tenant_rent_cents: '45000' })]
+  );
+  const tenant = context.getTenant_('T-001');
+  assert.equal(tenant.applicable_lease_id, 'L-001');
+  assert.equal(tenant.applicable_lease_ambiguous, false);
+  assert.equal(tenant.rent_cents, 180000);
+  assert.equal(tenant.tenant_rent_cents, 45000);
+  assert.equal(tenant.rent_dollars, '$1800.00');
+  assert.equal(tenant.tenant_rent_dollars, '$450.00');
 });
 
 // =====================================================================

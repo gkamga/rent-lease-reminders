@@ -228,6 +228,7 @@ export default [
         parsePositiveCents_: 'readonly',
         parseNonNegativeCents_: 'readonly',
         leaseLateFeeAmountCents_: 'readonly',
+        leaseIsPartiallySubsidized_: 'readonly',
         computeChargeAllocatedCents_: 'readonly',
         computeChargeRemainingCents_: 'readonly',
         computePaymentAllocatedCents_: 'readonly',

@@ -713,6 +713,36 @@ test('INC-05: the dashboard is the landing page and renders the landlord-facing 
     'technical data-quality detail is not dumped');
 });
 
+test('INC-10: an incomplete monthly rent total is shown as a dash, not a confirmed number', () => {
+  const fixture = dashboardFixture({
+    primaryMetrics: {
+      total_outstanding_rent_cents: 0,
+      late_tenants: 0,
+      vacant_units: 0,
+      expiring_leases: 0,
+      active_properties: 3,
+      active_tenants: 2,
+      total_monthly_rent_cents: 444000,
+      monthly_tenant_rent_cents: 444000,
+      tenant_rent_missing_count: 0,
+      total_rent_missing_count: 1,
+      ambiguous_lease_count: 0,
+    },
+  });
+  const { context, document } = loadUi({ responses: { getDashboard: fixture } });
+  context.loadDashboard();
+
+  const kpis = document.getElementById('dash-kpis').innerHTML;
+  assert.ok(kpis.includes(
+    'summary-label">Total monthly rent</div><div class="summary-value">—</div>'),
+    'an unreadable Total Rent makes the total unknown, not a confirmed number');
+  assert.ok(kpis.includes(
+    'summary-label">Monthly tenant rent</div><div class="summary-value">$4,440.00</div>'),
+    'the tenant total is still known when only Total Rent is unreadable');
+  assert.ok(document.getElementById('dash-exceptions').innerHTML
+    .includes('unreadable Total Rent'));
+});
+
 test('INC-05: the dashboard total is the accountant snapshot, independent of charges', () => {
   const fixture = dashboardFixture({
     primaryMetrics: {
@@ -1699,6 +1729,103 @@ test('INC-10: the lease form saves Total Rent, Tenant Rent and a fixed Late Fee 
   context.saveLeaseForm();
   assert.ok(document.getElementById('lease-form-errors').textContent.includes('Tenant Rent must be'),
     'a missing Tenant Rent is never defaulted to Total Rent');
+
+  document.getElementById('lf-tenant-rent').value = '45000.5';
+  context.saveLeaseForm();
+  assert.ok(document.getElementById('lease-form-errors').textContent.includes('whole number'),
+    'fractional cents are rejected rather than truncated');
+  assert.equal(calls.filter(call => call.method === 'saveLease').length, 1,
+    'a fractional amount is never submitted');
+});
+
+test('INC-10: the Tenants page has exactly two rent columns, read from the applicable lease', () => {
+  const html = readFileSync(`${root}src/ui/Index.html`, 'utf8');
+  const tableStart = html.indexOf('id="tenant-table-wrap"');
+  const tableEnd = html.indexOf('</table>', tableStart);
+  const tenantTable = html.slice(tableStart, tableEnd);
+  const rentHeaders = [...tenantTable.matchAll(/<th>([^<]*Rent[^<]*)<\/th>/g)].map(m => m[1]);
+  assert.deepEqual(rentHeaders, ['Total Rent', 'Tenant Rent'],
+    'exactly two rent columns on the Tenants page');
+
+  const { context, document } = loadUi({
+    responses: {
+      listTenants: {
+        tenants: [{
+          tenant_id: 'T-001', name: 'Alpha Tenant', property_label: 'P', unit: 'U',
+          email: '', phone_e164: '', leaseCount: 1, active: true,
+          sms_opt_out: false, sms_consent: false, occupancy: 'OCCUPIED',
+          applicable_lease_id: 'L-001', applicable_lease_ambiguous: false,
+          rent_cents: 180000, tenant_rent_cents: 45000,
+          rent_dollars: '$1800.00', tenant_rent_dollars: '$450.00',
+        }],
+      },
+    },
+  });
+  context.loadTenants();
+  const row = document.getElementById('tenant-table-body').children[0];
+  assert.ok(row.innerHTML.includes('$1800.00'), 'Total Rent is shown');
+  assert.ok(row.innerHTML.includes('$450.00'), 'Tenant Rent is shown');
+});
+
+test('INC-10: the tenant form enters rent and submits it to the applicable lease', () => {
+  const { context, document, calls } = loadUi({
+    responses: {
+      listProperties: [{ property_id: 'P1', property_label: 'Property One', active: true }],
+      getTenant: {
+        tenant_id: 'T-001', name: 'Alpha Tenant', property_id: 'P1',
+        email: '', phone_e164: '', unit: 'Unit-1', city: '', state: '', zip: '',
+        active: true, preferred_channel: '', occupancy: 'OCCUPIED', email_allowed: true,
+        applicable_lease_id: 'L-001', applicable_lease_ambiguous: false,
+        rent_cents: 180000, tenant_rent_cents: 45000,
+      },
+      saveTenant: { success: true, tenant_id: 'T-001', isNew: false, rent_updated: true },
+    },
+  });
+
+  context.openTenantForm('T-001');
+  assert.equal(document.getElementById('tf-rent-total').value, '180000');
+  assert.equal(document.getElementById('tf-rent-tenant').value, '45000');
+  assert.equal(document.getElementById('tf-rent-total').disabled, false,
+    'rent entry is available without opening the Leases page');
+  assert.ok(document.getElementById('tf-rent-note').textContent.includes('L-001'),
+    'the note names the authoritative lease');
+
+  document.getElementById('tf-rent-total').value = '180000';
+  document.getElementById('tf-rent-tenant').value = '60000.5';
+  context.saveTenantForm();
+  assert.ok(document.getElementById('tenant-form-errors').textContent.includes('whole number of cents'),
+    'fractional cents are rejected rather than truncated');
+  assert.equal(calls.filter(call => call.method === 'saveTenant').length, 0,
+    'a fractional amount is never submitted');
+
+  document.getElementById('tf-rent-tenant').value = '60000';
+  context.saveTenantForm();
+  const saved = calls.filter(call => call.method === 'saveTenant').pop();
+  assert.ok(saved, 'the tenant form submits saveTenant');
+  assert.equal(saved.args[0].rent_cents, '180000');
+  assert.equal(saved.args[0].tenant_rent_cents, '60000',
+    'rent is submitted to the server, which writes the lease');
+});
+
+test('INC-10: an ambiguous applicable lease disables tenant rent entry', () => {
+  const { context, document } = loadUi({
+    responses: {
+      listProperties: [{ property_id: 'P1', property_label: 'Property One', active: true }],
+      getTenant: {
+        tenant_id: 'T-001', name: 'Alpha Tenant', property_id: 'P1',
+        email: '', phone_e164: '', unit: 'Unit-1', city: '', state: '', zip: '',
+        active: true, preferred_channel: '', occupancy: 'OCCUPIED', email_allowed: true,
+        applicable_lease_id: '', applicable_lease_ambiguous: true,
+        rent_cents: null, tenant_rent_cents: null,
+      },
+    },
+  });
+
+  context.openTenantForm('T-001');
+  assert.equal(document.getElementById('tf-rent-total').disabled, true);
+  assert.equal(document.getElementById('tf-rent-tenant').disabled, true);
+  assert.ok(document.getElementById('tf-rent-note').textContent
+    .includes('More than one applicable lease'));
 });
 
 test('INC-10: an unconfigured Late Fee Amount is flagged and stays rent-only', () => {

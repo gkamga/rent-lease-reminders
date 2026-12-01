@@ -546,6 +546,8 @@
                     <th>Property / Unit</th>
                     <th>Contact</th>
                     <th>Leases</th>
+                    <th>Total Rent</th>
+                    <th>Tenant Rent</th>
                     <th>Status</th>
                     <th>SMS</th>
                     <th class="clickable" onclick="sortTenantsByUpdated()">Last Updated</th>
@@ -865,6 +867,17 @@
               <option value="OCCUPIED">Occupied</option>
               <option value="VACANT">Vacant</option>
             </select>
+          </div>
+          <div class="form-group">
+            <label for="tf-rent-total">Total Rent (cents)</label>
+            <input id="tf-rent-total" type="number" min="1" step="1" placeholder="e.g. 180000 = $1,800">
+          </div>
+          <div class="form-group">
+            <label for="tf-rent-tenant">Tenant Rent (cents)</label>
+            <input id="tf-rent-tenant" type="number" min="0" step="1" placeholder="e.g. 45000 = $450 · 0 if fully subsidized">
+          </div>
+          <div class="form-group full">
+            <div class="scope-note" id="tf-rent-note">Rent is stored on the tenant's lease. Saving here updates that lease; it never creates a second copy on the tenant record.</div>
           </div>
           <div class="form-group">
             <label for="tf-channel">Preferred Channel</label>
@@ -1339,6 +1352,9 @@
         // selectable even if deactivated so the historical assignment is not
         // silently dropped; new assignments are limited to active properties.
         editingTenantPropertyId: null,
+        // Lease whose rent the tenant form is allowed to edit (null when the
+        // tenant has no unique applicable lease).
+        editingTenantLeaseId: null,
         editingLeaseId: null,
         editingPropertyId: null,
         tenantUpdatedSort: 'none',
@@ -1596,6 +1612,8 @@
         var totalMonthlyRent = parseInt(m.total_monthly_rent_cents, 10) || 0;
         var monthlyTenantRent = parseInt(m.monthly_tenant_rent_cents, 10) || 0;
         var tenantRentMissing = parseInt(m.tenant_rent_missing_count, 10) || 0;
+        var totalRentMissing = parseInt(m.total_rent_missing_count, 10) || 0;
+        var rentAmbiguous = parseInt(m.ambiguous_lease_count, 10) || 0;
         var status = data.outstanding_rent_status || {};
         var noBalances = status.status === 'NO_BALANCES';
 
@@ -1607,10 +1625,12 @@
         var html = '';
         html += dashboardTile('Active properties', String(properties));
         html += dashboardTile('Active tenants', String(activeTenants));
-        html += dashboardTile('Total monthly rent', formatDashboardMoney(totalMonthlyRent));
+        html += dashboardTile('Total monthly rent',
+          (rentAmbiguous > 0 || totalRentMissing > 0) ? '—' : formatDashboardMoney(totalMonthlyRent),
+          (rentAmbiguous > 0 || totalRentMissing > 0) ? '' : 'good');
         html += dashboardTile('Monthly tenant rent',
-          tenantRentMissing > 0 ? '—' : formatDashboardMoney(monthlyTenantRent),
-          tenantRentMissing > 0 ? '' : 'good');
+          (tenantRentMissing > 0 || rentAmbiguous > 0) ? '—' : formatDashboardMoney(monthlyTenantRent),
+          (tenantRentMissing > 0 || rentAmbiguous > 0) ? '' : 'good');
         html += dashboardTile('Total outstanding rent',
           noBalances ? '—' : formatDashboardMoney(total),
           noBalances ? '' : (total > 0 ? 'alert' : 'good'));
@@ -1635,6 +1655,8 @@
         var m = data.primaryMetrics || {};
         var status = data.outstanding_rent_status || {};
         var tenantRentMissing = parseInt(m.tenant_rent_missing_count, 10) || 0;
+        var totalRentMissing = parseInt(m.total_rent_missing_count, 10) || 0;
+        var rentAmbiguous = parseInt(m.ambiguous_lease_count, 10) || 0;
         var notices = [];
         if (status.needs_update === true || status.status === 'NO_BALANCES') {
           notices.push({
@@ -1653,6 +1675,24 @@
               ' needs a Tenant Rent amount before the monthly tenant total is complete.',
             page: 'leases',
             label: 'Review leases',
+          });
+        }
+        if (totalRentMissing > 0) {
+          notices.push({
+            severity: 'INFO',
+            text: totalRentMissing + ' lease' + (totalRentMissing === 1 ? '' : 's') +
+              ' has an unreadable Total Rent, so the monthly rent total is incomplete.',
+            page: 'leases',
+            label: 'Review leases',
+          });
+        }
+        if (rentAmbiguous > 0) {
+          notices.push({
+            severity: 'MEDIUM',
+            text: rentAmbiguous + ' tenant' + (rentAmbiguous === 1 ? '' : 's') +
+              ' has more than one applicable lease for this period, so the monthly rent total is unknown until the overlap is resolved.',
+            page: 'leases',
+            label: 'Resolve leases',
           });
         }
         return notices;
@@ -1813,6 +1853,12 @@
           var propertyText = escapeHtml(t.property_label || t.property || '—') +
             (t.unit ? '<br><small>' + escapeHtml(t.unit) + '</small>' : '') +
             (t.address_1 ? '<br><small>' + escapeHtml(t.address_1) + '</small>' : '');
+          // Rent columns are read from the applicable lease. An ambiguous or
+          // missing lease is shown as unknown, never as a confirmed $0.00.
+          var rentTotalText = (t.applicable_lease_ambiguous || t.rent_cents === null ||
+            t.rent_cents === undefined) ? '—' : (t.rent_dollars || '—');
+          var rentTenantText = (t.applicable_lease_ambiguous || t.tenant_rent_cents === null ||
+            t.tenant_rent_cents === undefined) ? '—' : (t.tenant_rent_dollars || '—');
 
           tr.innerHTML =
             '<td><input type="checkbox" class="tenant-select" value="' + escapeHtml(t.tenant_id) + '"></td>' +
@@ -1822,6 +1868,8 @@
             '<td>' + propertyText + '</td>' +
             '<td><small>' + escapeHtml(t.email) + '<br>' + escapeHtml(t.phone_e164) + '</small></td>' +
             '<td>' + (t.leaseCount || 0) + '</td>' +
+            '<td>' + escapeHtml(rentTotalText) + '</td>' +
+            '<td>' + escapeHtml(rentTenantText) + '</td>' +
             '<td>' + activeBadge + ' ' + occupancyBadge + '</td>' +
             '<td>' + smsBadge + '</td>' +
             '<td><small>' + escapeHtml(t.updated_at_display || '—') + '</small></td>' +
@@ -2183,6 +2231,7 @@
       function openTenantForm(tenantId) {
         state.editingTenantId = tenantId || null;
         state.editingTenantPropertyId = null;
+        state.editingTenantLeaseId = null;
         document.getElementById('tenant-form-errors').textContent = '';
         document.getElementById('tenant-form-msg').innerHTML = '';
         document.getElementById('tenant-save-btn').disabled = false;
@@ -2208,6 +2257,23 @@
               document.getElementById('tf-channel').value = t.preferred_channel || '';
               document.getElementById('tf-occupancy').value = t.occupancy || 'OCCUPIED';
               document.getElementById('tf-email-allowed').checked = t.email_allowed;
+
+              // Rent is read from the applicable lease and saved back to it.
+              state.editingTenantLeaseId = t.applicable_lease_id || null;
+              var rentTotalInput = document.getElementById('tf-rent-total');
+              var rentTenantInput = document.getElementById('tf-rent-tenant');
+              rentTotalInput.value = (t.rent_cents === null || t.rent_cents === undefined)
+                ? '' : String(t.rent_cents);
+              rentTenantInput.value = (t.tenant_rent_cents === null || t.tenant_rent_cents === undefined)
+                ? '' : String(t.tenant_rent_cents);
+              rentTotalInput.disabled = !state.editingTenantLeaseId;
+              rentTenantInput.disabled = !state.editingTenantLeaseId;
+              document.getElementById('tf-rent-note').textContent = t.applicable_lease_ambiguous
+                ? 'More than one applicable lease covers the current period. Resolve the overlap on the Leases page before entering rent.'
+                : (!state.editingTenantLeaseId
+                  ? 'No applicable lease covers the current period. Add or activate a lease on the Leases page before entering rent.'
+                  : 'Rent is stored on lease ' + state.editingTenantLeaseId +
+                    '. Saving here updates that lease; it never creates a second copy on the tenant record.');
 
               // Set property dropdown
               var sel = document.getElementById('tf-property');
@@ -2239,6 +2305,12 @@
           document.getElementById('tf-occupancy').value = 'OCCUPIED';
           document.getElementById('tf-email-allowed').checked = true;
           document.getElementById('tf-property').value = '';
+          document.getElementById('tf-rent-total').value = '';
+          document.getElementById('tf-rent-tenant').value = '';
+          document.getElementById('tf-rent-total').disabled = true;
+          document.getElementById('tf-rent-tenant').disabled = true;
+          document.getElementById('tf-rent-note').textContent =
+            'Save the tenant first, then add a lease. Rent is stored on the lease.';
           showModal('tenant-modal');
         }
       }
@@ -2253,6 +2325,46 @@
         if (!propertyId) {
           document.getElementById('tenant-form-errors').textContent = 'Property is required.';
           return;
+        }
+
+        // Rent is entered here but written to the applicable lease. Submit it
+        // only when a lease is loaded and both amounts are present; a blank
+        // field leaves the lease rent unchanged (an unrecorded Tenant Rent is
+        // never invented). The server re-validates before any write.
+        var rentTotalValue = document.getElementById('tf-rent-total').value;
+        var rentTenantValue = document.getElementById('tf-rent-tenant').value;
+        var rentTotalCents = null;
+        var rentTenantCents = null;
+        if (state.editingTenantLeaseId && rentTotalValue !== '' && rentTenantValue !== '') {
+          // Reject fractional input instead of silently truncating it: money is
+          // integer cents only.
+          if (!/^\d+$/.test(rentTotalValue.trim())) {
+            document.getElementById('tenant-form-errors').textContent =
+              'Total Rent must be a whole number of cents.';
+            return;
+          }
+          if (!/^\d+$/.test(rentTenantValue.trim())) {
+            document.getElementById('tenant-form-errors').textContent =
+              'Tenant Rent must be a whole number of cents.';
+            return;
+          }
+          rentTotalCents = parseInt(rentTotalValue, 10);
+          rentTenantCents = parseInt(rentTenantValue, 10);
+          if (isNaN(rentTotalCents) || rentTotalCents <= 0) {
+            document.getElementById('tenant-form-errors').textContent =
+              'Total Rent must be a positive number (in cents).';
+            return;
+          }
+          if (isNaN(rentTenantCents) || rentTenantCents < 0) {
+            document.getElementById('tenant-form-errors').textContent =
+              'Tenant Rent must be a non-negative number (in cents). Enter 0 for a fully subsidized tenant.';
+            return;
+          }
+          if (rentTenantCents > rentTotalCents) {
+            document.getElementById('tenant-form-errors').textContent =
+              'Tenant Rent cannot exceed Total Rent.';
+            return;
+          }
         }
 
         var data = {
@@ -2273,6 +2385,10 @@
           occupancy: document.getElementById('tf-occupancy').value,
           property: '',  // will be set server-side
         };
+        if (rentTotalCents !== null) {
+          data.rent_cents = String(rentTotalCents);
+          data.tenant_rent_cents = String(rentTenantCents);
+        }
 
         document.getElementById('tenant-save-btn').disabled = true;
         document.getElementById('tenant-form-errors').textContent = '';
@@ -3056,14 +3172,20 @@
           return;
         }
         var rent = document.getElementById('lf-rent').value;
-        if (!rent || parseInt(rent, 10) <= 0) {
-          document.getElementById('lease-form-errors').textContent = 'Total Rent must be a positive number (in cents).';
+        // Integer cents only: reject fractional input rather than truncating it.
+        if (!rent || !/^\d+$/.test(String(rent).trim()) || parseInt(rent, 10) <= 0) {
+          document.getElementById('lease-form-errors').textContent = 'Total Rent must be a positive whole number of cents.';
           return;
         }
         var tenantRent = document.getElementById('lf-tenant-rent').value;
         if (tenantRent === '' || tenantRent === null || parseInt(tenantRent, 10) < 0) {
           document.getElementById('lease-form-errors').textContent =
             'Tenant Rent must be a non-negative number (in cents). Enter 0 for a fully subsidized tenant.';
+          return;
+        }
+        if (!/^\d+$/.test(String(tenantRent).trim())) {
+          document.getElementById('lease-form-errors').textContent =
+            'Tenant Rent must be a whole number of cents.';
           return;
         }
         if (parseInt(tenantRent, 10) > parseInt(rent, 10)) {

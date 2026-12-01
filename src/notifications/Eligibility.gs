@@ -766,9 +766,19 @@ function buildOverdueRentWorkflow_(context, runDate) {
         amountCents = assessment.amount_cents + fee.fee_cents;
         asOfDate = assessment.as_of_date;
         if (!fee.authorized) {
-          var feeDetail = 'Lease ' + lease.lease_id +
-            ' has no configured Late Fee Amount; the overdue reminder is rent-only.';
-          warningsForTenant.push({ type: 'LATE_FEE_NOT_CONFIGURED', detail: feeDetail });
+          if (fee.requiresAuthorization) {
+            warningsForTenant.push({
+              type: 'LATE_FEE_REQUIRES_AUTHORIZATION',
+              detail: 'Lease ' + lease.lease_id + ' does not record a positive Tenant Rent ' +
+                'equal to Total Rent (partially subsidized, fully subsidized or ' +
+                'unrecorded); its Late Fee Amount is not applied automatically. Verify the ' +
+                'tenant\'s own contribution is unpaid and approve the fee before it is included.',
+            });
+          } else {
+            var feeDetail = 'Lease ' + lease.lease_id +
+              ' has no configured Late Fee Amount; the overdue reminder is rent-only.';
+            warningsForTenant.push({ type: 'LATE_FEE_NOT_CONFIGURED', detail: feeDetail });
+          }
         }
       }
     }

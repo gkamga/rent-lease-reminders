@@ -52,6 +52,7 @@ function listTenants_(filters) {
 
   // Apply filters and decorate
   var results = [];
+  var currentPeriod = currentRentPeriod_();
   var search = (filters.search || '').toLowerCase().trim();
   var activeStatus = resolveActiveStatus_(filters);
   var propertyId = filters.propertyId || '';
@@ -89,6 +90,9 @@ function listTenants_(filters) {
       var prop = propMap[t.property_id] || null;
       var tenantLeases = leaseMap[t.tenant_id] || [];
       var activeLease = findActiveLease_(tenantLeases);
+      var applicable = resolveApplicableLeaseForTenant_(
+        leases, tenants, t.tenant_id, currentPeriod
+      );
       var tenantHolds = holdMap[t.tenant_id] || [];
 
       results.push({
@@ -124,6 +128,16 @@ function listTenants_(filters) {
           status: activeLease.status,
           renewal_status: activeLease.renewal_status || '',
         } : null,
+        // Rent read from the applicable lease for the Tenants table. The Tenant
+        // record stores no rent amounts; the lease is authoritative.
+        applicable_lease_id: applicable.lease ? applicable.lease.lease_id : '',
+        applicable_lease_missing: applicable.missing,
+        applicable_lease_ambiguous: applicable.ambiguous,
+        rent_cents: applicable.lease ? (parsePositiveCents_(applicable.lease.rent_cents) || 0) : null,
+        tenant_rent_cents: applicable.lease
+          ? parseNonNegativeCents_(applicable.lease.tenant_rent_cents) : null,
+        rent_dollars: applicable.lease ? formatCents_(applicable.lease.rent_cents) : '',
+        tenant_rent_dollars: applicable.lease ? tenantRentDollars_(applicable.lease) : '',
         holdCount: tenantHolds.length,
       });
     }
@@ -689,6 +703,11 @@ function saveTenant_(data) {
   }
 
   return withLock_(function () {
+    // The Tenants page can enter Tenant Rent and Total Rent, but the Lease is
+    // the authoritative record. Bring a legacy Leases header up to the current
+    // schema before reading, so the rent write below is never misaligned.
+    var rentProvidedEarly = data.rent_cents !== undefined || data.tenant_rent_cents !== undefined;
+    if (rentProvidedEarly) {migrateLeasesTabUnderLock_();}
     var allData = exportAllTabRows_();
     var tenants = allData.Tenants || [];
 
@@ -792,6 +811,85 @@ function saveTenant_(data) {
       }
     }
 
+    // INC-10 FR-03: the Tenants page also enters and modifies Tenant Rent and
+    // Total Rent, but the Lease is the only authoritative record. The submitted
+    // amounts are applied to the tenant's single applicable lease; the Tenant
+    // row gains no rent columns. Every amount and the resulting lease are
+    // validated before either record is written, so a multi-record save never
+    // reports success after a partial business failure.
+    var rentProvided = data.rent_cents !== undefined || data.tenant_rent_cents !== undefined;
+    var leaseUpdate = null;
+    if (rentProvided) {
+      var applicable = resolveApplicableLeaseForTenant_(
+        allData.Leases || [], tenants, tenantId, currentRentPeriod_()
+      );
+      if (!applicable.lease) {
+        return {
+          success: false, tenant_id: tenantId,
+          errors: [applicable.ambiguous
+            ? 'Tenant ' + tenantId + ' has more than one applicable lease for the ' +
+              'current period. Resolve the overlap on the Leases page before entering rent.'
+            : 'Tenant ' + tenantId + ' has no applicable lease for the current period. ' +
+              'Add or activate a lease on the Leases page before entering rent.'],
+          warnings: warnings,
+        };
+      }
+
+      var totalRentCents = parsePositiveCents_(data.rent_cents);
+      var tenantRentCents = parseNonNegativeCents_(data.tenant_rent_cents);
+      var rentErrors = [];
+      if (totalRentCents === null) {
+        rentErrors.push('Total Rent must be a positive integer number of cents within the ledger limit.');
+      }
+      if (tenantRentCents === null) {
+        rentErrors.push('Tenant Rent must be a non-negative integer number of cents within the ledger limit.');
+      }
+      if (totalRentCents !== null && tenantRentCents !== null && tenantRentCents > totalRentCents) {
+        rentErrors.push('Tenant Rent cannot exceed Total Rent.');
+      }
+
+      if (rentErrors.length === 0) {
+        var storedTotal = parseInt(applicable.lease.rent_cents, 10) || 0;
+        var storedTenant = parseNonNegativeCents_(applicable.lease.tenant_rent_cents);
+        if (totalRentCents !== storedTotal || tenantRentCents !== storedTenant) {
+          var mergedLease = {};
+          for (var mk in applicable.lease) {
+            if (Object.prototype.hasOwnProperty.call(applicable.lease, mk)) {
+              mergedLease[mk] = applicable.lease[mk];
+            }
+          }
+          mergedLease.rent_cents = String(totalRentCents);
+          mergedLease.tenant_rent_cents = String(tenantRentCents);
+          var leaseValidation = validateLeaseData_(
+            mergedLease, allData.Leases || [], tenants
+          );
+          if (!leaseValidation.valid) {
+            rentErrors = rentErrors.concat(leaseValidation.errors);
+          } else {
+            warnings = warnings.concat(leaseValidation.warnings);
+            var leaseIndex = -1;
+            for (var li = 0; li < (allData.Leases || []).length; li++) {
+              if (allData.Leases[li].lease_id === applicable.lease.lease_id) {leaseIndex = li; break;}
+            }
+            if (leaseIndex === -1) {
+              rentErrors.push('The applicable lease could not be located; nothing was changed.');
+            } else {
+              leaseUpdate = {
+                lease: applicable.lease,
+                index: leaseIndex,
+                row: buildLeaseRowFromColumns_(
+                  TAB_SCHEMAS_.Leases.columns, mergedLease, applicable.lease.lease_id
+                ),
+              };
+            }
+          }
+        }
+      }
+      if (rentErrors.length > 0) {
+        return { success: false, tenant_id: tenantId, errors: rentErrors, warnings: warnings };
+      }
+    }
+
     // Audit before/after snapshot
     var before = isNew ? null : existing;
     var after = {};
@@ -799,55 +897,80 @@ function saveTenant_(data) {
       after[cols[c]] = row[cols[c]];
     }
 
+    var tenantUnchanged = !!before &&
+      tenantBusinessSignature_(before) === tenantBusinessSignature_(after);
+    var rentChanged = leaseUpdate !== null;
+
     // An unchanged edit must preserve the stored timestamp and write nothing
     // (FR-04). Consent/opt-out are managed by dedicated actions, so they are
-    // excluded from the comparison.
-    if (before && tenantBusinessSignature_(before) === tenantBusinessSignature_(after)) {
+    // excluded from the comparison. A rent-only change still writes the lease.
+    if (tenantUnchanged && !rentChanged) {
       return {
         success: true,
         tenant_id: tenantId,
         isNew: false,
         unchanged: true,
+        rent_updated: false,
         errors: [],
         warnings: warnings,
       };
     }
 
-    if (isNew) {
-      tenants.push(after);
-    } else {
-      tenants[existingIndex] = after;
+    if (!tenantUnchanged) {
+      if (isNew) {
+        tenants.push(after);
+      } else {
+        tenants[existingIndex] = after;
+      }
+
+      // Fail closed on header drift (for example a workbook that predates the
+      // occupancy column). setRows_ writes cells in schema order, so writing
+      // against an old header would silently misalign every tenant row.
+      var headerCheck = verifyTabHeaders_('Tenants');
+      if (headerCheck.exists && headerCheck.mismatches) {
+        return {
+          success: false, tenant_id: tenantId, errors: [
+            'Tenants tab headers do not match the current schema; add the occupancy ' +
+            'column between preferred_channel and updated_at before saving.',
+          ],
+          warnings: warnings,
+        };
+      }
+
+      setRows_('Tenants', tenants);
+      // Record audit. The outer lock is already held; do not acquire a second one.
+      recordAuditUnderLock_(
+        isNew ? 'TENANT_CREATED' : 'TENANT_UPDATED',
+        'TENANT', tenantId,
+        before ? JSON.stringify(redactTenantAuditSnapshot_(before)) : null,
+        JSON.stringify(redactTenantAuditSnapshot_(after)),
+        'Tenant ' + (isNew ? 'created' : 'updated')
+      );
     }
 
-    // Fail closed on header drift (for example a workbook that predates the
-    // occupancy column). setRows_ writes cells in schema order, so writing
-    // against an old header would silently misalign every tenant row.
-    var headerCheck = verifyTabHeaders_('Tenants');
-    if (headerCheck.exists && headerCheck.mismatches) {
-      return {
-        success: false, tenant_id: tenantId, errors: [
-          'Tenants tab headers do not match the current schema; add the occupancy ' +
-          'column between preferred_channel and updated_at before saving.',
-        ],
-        warnings: warnings,
-      };
+    // Rent-only changes update the applicable Lease and its timestamp; the
+    // Tenant timestamp is left untouched. The lease row and audit evidence are
+    // written only after every amount and the lease itself validated.
+    if (rentChanged) {
+      var leaseRows = (allData.Leases || []).slice();
+      leaseRows[leaseUpdate.index] = leaseUpdate.row;
+      setRows_('Leases', leaseRows);
+      var leaseAuditReason = 'Lease rent updated from tenant ' + tenantId;
+      var moneySummary = leaseMoneyChangeSummary_(leaseUpdate.lease, leaseUpdate.row);
+      if (moneySummary) {leaseAuditReason += ' — ' + moneySummary;}
+      recordAuditUnderLock_(
+        'LEASE_UPDATED', 'LEASE', leaseUpdate.lease.lease_id,
+        JSON.stringify(leaseUpdate.lease), JSON.stringify(leaseUpdate.row),
+        leaseAuditReason
+      );
     }
-
-    setRows_('Tenants', tenants);
-    // Record audit. The outer lock is already held; do not acquire a second one.
-    recordAuditUnderLock_(
-      isNew ? 'TENANT_CREATED' : 'TENANT_UPDATED',
-      'TENANT', tenantId,
-      before ? JSON.stringify(redactTenantAuditSnapshot_(before)) : null,
-      JSON.stringify(redactTenantAuditSnapshot_(after)),
-      'Tenant ' + (isNew ? 'created' : 'updated')
-    );
 
     return {
       success: true,
       tenant_id: tenantId,
       isNew: isNew,
       unchanged: false,
+      rent_updated: rentChanged,
       errors: [],
       warnings: warnings,
     };
@@ -1581,6 +1704,25 @@ function findActiveLease_(leases) {
 }
 
 /**
+ * Resolve the single lease whose rent the tenant management workflow may edit
+ * for the current rent period. It reuses the same applicable-lease definition
+ * as rent charging, so a historical, superseded or non-covering lease is never
+ * edited. A missing or ambiguous result is returned as a safe refusal; the
+ * caller never guesses which lease was meant.
+ *
+ * @returns {Object} { lease: Object|null, missing: boolean, ambiguous: boolean }
+ */
+function resolveApplicableLeaseForTenant_(leases, tenants, tenantId, period) {
+  var eligible = eligibleLeasesForPeriod_(leases || [], tenants || [], period);
+  var matches = [];
+  for (var i = 0; i < eligible.length; i++) {
+    if (eligible[i].tenant_id === tenantId) {matches.push(eligible[i]);}
+  }
+  if (matches.length === 1) {return { lease: matches[0], missing: false, ambiguous: false };}
+  return { lease: null, missing: matches.length === 0, ambiguous: matches.length > 1 };
+}
+
+/**
  * Decorate a tenant with computed fields.
  */
 function decorateTenant_(tenant, allData) {
@@ -1601,6 +1743,12 @@ function decorateTenant_(tenant, allData) {
   }
 
   var activeLease = findActiveLease_(tenantLeases);
+  // The lease whose rent the tenant form may edit. This is the unique lease
+  // applicable to the current period; missing/ambiguous is surfaced, never
+  // guessed.
+  var applicable = resolveApplicableLeaseForTenant_(
+    leases, allData.Tenants || [], tenant.tenant_id, currentRentPeriod_()
+  );
 
   var activeHolds = [];
   for (var i = 0; i < holds.length; i++) {
@@ -1660,6 +1808,16 @@ function decorateTenant_(tenant, allData) {
       rent_period_or_lease_id: h.rent_period_or_lease_id || '',
       created_at: normalizeTimestampValue_(h.created_at),
     }; }),
+    // Rent shown/edited on the tenant form is read from and written to the
+    // applicable lease. The Tenant record itself stores no rent amounts.
+    applicable_lease_id: applicable.lease ? applicable.lease.lease_id : '',
+    applicable_lease_missing: applicable.missing,
+    applicable_lease_ambiguous: applicable.ambiguous,
+    rent_cents: applicable.lease ? (parsePositiveCents_(applicable.lease.rent_cents) || 0) : null,
+    tenant_rent_cents: applicable.lease
+      ? parseNonNegativeCents_(applicable.lease.tenant_rent_cents) : null,
+    rent_dollars: applicable.lease ? formatCents_(applicable.lease.rent_cents) : '',
+    tenant_rent_dollars: applicable.lease ? tenantRentDollars_(applicable.lease) : '',
     propertyLabel: prop ? prop.property_label : (tenant.property || ''),
   };
 }

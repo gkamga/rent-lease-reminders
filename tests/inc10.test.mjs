@@ -43,9 +43,9 @@ test('leaseLateFeeAmountCents_ defaults missing/empty/malformed to zero and read
 });
 
 test('overdueFeeForLease_ uses the configured amount, zero means rent-only', () => {
-  const lease = { lease_id: 'L-001', late_fee_cents: '5000' };
-  const zero = { lease_id: 'L-002', late_fee_cents: '0' };
-  const legacy = { lease_id: 'L-003', late_fee_policy_id: 'FP-FIX50' }; // no column, no fallback
+  const lease = { lease_id: 'L-001', rent_cents: '150000', tenant_rent_cents: '150000', late_fee_cents: '5000' };
+  const zero = { lease_id: 'L-002', rent_cents: '150000', tenant_rent_cents: '150000', late_fee_cents: '0' };
+  const legacy = { lease_id: 'L-003', rent_cents: '150000', tenant_rent_cents: '150000', late_fee_policy_id: 'FP-FIX50' }; // no column, no fallback
 
   const configured = PURE.overdueFeeForLease_(lease, [], '2026-12');
   assert.equal(configured.fee_cents, 5000);
@@ -82,8 +82,8 @@ test('a recorded waived fee is authoritative at zero', () => {
 });
 
 test('the configured fixed amount is independent for each lease', () => {
-  const first = PURE.overdueFeeForLease_({ lease_id: 'L-001', late_fee_cents: '5000' }, [], '2026-12');
-  const second = PURE.overdueFeeForLease_({ lease_id: 'L-002', late_fee_cents: '7500' }, [], '2026-12');
+  const first = PURE.overdueFeeForLease_({ lease_id: 'L-001', rent_cents: '150000', tenant_rent_cents: '150000', late_fee_cents: '5000' }, [], '2026-12');
+  const second = PURE.overdueFeeForLease_({ lease_id: 'L-002', rent_cents: '150000', tenant_rent_cents: '150000', late_fee_cents: '7500' }, [], '2026-12');
   assert.equal(first.fee_cents, 5000);
   assert.equal(second.fee_cents, 7500);
   assert.equal(first.source, 'LEASE_LATE_FEE');
@@ -209,7 +209,7 @@ test('upcoming workflow reads Tenant Rent and suppresses zero/unrecorded', () =>
   assert.equal(unknownDecision.reason_code, 'TENANT_RENT_UNKNOWN');
 });
 
-test('overdue workflow preserves the landlord snapshot and adds the configured fee', () => {
+test('overdue workflow: a partial subsidy never auto-adds an unverified fee', () => {
   const tenant = { tenant_id: 'T-001', name: 'Alice', property_id: 'PROP-WR-01', property: 'Demo', unit: '1', active: 'True', email: 'a@test.invalid', email_allowed: 'True', occupancy: 'OCCUPIED', sms_consent: 'False', sms_opt_out: 'False' };
   const lease = { lease_id: 'L-001', tenant_id: 'T-001', start_date: '2026-01-01', end_date: '2027-01-31', rent_cents: '180000', tenant_rent_cents: '45000', due_day: '1', status: 'ACTIVE', late_fee_cents: '15000' };
   const data = fixtureData();
@@ -220,18 +220,47 @@ test('overdue workflow preserves the landlord snapshot and adds the configured f
     { outstanding_id: 'OST-00001', tenant_id: 'T-001', lease_id: 'L-001', rent_period: '2026-12', amount_cents: '45000', as_of_date: '2026-12-02', entered_by: OWNER, updated_at: '2026-12-02T09:00:00Z' },
   ];
 
+  // The configured fee is NOT applied merely because total rent is outstanding:
+  // the reminder is rent-only and flagged for landlord authorization.
   const preview = PURE.buildNotificationPreview_(data, '2026-12-06', { timeZone: TZ, nowIso: NOW });
-  const wf = preview.workflows.OVERDUE_RENT;
-  const decision = wf.decisions.find(d => d.tenant_id === 'T-001' && d.channel === 'EMAIL');
+  const decision = preview.workflows.OVERDUE_RENT.decisions
+    .find(d => d.tenant_id === 'T-001' && d.channel === 'EMAIL');
   assert.equal(decision.reason_code, 'ELIGIBLE', decision.reason_detail);
-  assert.equal(decision.amount_snapshot_cents, 60000, 'verified outstanding rent (45000) + configured fee (15000)');
+  assert.equal(decision.amount_snapshot_cents, 45000,
+    'verified outstanding rent only; no inferred tenant fee');
   assert.equal(decision.amount_breakdown.unpaid_rent_cents, 45000);
-  assert.equal(decision.amount_breakdown.unpaid_fee_cents, 15000);
+  assert.equal(decision.amount_breakdown.unpaid_fee_cents, 0);
   assert.equal(decision.amount_breakdown.prior_balance_cents, 0);
+  assert.ok(decision.warnings.some(w => w.type === 'LATE_FEE_REQUIRES_AUTHORIZATION'),
+    'a partial subsidy requires explicit fee authorization');
+
+  // An explicitly approved (POSTED) fee for this lease + period is
+  // authoritative and is included correctly.
+  data.Charges = [{
+    charge_id: 'C-00002', lease_id: 'L-001', tenant_id: 'T-001', rent_period: '2026-12',
+    category: 'LATE_FEE', amount_cents: '15000', due_date: '2026-12-06', policy_id: '',
+    status: 'POSTED', created_at: '2026-12-06T00:00:00Z', created_by: OWNER,
+    unique_key: 'L-001|2026-12||LATE_FEE', note: 'approved',
+  }];
+  const approvedPreview = PURE.buildNotificationPreview_(data, '2026-12-06', { timeZone: TZ, nowIso: NOW });
+  const approvedDecision = approvedPreview.workflows.OVERDUE_RENT.decisions
+    .find(d => d.tenant_id === 'T-001' && d.channel === 'EMAIL');
+  assert.equal(approvedDecision.amount_snapshot_cents, 60000,
+    'verified outstanding rent (45000) + explicitly approved fee (15000)');
+  assert.equal(approvedDecision.amount_breakdown.unpaid_fee_cents, 15000);
+
+  // A conventional lease (Tenant Rent equals Total Rent) still applies the
+  // configured positive fixed fee automatically.
+  data.Leases = [{ ...lease, tenant_rent_cents: '180000' }];
+  data.Charges = [];
+  const conventionalPreview = PURE.buildNotificationPreview_(data, '2026-12-06', { timeZone: TZ, nowIso: NOW });
+  const conventionalDecision = conventionalPreview.workflows.OVERDUE_RENT.decisions
+    .find(d => d.tenant_id === 'T-001' && d.channel === 'EMAIL');
+  assert.equal(conventionalDecision.amount_snapshot_cents, 60000);
+  assert.equal(conventionalDecision.amount_breakdown.unpaid_fee_cents, 15000);
 
   // Zero configured fee → rent-only notice.
-  const noFee = { ...lease, late_fee_cents: '0' };
-  data.Leases = [noFee];
+  data.Leases = [{ ...lease, late_fee_cents: '0' }];
   const previewNoFee = PURE.buildNotificationPreview_(data, '2026-12-06', { timeZone: TZ, nowIso: NOW });
   const noFeeDecision = previewNoFee.workflows.OVERDUE_RENT.decisions
     .find(d => d.tenant_id === 'T-001' && d.channel === 'EMAIL');
@@ -283,6 +312,82 @@ test('countVacantUnits_ excludes deactivated properties', () => {
   // One vacant unit on an active property, one vacant unit on a deactivated
   // property (excluded), one active property with no tenant row (counted).
   assert.equal(PURE.countVacantUnits_(tenants, properties), 2);
+});
+
+test('dashboard rent totals exclude inactive tenants and deactivated properties', () => {
+  const data = fixtureData();
+  data.Tenants = [
+    { tenant_id: 'T-001', name: 'Active', property_id: 'P-1', unit: '1', active: 'True', occupancy: 'OCCUPIED' },
+    { tenant_id: 'T-002', name: 'Inactive', property_id: 'P-1', unit: '2', active: 'False', occupancy: 'OCCUPIED' },
+    { tenant_id: 'T-003', name: 'On deactivated property', property_id: 'P-2', unit: '3', active: 'True', occupancy: 'OCCUPIED' },
+  ];
+  data.Leases = [
+    { lease_id: 'L-001', tenant_id: 'T-001', start_date: '2026-01-01', end_date: '2027-01-31', rent_cents: '180000', tenant_rent_cents: '45000', due_day: '1', status: 'ACTIVE', late_fee_cents: '0' },
+    { lease_id: 'L-002', tenant_id: 'T-002', start_date: '2026-01-01', end_date: '2027-01-31', rent_cents: '120000', tenant_rent_cents: '120000', due_day: '1', status: 'ACTIVE', late_fee_cents: '0' },
+    { lease_id: 'L-003', tenant_id: 'T-003', start_date: '2026-01-01', end_date: '2027-01-31', rent_cents: '90000', tenant_rent_cents: '90000', due_day: '1', status: 'ACTIVE', late_fee_cents: '0' },
+  ];
+  data.Properties = [
+    { property_id: 'P-1', property_label: 'Active', active: 'True' },
+    { property_id: 'P-2', property_label: 'Deactivated', active: 'False' },
+  ];
+  // Historical outstanding rent belongs to an inactive tenant. It must remain
+  // in the outstanding metric even though that tenant's lease leaves the
+  // current portfolio rent total.
+  data.OutstandingRent = [
+    { outstanding_id: 'OST-1', tenant_id: 'T-002', lease_id: 'L-002', rent_period: '2026-12', amount_cents: '120000', as_of_date: '2026-12-02', entered_by: OWNER, updated_at: '2026-12-02T09:00:00Z' },
+  ];
+
+  const m = PURE.buildPrimaryMetrics_(data, '2026-12', '2026-12-06');
+  assert.equal(m.total_monthly_rent_cents, 180000,
+    'only the active-tenant, active-property lease is in the current portfolio');
+  assert.equal(m.monthly_tenant_rent_cents, 45000);
+  assert.equal(m.ambiguous_lease_count, 0);
+  assert.equal(m.total_outstanding_rent_cents, 120000,
+    'historical outstanding rent is preserved for an inactive tenant');
+  assert.equal(m.late_tenants, 1);
+});
+
+test('dashboard rent totals drop superseded and expired leases and flag ambiguity', () => {
+  const data = fixtureData();
+  data.Tenants = [
+    { tenant_id: 'T-001', name: 'A', property_id: 'P-1', unit: '1', active: 'True', occupancy: 'OCCUPIED' },
+    { tenant_id: 'T-002', name: 'B', property_id: 'P-1', unit: '2', active: 'True', occupancy: 'OCCUPIED' },
+  ];
+  data.Leases = [
+    // T-001: a superseded predecessor is replaced by a successor covering the
+    // period, so only the successor counts.
+    { lease_id: 'L-001', tenant_id: 'T-001', start_date: '2026-01-01', end_date: '2026-12-31', rent_cents: '100000', tenant_rent_cents: '100000', due_day: '1', status: 'ACTIVE', late_fee_cents: '0', superseded_by_lease_id: 'L-002' },
+    { lease_id: 'L-002', tenant_id: 'T-001', start_date: '2026-11-01', end_date: '2027-10-31', rent_cents: '110000', tenant_rent_cents: '110000', due_day: '1', status: 'ACTIVE', late_fee_cents: '0', superseded_by_lease_id: '' },
+    // T-002: two overlapping active leases → ambiguous; neither is counted.
+    { lease_id: 'L-003', tenant_id: 'T-002', start_date: '2026-01-01', end_date: '2027-01-31', rent_cents: '70000', tenant_rent_cents: '70000', due_day: '1', status: 'ACTIVE', late_fee_cents: '0' },
+    { lease_id: 'L-004', tenant_id: 'T-002', start_date: '2026-01-01', end_date: '2027-01-31', rent_cents: '80000', tenant_rent_cents: '80000', due_day: '1', status: 'ACTIVE', late_fee_cents: '0' },
+    // An expired lease is never part of the current period.
+    { lease_id: 'L-005', tenant_id: 'T-001', start_date: '2025-01-01', end_date: '2025-12-31', rent_cents: '50000', tenant_rent_cents: '50000', due_day: '1', status: 'EXPIRED', late_fee_cents: '0' },
+  ];
+  data.Properties = [{ property_id: 'P-1', property_label: 'P', active: 'True' }];
+  data.OutstandingRent = [];
+
+  const m = PURE.buildPrimaryMetrics_(data, '2026-12', '2026-12-06');
+  assert.equal(m.ambiguous_lease_count, 1, 'the overlapping tenant is reported, not guessed');
+  assert.equal(m.total_monthly_rent_cents, 110000,
+    'superseded and expired leases and the ambiguous tenant are excluded');
+  assert.equal(m.monthly_tenant_rent_cents, 110000);
+});
+
+test('dashboard rent totals flag an unreadable Total Rent instead of counting zero', () => {
+  const data = fixtureData();
+  data.Tenants = [
+    { tenant_id: 'T-001', name: 'A', property_id: 'P-1', unit: '1', active: 'True', occupancy: 'OCCUPIED' },
+  ];
+  data.Leases = [
+    { lease_id: 'L-001', tenant_id: 'T-001', start_date: '2026-01-01', end_date: '2027-01-31', rent_cents: '', tenant_rent_cents: '45000', due_day: '1', status: 'ACTIVE', late_fee_cents: '0' },
+  ];
+  data.Properties = [{ property_id: 'P-1', property_label: 'P', active: 'True' }];
+  data.OutstandingRent = [];
+
+  const m = PURE.buildPrimaryMetrics_(data, '2026-12', '2026-12-06');
+  assert.equal(m.total_rent_missing_count, 1, 'an unreadable Total Rent is reported');
+  assert.equal(m.total_monthly_rent_cents, 0, 'an unreadable Total Rent is never fabricated as a number');
 });
 
 // ---------------------------------------------------------------------------
@@ -424,6 +529,94 @@ test('generateLateFeeCandidates_ uses the per-lease amount and never posts autom
   assert.equal(charges[0].status, 'PROPOSED', 'a fee is proposed, never auto-posted');
 });
 
+test('overdueFeeForLease_ auto-applies the configured fee only to a conventional lease', () => {
+  const base = { lease_id: 'L-001', rent_cents: '180000', late_fee_cents: '15000' };
+  for (const tenantRent of ['0', '', null]) {
+    const result = PURE.overdueFeeForLease_(
+      { ...base, tenant_rent_cents: tenantRent }, [], '2026-12'
+    );
+    assert.equal(result.fee_cents, 0, `fee for tenant share ${JSON.stringify(tenantRent)}`);
+    assert.equal(result.authorized, false);
+    assert.equal(result.requiresAuthorization, true);
+  }
+  const partial = PURE.overdueFeeForLease_(
+    { ...base, tenant_rent_cents: '45000' }, [], '2026-12'
+  );
+  assert.equal(partial.fee_cents, 0, 'a partial subsidy requires explicit approval');
+  assert.equal(partial.requiresAuthorization, true);
+
+  const conventional = PURE.overdueFeeForLease_(
+    { ...base, tenant_rent_cents: '180000' }, [], '2026-12'
+  );
+  assert.equal(conventional.fee_cents, 15000);
+  assert.equal(conventional.authorized, true);
+});
+
+test('overdue workflow: a zero or unrecorded Tenant Rent never auto-adds a fee', () => {
+  const tenant = { tenant_id: 'T-001', name: 'Alice', property_id: 'PROP-WR-01', property: 'Demo', unit: '1', active: 'True', email: 'a@test.invalid', email_allowed: 'True', occupancy: 'OCCUPIED', sms_consent: 'False', sms_opt_out: 'False' };
+  const base = { lease_id: 'L-001', tenant_id: 'T-001', start_date: '2026-01-01', end_date: '2027-01-31', rent_cents: '180000', due_day: '1', status: 'ACTIVE', late_fee_cents: '15000' };
+  const data = fixtureData();
+  data.Tenants = [tenant];
+  data.Charges = [];
+  // The outstanding snapshot is the government share; the tenant's own share is
+  // zero (fully subsidized) or unrecorded.
+  data.OutstandingRent = [
+    { outstanding_id: 'OST-00001', tenant_id: 'T-001', lease_id: 'L-001', rent_period: '2026-12', amount_cents: '135000', as_of_date: '2026-12-02', entered_by: OWNER, updated_at: '2026-12-02T09:00:00Z' },
+  ];
+
+  for (const tenantRent of ['0', '']) {
+    data.Leases = [{ ...base, tenant_rent_cents: tenantRent }];
+    const preview = PURE.buildNotificationPreview_(data, '2026-12-06', { timeZone: TZ, nowIso: NOW });
+    const decision = preview.workflows.OVERDUE_RENT.decisions
+      .find(d => d.tenant_id === 'T-001' && d.channel === 'EMAIL');
+    assert.equal(decision.reason_code, 'ELIGIBLE', decision.reason_detail);
+    assert.equal(decision.amount_snapshot_cents, 135000,
+      'rent-only for tenant share ' + JSON.stringify(tenantRent));
+    assert.equal(decision.amount_breakdown.unpaid_fee_cents, 0);
+    assert.ok(decision.warnings.some(w => w.type === 'LATE_FEE_REQUIRES_AUTHORIZATION'));
+  }
+});
+
+test('partial subsidy: an explicitly approved candidate is included in the overdue notice', () => {
+  const rt = createEmailRuntime({
+    tabs: {
+      Tenants: [
+        { tenant_id: 'T-001', name: 'Alice', property_id: 'PROP-WR-01', property: 'Demo', unit: '1', active: 'True', occupancy: 'OCCUPIED', email: 'a@test.invalid', email_allowed: 'True', sms_consent: 'False', sms_opt_out: 'False' },
+      ],
+      Leases: [
+        { lease_id: 'L-001', tenant_id: 'T-001', start_date: '2026-01-01', end_date: '2027-01-31', rent_cents: '180000', tenant_rent_cents: '45000', due_day: '1', status: 'ACTIVE', late_fee_cents: '15000' },
+      ],
+      Charges: [
+        { charge_id: 'C-00001', lease_id: 'L-001', tenant_id: 'T-001', rent_period: '2026-12', category: 'RENT', amount_cents: '180000', due_date: '2026-12-01', policy_id: '', status: 'POSTED', created_at: '2026-12-01T00:00:00Z', created_by: OWNER, unique_key: 'L-001|2026-12|RENT', note: '' },
+      ],
+      Payments: [],
+      Allocations: [],
+      OutstandingRent: [
+        { outstanding_id: 'OST-00001', tenant_id: 'T-001', lease_id: 'L-001', rent_period: '2026-12', amount_cents: '135000', as_of_date: '2026-12-02', entered_by: OWNER, updated_at: '2026-12-02T09:00:00Z' },
+      ],
+    },
+  });
+
+  // No payment is recorded, so the tenant's 45000 share is provably unpaid.
+  const generated = rt.context.generateLateFeeCandidates_('2026-12', { asOfDate: '2026-12-06' });
+  assert.equal(generated.created, 1);
+  assert.equal(generated.candidates[0].fee_amount_cents, 15000);
+  assert.equal(generated.candidates[0].unpaid_rent_at_deadline_cents, 45000,
+    'the candidate reports the provable tenant share');
+
+  const approved = rt.context.approveLateFee_(generated.candidates[0].charge_id);
+  assert.equal(approved.success, true, JSON.stringify(approved.errors));
+
+  const data = rt.context.exportAllTabRows_();
+  const preview = rt.context.buildNotificationPreview_(data, '2026-12-06', { timeZone: TZ, nowIso: NOW });
+  const decision = preview.workflows.OVERDUE_RENT.decisions
+    .find(d => d.tenant_id === 'T-001' && d.channel === 'EMAIL');
+  assert.equal(decision.amount_snapshot_cents, 150000,
+    'verified outstanding rent (135000) + explicitly approved fee (15000)');
+  assert.equal(decision.amount_breakdown.unpaid_fee_cents, 15000);
+  assert.equal(decision.warnings.some(w => w.type === 'LATE_FEE_REQUIRES_AUTHORIZATION'), false);
+});
+
 test('generateLateFeeCandidates_ never proposes a fee for a fully-subsidized lease', () => {
   const rt = createEmailRuntime({
     tabs: {
@@ -509,7 +702,7 @@ test('approveLateFee_ refuses a lease with no configured amount and never auto-p
 test('a PROPOSED legacy fee plus a configured amount never double-counts', () => {
   // A PROPOSED (unapproved) fee is not owed and is ignored; the configured
   // amount applies exactly once, not in addition to the proposed row.
-  const lease = { lease_id: 'L-001', late_fee_cents: '5000' };
+  const lease = { lease_id: 'L-001', rent_cents: '150000', tenant_rent_cents: '150000', late_fee_cents: '5000' };
   const charges = [
     { lease_id: 'L-001', rent_period: '2026-12', category: 'LATE_FEE', status: 'PROPOSED', amount_cents: '5000' },
   ];

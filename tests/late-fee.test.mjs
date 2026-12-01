@@ -255,9 +255,14 @@ function tenantRow(overrides = {}) {
 }
 
 function leaseRow(overrides = {}) {
+  // A lease is conventional unless a test deliberately records a subsidy. When
+  // a test overrides Total Rent, Tenant Rent follows it unless the test also
+  // sets Tenant Rent explicitly, so an override never silently turns a
+  // conventional lease into a partially subsidized one.
+  const rent = overrides.rent_cents !== undefined ? String(overrides.rent_cents) : '150000';
   return {
     lease_id: 'L-001', tenant_id: 'T-001', start_date: '2026-01-01',
-    end_date: '2027-12-31', rent_cents: '150000', tenant_rent_cents: '150000',
+    end_date: '2027-12-31', rent_cents: '150000', tenant_rent_cents: rent,
     due_day: '1', status: 'ACTIVE',
     renewal_status: 'PENDING', superseded_by_lease_id: '', late_fee_policy_id: 'FP-FIX150',
     late_fee_cents: '15000',
@@ -1262,4 +1267,45 @@ test('the per-lease Late Fee Amount feeds the overdue reminder; no policy fallba
   assert.equal(fee.source, 'LEASE_LATE_FEE');
   assert.equal(readTab(context, 'Charges').length, 0,
     'the reminder never posts a fee charge');
+});
+
+// =====================================================================
+// Partially subsidized tenancy (INC-10 owner decision)
+// =====================================================================
+
+test('partial subsidy: a fully paid tenant share never yields a fee from total-rent debt', () => {
+  // Tenant Rent 45000, Total Rent 180000, the tenant paid their 45000 share.
+  // The 135000 total-rent remainder includes the government contribution and
+  // must not be inferred as tenant debt.
+  const {context} = setupMinimal({
+    leases: [leaseRow({rent_cents: '180000', tenant_rent_cents: '45000', late_fee_cents: '15000'})],
+    charges: [chargeRow({amount_cents: '180000'})],
+    payments: [paymentRow({amount_cents: '45000', received_date: '2026-12-03'})],
+    allocations: [allocationRow({amount_cents: '45000'})],
+  });
+
+  const result = context.generateLateFeeCandidates_('2026-12', {
+    dryRun: true, asOfDate: '2026-12-06',
+  });
+  assert.equal(result.candidates.length, 0, 'no fee is inferred from total-rent debt alone');
+  assert.ok(result.excluded.some(e => e.lease_id === 'L-001' && e.reason === 'TENANT_SHARE_UNVERIFIED'));
+});
+
+test('partial subsidy: a fee is proposed only when the tenant share is provably unpaid', () => {
+  // Paid 30000 of a 45000 tenant share → 15000 of the tenant share is provably
+  // unpaid, so a fixed fee is legitimately applicable.
+  const {context} = setupMinimal({
+    leases: [leaseRow({rent_cents: '180000', tenant_rent_cents: '45000', late_fee_cents: '15000'})],
+    charges: [chargeRow({amount_cents: '180000'})],
+    payments: [paymentRow({amount_cents: '30000', received_date: '2026-12-03'})],
+    allocations: [allocationRow({amount_cents: '30000'})],
+  });
+
+  const result = context.generateLateFeeCandidates_('2026-12', {
+    dryRun: true, asOfDate: '2026-12-06',
+  });
+  assert.equal(result.candidates.length, 1);
+  assert.equal(result.candidates[0].unpaid_rent_at_deadline_cents, 15000,
+    'reports the provable tenant share, not total-rent debt');
+  assert.equal(result.candidates[0].fee_amount_cents, 15000);
 });
