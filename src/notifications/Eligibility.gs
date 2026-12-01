@@ -611,22 +611,31 @@ function buildUpcomingRentWorkflow_(context, runDate) {
     var amountCents = 0;
     var dueDate = '';
 
-    // Simplified MVP 1.2: the amount comes from the covering lease's recorded
-    // monthly rent. The Charges tab is never consulted, and no RENT charge is
-    // required, generated, posted or reconciled for this reminder.
+    // INC-10 (FR-03): the upcoming-rent amount is the Tenant Rent recorded on
+    // the covering lease, never the full contractual Total Rent. A zero Tenant
+    // Rent (fully subsidized) produces no payment demand; an unrecorded Tenant
+    // Rent suppresses the reminder for landlord verification rather than
+    // guessing. The Charges tab is never consulted.
     if (reasonCode === 'ELIGIBLE') {
-      var leaseRentCents = parsePositiveCents_(lease ? lease.rent_cents : null);
-      if (leaseRentCents === null) {
-        reasonCode = 'INVALID_LEASE_RENT';
+      var tenantRentCents = parseNonNegativeCents_(lease ? lease.tenant_rent_cents : null);
+      if (tenantRentCents === null) {
+        reasonCode = 'TENANT_RENT_UNKNOWN';
         reasonDetail = 'Lease ' + (lease && lease.lease_id ? lease.lease_id : '') +
-          ' has no valid monthly rent amount for ' + period + '.';
+          ' has no recorded Tenant Rent for ' + period + '; verify it before reminders use it.';
+      } else if (tenantRentCents === 0) {
+        reasonCode = 'NO_TENANT_RENT';
+        reasonDetail = 'Lease ' + (lease && lease.lease_id ? lease.lease_id : '') +
+          ' has a zero Tenant Rent (fully subsidized); no payment demand is sent.';
       } else {
-        amountCents = leaseRentCents;
+        amountCents = tenantRentCents;
         dueDate = dueDateForPeriod_(period, lease.due_day) || '';
       }
     } else if (lease) {
-      // Suppressed rows still carry the lease rent as preview evidence.
-      amountCents = parsePositiveCents_(lease.rent_cents) || 0;
+      // Suppressed rows still carry the Tenant Rent as preview evidence (with a
+      // Total Rent fallback for a legacy row that predates the column).
+      var previewTenantRent = parseNonNegativeCents_(lease.tenant_rent_cents);
+      amountCents = previewTenantRent === null
+        ? (parsePositiveCents_(lease.rent_cents) || 0) : previewTenantRent;
       dueDate = dueDateForPeriod_(period, lease.due_day) || '';
     }
 
@@ -676,7 +685,6 @@ function buildOverdueRentWorkflow_(context, runDate) {
   var decisions = [];
   var tenants = context.tenants;
   var leases = context.data.Leases || [];
-  var policies = context.data.FeePolicies || [];
   // Simplified MVP 1.2: the overdue amount is the landlord-entered
   // outstanding-rent snapshot, never the ledger. Reconciliation readiness no
   // longer gates an ordinary overdue reminder.
@@ -751,23 +759,16 @@ function buildOverdueRentWorkflow_(context, runDate) {
         reasonCode = 'OUTSTANDING_PAID';
         reasonDetail = 'Outstanding rent is recorded as paid in full for ' + period + '.';
       } else {
-        // CURRENT: positive, fresh snapshot. Add the applicable approved fee.
-        var fee = overdueFeeForLease_(lease, policies, context.data.Charges || [], period);
+        // CURRENT: positive, fresh snapshot. Add the applicable configured fee.
+        var fee = overdueFeeForLease_(lease, context.data.Charges || [], period);
         breakdown.unpaid_rent_cents = assessment.amount_cents;
         breakdown.unpaid_fee_cents = fee.fee_cents;
         amountCents = assessment.amount_cents + fee.fee_cents;
         asOfDate = assessment.as_of_date;
         if (!fee.authorized) {
           var feeDetail = 'Lease ' + lease.lease_id +
-            ' does not authorize an active fee policy; the overdue reminder is rent-only.';
-          if (fee.reason === 'POLICY_NOT_EFFECTIVE') {
-            feeDetail = 'The fee policy for lease ' + lease.lease_id +
-              ' is not effective for ' + period + '; the overdue reminder is rent-only.';
-          } else if (fee.reason === 'FEE_AMOUNT_INVALID') {
-            feeDetail = 'The fee amount for lease ' + lease.lease_id +
-              ' is not a valid ledger amount; the overdue reminder is rent-only.';
-          }
-          warningsForTenant.push({ type: 'FEE_POLICY_NOT_AUTHORIZED', detail: feeDetail });
+            ' has no configured Late Fee Amount; the overdue reminder is rent-only.';
+          warningsForTenant.push({ type: 'LATE_FEE_NOT_CONFIGURED', detail: feeDetail });
         }
       }
     }

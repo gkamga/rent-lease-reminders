@@ -549,6 +549,75 @@ function migratePropertiesTab_() {
 }
 
 /**
+ * Add the INC-10 lease columns (`tenant_rent_cents`, `late_fee_cents`) to an
+ * existing Leases tab. Idempotent and additive: existing columns keep their
+ * positions, existing rows are backfilled with safe defaults, and no history is
+ * removed. `late_fee_cents` defaults to `0` ("no late fee applies");
+ * `tenant_rent_cents` defaults to empty ("unrecorded — landlord verification
+ * required") and is never silently assumed to equal Total Rent. The caller must
+ * already hold the script lock.
+ */
+function migrateLeasesTabUnderLock_() {
+  var expected = getAllTabColumns_('Leases');
+  var sheet = getSheetByName_('Leases');
+  if (!sheet) {
+    ensureTabExists_('Leases', expected);
+    return { migrated: true, addedColumns: expected.slice() };
+  }
+
+  var current = getRowValues_(sheet, 1).filter(function (cell) {
+    return String(cell).trim() !== '';
+  });
+
+  // Fail closed on any column that is not part of the Leases schema, for the
+  // same reason as the Properties migration.
+  var unknown = [];
+  for (var i = 0; i < current.length; i++) {
+    if (expected.indexOf(current[i]) === -1) {unknown.push(current[i]);}
+  }
+  if (unknown.length > 0) {
+    throw new Error('Leases tab has unexpected column(s): ' + unknown.join(', ') +
+      '. Add them to the schema or remove them before editing leases.');
+  }
+
+  var missing = [];
+  for (var m = 0; m < expected.length; m++) {
+    if (current.indexOf(expected[m]) === -1) {missing.push(expected[m]);}
+  }
+
+  var canonical = current.length === expected.length;
+  for (var c = 0; canonical && c < expected.length; c++) {
+    if (current[c] !== expected[c]) {canonical = false;}
+  }
+  if (canonical) {return { migrated: false, addedColumns: [] };}
+
+  var existingRows = getRows_('Leases');
+  for (var r = 0; r < existingRows.length; r++) {
+    for (var m2 = 0; m2 < missing.length; m2++) {
+      var col = missing[m2];
+      if (existingRows[r][col] === undefined) {
+        existingRows[r][col] = leaseColumnDefault_(col);
+      }
+    }
+  }
+
+  sheet.getRange(1, 1, 1, expected.length).setValues([expected]);
+  setRows_('Leases', existingRows);
+
+  return { migrated: true, addedColumns: missing };
+}
+
+/** Lock-protected wrapper for a standalone Leases schema migration. */
+function migrateLeasesTab_() {
+  return withLock_(function () { return migrateLeasesTabUnderLock_(); });
+}
+
+/** Default value for a newly-added lease column when backfilling legacy rows. */
+function leaseColumnDefault_(column) {
+  return column === 'late_fee_cents' ? '0' : '';
+}
+
+/**
  * Every row index for one tenant_id.
  *
  * A tenant_id is a primary key. More than one matching row is a data conflict:
@@ -1184,6 +1253,17 @@ function deactivateTenant_(tenantId, reason) {
 // =====================================================================
 
 /**
+ * Formatted Tenant Rent for display, or '—' when the tenant portion is
+ * unrecorded (unknown). A conventional tenant equals Total Rent; a fully
+ * subsidized tenant is $0.00; an unverified legacy row is never shown as a
+ * confirmed zero.
+ */
+function tenantRentDollars_(lease) {
+  var cents = parseNonNegativeCents_(lease && lease.tenant_rent_cents);
+  return cents === null ? '—' : formatCents_(cents);
+}
+
+/**
  * List leases with optional filters, decorated with tenant names.
  * @param {Object} filters - { tenantId: string, status: string, renewalFilter: string }
  * @returns {Object[]}
@@ -1221,11 +1301,15 @@ function listLeases_(filters) {
       end_date: normalizeDateOnlyValue_(l.end_date),
       rent_cents: parseInt(l.rent_cents, 10) || 0,
       rent_dollars: formatCents_(l.rent_cents),
+      tenant_rent_cents: parseNonNegativeCents_(l.tenant_rent_cents),
+      tenant_rent_dollars: tenantRentDollars_(l),
       due_day: parseInt(l.due_day, 10) || 1,
       status: l.status,
       renewal_status: l.renewal_status || '',
       superseded_by_lease_id: l.superseded_by_lease_id || '',
       late_fee_policy_id: l.late_fee_policy_id || '',
+      late_fee_cents: leaseLateFeeAmountCents_(l),
+      late_fee_dollars: formatCents_(leaseLateFeeAmountCents_(l)),
       updated_at: normalizeTimestampValue_(l.updated_at),
       updated_at_display: formatAuditTimestamp_(l.updated_at),
     });
@@ -1274,11 +1358,15 @@ function getLease_(leaseId) {
         end_date: normalizeDateOnlyValue_(l.end_date),
         rent_cents: parseInt(l.rent_cents, 10) || 0,
         rent_dollars: formatCents_(l.rent_cents),
+        tenant_rent_cents: parseNonNegativeCents_(l.tenant_rent_cents),
+        tenant_rent_dollars: tenantRentDollars_(l),
         due_day: parseInt(l.due_day, 10) || 1,
         status: l.status,
         renewal_status: l.renewal_status || '',
         superseded_by_lease_id: l.superseded_by_lease_id || '',
         late_fee_policy_id: l.late_fee_policy_id || '',
+        late_fee_cents: leaseLateFeeAmountCents_(l),
+        late_fee_dollars: formatCents_(leaseLateFeeAmountCents_(l)),
         updated_at: normalizeTimestampValue_(l.updated_at),
       };
     }
@@ -1302,6 +1390,8 @@ function saveLease_(data) {
   // cannot be silently overwritten and so affected supersession links are
   // validated against the state that is actually written.
   return withLock_(function () {
+    migrateLeasesTabUnderLock_();
+
     var allData = exportAllTabRows_();
     var leases = allData.Leases || [];
     var tenants = allData.Tenants || [];
@@ -1334,6 +1424,18 @@ function saveLease_(data) {
       } else if (submittedSuccessor === undefined || submittedSuccessor === null ||
                  String(submittedSuccessor).trim() === '') {
         effective.superseded_by_lease_id = existing.superseded_by_lease_id || '';
+      }
+    }
+
+    // INC-10: the legacy late-fee policy link is no longer configurable from
+    // the lease form (the single Late Fee Amount replaces it), but the stored
+    // link is historical evidence and must not be silently erased on an edit
+    // that no longer submits it.
+    if (existing) {
+      var submittedPolicy = data.late_fee_policy_id;
+      if (submittedPolicy === undefined || submittedPolicy === null ||
+          String(submittedPolicy).trim() === '') {
+        effective.late_fee_policy_id = existing.late_fee_policy_id || '';
       }
     }
 
@@ -1407,12 +1509,18 @@ function saveLease_(data) {
     }
 
     setRows_('Leases', leases);
+    var leaseAuditReason = 'Lease ' + (isNew ? 'created' : 'updated') +
+      ' for tenant ' + effective.tenant_id;
+    if (!isNew) {
+      var moneySummary = leaseMoneyChangeSummary_(before, after);
+      if (moneySummary) {leaseAuditReason += ' — ' + moneySummary;}
+    }
     recordAuditUnderLock_(
       isNew ? 'LEASE_CREATED' : 'LEASE_UPDATED',
       'LEASE', leaseId,
       before ? JSON.stringify(before) : null,
       JSON.stringify(after),
-      'Lease ' + (isNew ? 'created' : 'updated') + ' for tenant ' + effective.tenant_id
+      leaseAuditReason
     );
 
     return {
@@ -1587,6 +1695,11 @@ function buildLeaseRowFromColumns_(cols, data, leaseId) {
       row[col] = leaseId;
     } else if (col === 'updated_at') {
       row[col] = new Date().toISOString();
+    } else if (col === 'late_fee_cents') {
+      // New and edited leases default to zero ("no late fee applies") when the
+      // value is omitted; the validated form always supplies an integer.
+      row[col] = (data[col] === undefined || data[col] === null || data[col] === '')
+        ? '0' : data[col];
     } else if (data[col] !== undefined) {
       row[col] = data[col];
     } else {
@@ -1635,12 +1748,47 @@ function leaseBusinessSignature_(row) {
     normalizeDateOnlyValue_(row.start_date),
     normalizeDateOnlyValue_(row.end_date),
     String(row.rent_cents === undefined || row.rent_cents === null ? '' : row.rent_cents).trim(),
+    String(row.tenant_rent_cents === undefined || row.tenant_rent_cents === null
+      ? '' : row.tenant_rent_cents).trim(),
     String(row.due_day === undefined || row.due_day === null ? '' : row.due_day).trim(),
     String(row.status || '').trim(),
     String(row.renewal_status || '').trim(),
-    String(row.late_fee_policy_id || '').trim(),
+    String(row.late_fee_cents === undefined || row.late_fee_cents === null
+      ? '' : row.late_fee_cents).trim(),
     String(row.superseded_by_lease_id || '').trim(),
   ].join('\u0001');
+}
+
+/**
+ * Plain-language previous→new summary of the monetary lease fields changed by a
+ * save, for the AuditLog `reason`. Only actual changes are listed, so an
+ * unchanged monetary field is never reported as a modification.
+ */
+function leaseMoneyChangeSummary_(before, after) {
+  var fields = [
+    { key: 'rent_cents', label: 'Total Rent' },
+    { key: 'tenant_rent_cents', label: 'Tenant Rent' },
+    { key: 'late_fee_cents', label: 'Late Fee' },
+  ];
+  var parts = [];
+  for (var i = 0; i < fields.length; i++) {
+    var key = fields[i].key;
+    var b = before ? String(before[key] === undefined || before[key] === null
+      ? '' : before[key]).trim() : '';
+    var a = after ? String(after[key] === undefined || after[key] === null
+      ? '' : after[key]).trim() : '';
+    if (b !== a) {
+      parts.push(fields[i].label + ' ' + leaseCentsDisplay_(b) + ' → ' + leaseCentsDisplay_(a));
+    }
+  }
+  return parts.join('; ');
+}
+
+function leaseCentsDisplay_(value) {
+  if (value === '' || value === undefined || value === null) {return 'unset';}
+  var cents = parseInt(value, 10);
+  if (isNaN(cents)) {return String(value);}
+  return formatCents_(cents);
 }
 
 /**

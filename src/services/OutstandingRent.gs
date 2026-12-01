@@ -140,46 +140,28 @@ function lateFeeLedgerNet_(lease, charges, period) {
 /**
  * Applicable approved late fee for a lease, at send time (never posted).
  *
- * Order of authority:
+ * Order of authority (INC-10, revised D3):
  *  1. A fee recorded for this lease + period (posted net of adjustments, or a
- *     waiver) always wins over a recomputation.
- *  2. Otherwise the lease's active policy is computed, but only when the policy
- *     is effective by the period's eligibility date and the amount is a valid
- *     ledger amount.
- * Returns `authorized: false` (rent-only notice) whenever the fee is uncertain.
+ *     waiver) always wins over the configured amount, so a legitimately
+ *     incurred historical fee is preserved even if the configured amount later
+ *     becomes zero.
+ *  2. Otherwise the single authoritative per-lease Late Fee Amount
+ *     (`late_fee_cents`) applies. Zero means no new fee applies; there is no
+ *     legacy-policy fallback.
+ * Returns `authorized: false` (rent-only notice) whenever no fee applies.
  */
-function overdueFeeForLease_(lease, policies, charges, period) {
-  // A fee already recorded for this lease + period is authoritative over a
-  // recomputation, even if the lease's policy link later changed or lapsed.
+function overdueFeeForLease_(lease, charges, period) {
+  // A fee already recorded for this lease + period is authoritative over the
+  // configured amount, even if the lease's configured amount later changed.
   var ledger = lateFeeLedgerNet_(lease, charges || [], period);
   if (ledger.found) {
-    var recordedPolicy = leaseFeeVerification_(lease, policies).policy;
-    return {
-      fee_cents: ledger.fee_cents, authorized: true,
-      policy: recordedPolicy, waived: ledger.waived, source: 'LEDGER',
-    };
+    return { fee_cents: ledger.fee_cents, authorized: true, waived: ledger.waived, source: 'LEDGER' };
   }
-  var verification = leaseFeeVerification_(lease, policies);
-  if (!verification.verified) {
-    return { fee_cents: 0, authorized: false, policy: null };
+  var configured = leaseLateFeeAmountCents_(lease);
+  if (configured === 0) {
+    return { fee_cents: 0, authorized: false, source: 'LEASE_LATE_FEE' };
   }
-  var eligibilityDate = lateFeeEligibilityDate_(period);
-  var effectiveFrom = normalizeDateOnlyValue_(verification.policy.effective_from);
-  if (effectiveFrom && eligibilityDate && effectiveFrom > eligibilityDate) {
-    return {
-      fee_cents: 0, authorized: false, policy: verification.policy,
-      reason: 'POLICY_NOT_EFFECTIVE',
-    };
-  }
-  var base = parseInt(lease && lease.rent_cents, 10) || 0;
-  var fee = resolveLateFeeAmount_(verification.policy, base);
-  if (fee === null || !isFinite(fee) || fee < 0 || fee > LEDGER_MAX_AMOUNT_CENTS_) {
-    return {
-      fee_cents: 0, authorized: false, policy: verification.policy,
-      reason: 'FEE_AMOUNT_INVALID',
-    };
-  }
-  return { fee_cents: fee, authorized: true, policy: verification.policy, source: 'POLICY' };
+  return { fee_cents: configured, authorized: true, source: 'LEASE_LATE_FEE' };
 }
 
 // ---------------------------------------------------------------------------

@@ -328,7 +328,7 @@ function listLateFeeCandidates_(filters) {
 // Candidate generation
 // ---------------------------------------------------------------------------
 
-function buildFeeChargeRow_(chargeId, lease, period, policy, feeAmount, unpaidAtDeadline, actor, now) {
+function buildFeeChargeRow_(chargeId, lease, period, policyId, feeAmount, unpaidAtDeadline, actor, now) {
   var row = {};
   var cols = TAB_SCHEMAS_.Charges.columns;
   for (var i = 0; i < cols.length; i++) {row[cols[i]] = '';}
@@ -339,11 +339,11 @@ function buildFeeChargeRow_(chargeId, lease, period, policy, feeAmount, unpaidAt
   row.category = FEE_CATEGORY_LATE_FEE_;
   row.amount_cents = String(feeAmount);
   row.due_date = lateFeeEligibilityDate_(period);
-  row.policy_id = policy.policy_id;
+  row.policy_id = policyId || '';
   row.status = CHARGE_STATUS_PROPOSED_;
   row.created_at = now;
   row.created_by = actor;
-  row.unique_key = buildLateFeeUniqueKey_(lease.lease_id, period, policy.policy_id);
+  row.unique_key = buildLateFeeUniqueKey_(lease.lease_id, period, policyId || '');
   row.note = 'Proposed late fee: ' + unpaidAtDeadline +
     ' cents rent unpaid as of ' + lateFeeGraceDeadline_(period);
   return row;
@@ -380,7 +380,6 @@ function generateLateFeeCandidates_(period, options) {
     var charges = data.Charges || [];
     var payments = data.Payments || [];
     var allocations = data.Allocations || [];
-    var policies = data.FeePolicies || [];
     var actor = currentActor_();
     var now = ledgerNowIso_();
 
@@ -395,14 +394,18 @@ function generateLateFeeCandidates_(period, options) {
       };
     }
 
-    // Existing LATE_FEE charges for the period, keyed by unique_key (and by
-    // lease|period|policy fallback) so re-generation is idempotent.
+    // Existing LATE_FEE charges, keyed by unique_key (and by lease|period|policy
+    // fallback) and by lease|period, so re-generation is idempotent and a
+    // legacy policy-based fee can never be double-counted alongside the new
+    // per-lease amount.
     var existingKeys = {};
+    var existingFeeByLeasePeriod = {};
     for (var c = 0; c < charges.length; c++) {
       if (charges[c].category === FEE_CATEGORY_LATE_FEE_) {
         if (charges[c].unique_key) {existingKeys[charges[c].unique_key] = true;}
         existingKeys[charges[c].lease_id + '|' + charges[c].rent_period + '|' +
           (charges[c].policy_id || '')] = true;
+        existingFeeByLeasePeriod[charges[c].lease_id + '|' + charges[c].rent_period] = true;
       }
     }
 
@@ -416,29 +419,33 @@ function generateLateFeeCandidates_(period, options) {
 
     for (var l = 0; l < eligibleLeases.length; l++) {
       var lease = eligibleLeases[l];
-      var verification = leaseFeeVerification_(lease, policies);
-      if (!verification.verified) {
+
+      // INC-10: the single authoritative per-lease Late Fee Amount authorizes
+      // a fee. Zero means no new fee applies; there is no legacy-policy
+      // fallback and no percentage configuration.
+      var feeAmount = leaseLateFeeAmountCents_(lease);
+      if (feeAmount === 0) {
         excluded.push({
           lease_id: lease.lease_id, tenant_id: lease.tenant_id,
-          reason: verification.reason, reasonLabel: verification.reason,
+          reason: 'NO_LATE_FEE_CONFIGURED', reasonLabel: 'NO_LATE_FEE_CONFIGURED',
         });
         continue;
       }
 
-      // The policy must be effective on or before the eligibility date (the
-      // 6th). A policy effective later does not authorize a fee this month.
-      var effectiveFrom = normalizeDateOnlyValue_(verification.policy.effective_from);
-      if (effectiveFrom && effectiveFrom > eligibilityDate) {
+      // INC-10 (FR-03): a late fee is never auto-authorized against a
+      // government-only or unrecorded tenant balance. A lease whose Tenant Rent
+      // is zero (fully subsidized) or not yet recorded has no personal rent
+      // obligation to be late on, so no fee candidate is proposed.
+      var tenantPortion = parseNonNegativeCents_(lease.tenant_rent_cents);
+      if (tenantPortion === null || tenantPortion === 0) {
         excluded.push({
           lease_id: lease.lease_id, tenant_id: lease.tenant_id,
-          reason: 'POLICY_NOT_EFFECTIVE', reasonLabel: 'POLICY_NOT_EFFECTIVE',
+          reason: 'NO_TENANT_RENT', reasonLabel: 'NO_TENANT_RENT',
         });
         continue;
       }
 
-      var uniqueKey = buildLateFeeUniqueKey_(lease.lease_id, period, verification.policy.policy_id);
-      if (existingKeys[uniqueKey] ||
-          existingKeys[lease.lease_id + '|' + period + '|' + verification.policy.policy_id]) {
+      if (existingFeeByLeasePeriod[lease.lease_id + '|' + period]) {
         excluded.push({
           lease_id: lease.lease_id, tenant_id: lease.tenant_id,
           reason: 'FEE_ALREADY_EXISTS', reasonLabel: 'FEE_ALREADY_EXISTS',
@@ -457,21 +464,12 @@ function generateLateFeeCandidates_(period, options) {
         continue;
       }
 
-      var rentCharged = computeRentChargedForPeriod_(charges, lease.lease_id, period);
-      var feeAmount = resolveLateFeeAmount_(verification.policy, rentCharged);
-      if (feeAmount === null) {
-        excluded.push({
-          lease_id: lease.lease_id, tenant_id: lease.tenant_id,
-          reason: 'INVALID_POLICY_AMOUNT', reasonLabel: 'INVALID_POLICY_AMOUNT',
-        });
-        continue;
-      }
-
+      var uniqueKey = buildLateFeeUniqueKey_(lease.lease_id, period, '');
       var candidate = {
         lease_id: lease.lease_id,
         tenant_id: lease.tenant_id,
         rent_period: period,
-        policy_id: verification.policy.policy_id,
+        policy_id: '',
         unpaid_rent_at_deadline_cents: unpaidAtDeadline,
         fee_amount_cents: feeAmount,
         grace_deadline: deadline,
@@ -482,13 +480,13 @@ function generateLateFeeCandidates_(period, options) {
         var chargeId = nextLedgerId_('C-', 5, existingChargeIds);
         existingChargeIds.push(chargeId);
         var row = buildFeeChargeRow_(
-          chargeId, lease, period, verification.policy, feeAmount,
-          unpaidAtDeadline, actor, now
+          chargeId, lease, period, '', feeAmount, unpaidAtDeadline, actor, now
         );
         newRows.push(row);
         candidate.charge_id = chargeId;
         existingKeys[uniqueKey] = true;
-        existingKeys[lease.lease_id + '|' + period + '|' + verification.policy.policy_id] = true;
+        existingKeys[lease.lease_id + '|' + period + '|'] = true;
+        existingFeeByLeasePeriod[lease.lease_id + '|' + period] = true;
       }
 
       candidates.push(candidate);
@@ -562,12 +560,11 @@ function approveLateFee_(chargeId) {
     }
 
     var lease = ledgerIndex_(data.Leases || [], 'lease_id')[charge.lease_id];
-    var verification = leaseFeeVerification_(lease, data.FeePolicies || []);
-    if (!verification.verified) {
+    if (leaseLateFeeAmountCents_(lease) === 0) {
       return {
         success: false, charge_id: chargeId,
         errors: ['Fee posting is disabled: lease ' + (charge.lease_id || '') +
-          ' does not authorize an active fee policy.'],
+          ' has no configured Late Fee Amount.'],
       };
     }
 

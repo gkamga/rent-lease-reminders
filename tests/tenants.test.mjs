@@ -238,6 +238,7 @@ function createRuntime(ss, options = {}) {
     'src/services/Import.gs',
     'src/services/DateTime.gs',
     'src/services/Validation.gs',
+    'src/services/LedgerMath.gs',
     'src/services/TenantLease.gs',
   ];
   for (const file of files) {
@@ -427,7 +428,7 @@ test('validateLeaseData_ accepts valid data', () => {
     tenant_id: 'T-001',
     start_date: '2026-01-01',
     end_date: '2027-01-01',
-    rent_cents: '150000',
+    rent_cents: '150000', tenant_rent_cents: '150000', late_fee_cents: '0',
     due_day: '1',
     status: 'ACTIVE',
   };
@@ -442,7 +443,7 @@ test('validateLeaseData_ rejects inverted dates', () => {
     tenant_id: 'T-001',
     start_date: '2027-01-01',
     end_date: '2026-01-01',
-    rent_cents: '150000',
+    rent_cents: '150000', tenant_rent_cents: '150000', late_fee_cents: '0',
     due_day: '1',
     status: 'ACTIVE',
   };
@@ -457,7 +458,7 @@ test('validateLeaseData_ checks tenant reference', () => {
     tenant_id: 'T-NONEXISTENT',
     start_date: '2026-01-01',
     end_date: '2027-01-01',
-    rent_cents: '150000',
+    rent_cents: '150000', tenant_rent_cents: '150000', late_fee_cents: '0',
     due_day: '1',
     status: 'ACTIVE',
   };
@@ -476,7 +477,7 @@ test('validateLeaseData_ detects overlapping leases', () => {
     tenant_id: 'T-001',
     start_date: '2026-06-01',
     end_date: '2026-12-01',
-    rent_cents: '150000',
+    rent_cents: '150000', tenant_rent_cents: '150000', late_fee_cents: '0',
     due_day: '1',
     status: 'ACTIVE',
   };
@@ -738,7 +739,7 @@ function smsTenant(overrides) {
 function smsLease(overrides) {
   return Object.assign({
     lease_id: 'L-001', tenant_id: 'T-001', start_date: '2026-01-01',
-    end_date: '2027-12-31', rent_cents: '150000', due_day: '1',
+    end_date: '2027-12-31', rent_cents: '150000', tenant_rent_cents: '150000', late_fee_cents: '0', due_day: '1',
     status: 'ACTIVE', renewal_status: 'PENDING', superseded_by_lease_id: '',
     late_fee_policy_id: '', updated_at: 'now',
   }, overrides || {});
@@ -1431,7 +1432,7 @@ test('listLeases_ returns decorated results', () => {
 
   const leaseRows = [
     { lease_id: 'L-001', tenant_id: 'T-001', start_date: '2026-01-01', end_date: '2027-01-01',
-      rent_cents: '150000', due_day: '1', status: 'ACTIVE', renewal_status: 'PENDING',
+      rent_cents: '150000', tenant_rent_cents: '150000', late_fee_cents: '0', due_day: '1', status: 'ACTIVE', renewal_status: 'PENDING',
       superseded_by_lease_id: '', late_fee_policy_id: '', updated_at: 'now' },
   ];
   populateSheet(context, ss, 'Leases', leaseRows);
@@ -1454,8 +1455,8 @@ test('listLeases_ filters by status', () => {
   populateSheet(context, ss, 'Tenants', tenantRows);
 
   const leaseRows = [
-    { lease_id: 'L-001', tenant_id: 'T-001', start_date: '2026-01-01', end_date: '2027-01-01', rent_cents: '1000', due_day: '1', status: 'ACTIVE', renewal_status: '', superseded_by_lease_id: '', late_fee_policy_id: '', updated_at: 'now' },
-    { lease_id: 'L-002', tenant_id: 'T-001', start_date: '2025-01-01', end_date: '2025-12-31', rent_cents: '1000', due_day: '1', status: 'EXPIRED', renewal_status: '', superseded_by_lease_id: '', late_fee_policy_id: '', updated_at: 'now' },
+    { lease_id: 'L-001', tenant_id: 'T-001', start_date: '2026-01-01', end_date: '2027-01-01', rent_cents: '1000', tenant_rent_cents: '1000', late_fee_cents: '0', due_day: '1', status: 'ACTIVE', renewal_status: '', superseded_by_lease_id: '', late_fee_policy_id: '', updated_at: 'now' },
+    { lease_id: 'L-002', tenant_id: 'T-001', start_date: '2025-01-01', end_date: '2025-12-31', rent_cents: '1000', tenant_rent_cents: '1000', late_fee_cents: '0', due_day: '1', status: 'EXPIRED', renewal_status: '', superseded_by_lease_id: '', late_fee_policy_id: '', updated_at: 'now' },
   ];
   populateSheet(context, ss, 'Leases', leaseRows);
 
@@ -1485,7 +1486,7 @@ test('getLease_ returns decorated lease', () => {
 
   const leaseRows = [
     { lease_id: 'L-001', tenant_id: 'T-001', start_date: '2026-01-01', end_date: '2027-01-01',
-      rent_cents: '150000', due_day: '1', status: 'ACTIVE', renewal_status: 'PENDING',
+      rent_cents: '150000', tenant_rent_cents: '150000', late_fee_cents: '0', due_day: '1', status: 'ACTIVE', renewal_status: 'PENDING',
       superseded_by_lease_id: '', late_fee_policy_id: 'FP-FIX50', updated_at: 'now' },
   ];
   populateSheet(context, ss, 'Leases', leaseRows);
@@ -1513,7 +1514,7 @@ test('saveLease_ creates new lease', () => {
     tenant_id: 'T-001',
     start_date: '2027-01-01',
     end_date: '2027-12-31',
-    rent_cents: '200000',
+    rent_cents: '200000', tenant_rent_cents: '200000', late_fee_cents: '0',
     due_day: '1',
     status: 'ACTIVE',
   };
@@ -1546,7 +1547,7 @@ test('saveLease_ detects overlapping dates and still saves', () => {
   populateSheet(context, ss, 'Tenants', tenantRows);
 
   const leaseRows = [
-    { lease_id: 'L-001', tenant_id: 'T-001', start_date: '2026-01-01', end_date: '2027-01-01', rent_cents: '150000', due_day: '1', status: 'ACTIVE', renewal_status: '', superseded_by_lease_id: '', late_fee_policy_id: '', updated_at: 'now' },
+    { lease_id: 'L-001', tenant_id: 'T-001', start_date: '2026-01-01', end_date: '2027-01-01', rent_cents: '150000', tenant_rent_cents: '150000', late_fee_cents: '0', due_day: '1', status: 'ACTIVE', renewal_status: '', superseded_by_lease_id: '', late_fee_policy_id: '', updated_at: 'now' },
   ];
   populateSheet(context, ss, 'Leases', leaseRows);
 
@@ -1554,7 +1555,7 @@ test('saveLease_ detects overlapping dates and still saves', () => {
     tenant_id: 'T-001',
     start_date: '2026-06-01',
     end_date: '2026-12-31',
-    rent_cents: '150000',
+    rent_cents: '150000', tenant_rent_cents: '150000', late_fee_cents: '0',
     due_day: '1',
     status: 'ACTIVE',
   };
@@ -1582,7 +1583,7 @@ function setupSupersessionContext(leases, tenants) {
 function supersessionLease(id, tenantId, start, end, successor, status) {
   return {
     lease_id: id, tenant_id: tenantId, start_date: start, end_date: end,
-    rent_cents: '150000', due_day: '1', status: status || 'ACTIVE',
+    rent_cents: '150000', tenant_rent_cents: '150000', late_fee_cents: '0', due_day: '1', status: status || 'ACTIVE',
     renewal_status: '', superseded_by_lease_id: successor || '',
     late_fee_policy_id: '', updated_at: 'now',
   };
@@ -1597,7 +1598,7 @@ test('saveLease_ preserves superseded_by_lease_id when an edit omits the field',
   const result = context.saveLease_({
     lease_id: 'L-001', tenant_id: 'T-001',
     start_date: '2026-01-01', end_date: '2027-01-31',
-    rent_cents: '150000', due_day: '1', status: 'ACTIVE',
+    rent_cents: '150000', tenant_rent_cents: '150000', late_fee_cents: '0', due_day: '1', status: 'ACTIVE',
   });
   assert.equal(result.success, true);
   assert.equal(context.getLease_('L-001').superseded_by_lease_id, 'L-002');
@@ -1606,7 +1607,7 @@ test('saveLease_ preserves superseded_by_lease_id when an edit omits the field',
   const blank = context.saveLease_({
     lease_id: 'L-001', tenant_id: 'T-001',
     start_date: '2026-01-01', end_date: '2027-01-31',
-    rent_cents: '150000', due_day: '1', status: 'ACTIVE',
+    rent_cents: '150000', tenant_rent_cents: '150000', late_fee_cents: '0', due_day: '1', status: 'ACTIVE',
     superseded_by_lease_id: '',
   });
   assert.equal(blank.success, true);
@@ -1622,7 +1623,7 @@ test('saveLease_ clears superseded_by_lease_id only on an explicit clear', () =>
   const result = context.saveLease_({
     lease_id: 'L-001', tenant_id: 'T-001',
     start_date: '2026-01-01', end_date: '2027-01-31',
-    rent_cents: '150000', due_day: '1', status: 'ACTIVE',
+    rent_cents: '150000', tenant_rent_cents: '150000', late_fee_cents: '0', due_day: '1', status: 'ACTIVE',
     superseded_by_lease_id: '', clear_superseded: true,
   });
   assert.equal(result.success, true);
@@ -1640,7 +1641,7 @@ test('saveLease_ refuses self-reference, missing, cross-tenant and gap successor
   const base = {
     lease_id: 'L-001', tenant_id: 'T-001',
     start_date: '2026-01-01', end_date: '2027-01-31',
-    rent_cents: '150000', due_day: '1', status: 'ACTIVE',
+    rent_cents: '150000', tenant_rent_cents: '150000', late_fee_cents: '0', due_day: '1', status: 'ACTIVE',
   };
 
   const self = context.saveLease_(Object.assign({}, base, { superseded_by_lease_id: 'L-001' }));
@@ -1669,7 +1670,7 @@ test('saveLease_ refuses a supersession cycle', () => {
   const result = context.saveLease_({
     lease_id: 'L-002', tenant_id: 'T-001',
     start_date: '2026-01-01', end_date: '2028-01-31',
-    rent_cents: '150000', due_day: '1', status: 'ACTIVE',
+    rent_cents: '150000', tenant_rent_cents: '150000', late_fee_cents: '0', due_day: '1', status: 'ACTIVE',
     superseded_by_lease_id: 'L-001',
   });
   assert.equal(result.success, false);
@@ -1685,7 +1686,7 @@ test('editing a lease refuses to invalidate a link held by another lease', () =>
   const result = context.saveLease_({
     lease_id: 'L-002', tenant_id: 'T-002',
     start_date: '2027-02-01', end_date: '2028-01-31',
-    rent_cents: '150000', due_day: '1', status: 'FUTURE',
+    rent_cents: '150000', tenant_rent_cents: '150000', late_fee_cents: '0', due_day: '1', status: 'FUTURE',
   });
   assert.equal(result.success, false);
   assert.ok(result.errors.some(e => e.indexOf('Affected lease L-001') !== -1));
@@ -1700,7 +1701,7 @@ test('saveLease_ writes a LEASE_UPDATED audit row', () => {
   const result = context.saveLease_({
     lease_id: 'L-001', tenant_id: 'T-001',
     start_date: '2026-01-01', end_date: '2027-01-31',
-    rent_cents: '160000', due_day: '1', status: 'ACTIVE',
+    rent_cents: '160000', tenant_rent_cents: '160000', late_fee_cents: '0', due_day: '1', status: 'ACTIVE',
   });
   assert.equal(result.success, true);
   const audit = context.getRows_('AuditLog').find(a => a.action === 'LEASE_UPDATED');
@@ -2128,7 +2129,7 @@ function leaseRowWithDates(leaseId, tenantId, startDate, endDate, extra = {}) {
     tenant_id: tenantId,
     start_date: startDate,
     end_date: endDate,
-    rent_cents: '150000',
+    rent_cents: '150000', tenant_rent_cents: '150000', late_fee_cents: '0',
     due_day: '1',
     status: 'ACTIVE',
     renewal_status: '',
@@ -2240,7 +2241,7 @@ test('B-01: saveLease_ then reread survives Sheets coercing dates to Date cells'
     tenant_id: 'T-001',
     start_date: '2027-01-01',
     end_date: '2027-12-31',
-    rent_cents: '200000',
+    rent_cents: '200000', tenant_rent_cents: '200000', late_fee_cents: '0',
     due_day: '1',
     status: 'ACTIVE',
   });
@@ -2309,7 +2310,7 @@ test('B-01: editing a lease with Date inputs writes canonical strings', () => {
     tenant_id: 'T-001',
     start_date: sheetDate(2026, 2, 1),
     end_date: sheetDate(2027, 1, 28),
-    rent_cents: '175000',
+    rent_cents: '175000', tenant_rent_cents: '175000', late_fee_cents: '0',
     due_day: '1',
     status: 'ACTIVE',
   });
@@ -2743,7 +2744,7 @@ test('FR-04: saveLease_ changed edit bumps updated_at and audits', () => {
   ]);
 
   const result = context.saveLease_(Object.assign({}, smsLease({
-    lease_id: 'L-001', rent_cents: '160000', updated_at: 'old',
+    lease_id: 'L-001', rent_cents: '160000', tenant_rent_cents: '160000', late_fee_cents: '0', updated_at: 'old',
   })));
   assert.equal(result.success, true);
   assert.equal(result.unchanged, false);

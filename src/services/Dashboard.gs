@@ -403,6 +403,15 @@ function countVacantUnits_(tenants, properties) {
     return candidateIndex > currentIndex;
   }
 
+  // Deactivated properties are excluded from the current vacancy count
+  // (INC-10). A property absent from the list cannot be deactivated and is
+  // treated as active.
+  var propertyById = ledgerIndex_(properties || [], 'property_id');
+  function countedPropertyActive(id) {
+    var prop = propertyById[id];
+    return !prop || propertyIsActive_(prop);
+  }
+
   var latestByUnit = {};
   var unitKeys = [];
   for (var i = 0; i < (tenants || []).length; i++) {
@@ -427,7 +436,7 @@ function countVacantUnits_(tenants, properties) {
     var entry = latestByUnit[unitKeys[k]];
     var linkedPropertyId = String((entry.row && entry.row.property_id) || '').trim();
     if (linkedPropertyId) {propertiesWithUnits[linkedPropertyId] = true;}
-    if (tenantIsVacant_(entry.row)) {vacant++;}
+    if (countedPropertyActive(linkedPropertyId) && tenantIsVacant_(entry.row)) {vacant++;}
   }
 
   var seenProperties = {};
@@ -435,6 +444,7 @@ function countVacantUnits_(tenants, properties) {
     var property = properties[p];
     var id = String((property && property.property_id) || '').trim();
     if (!id || seenProperties[id] || propertiesWithUnits[id]) {continue;}
+    if (!countedPropertyActive(id)) {continue;}
     seenProperties[id] = true;
     vacant++;
   }
@@ -470,15 +480,60 @@ function buildPrimaryMetrics_(data, period, today) {
     rentTotal += amount;
   }
 
+  // Active properties only: deactivated records are excluded from the current
+  // portfolio count (INC-10).
+  var activeProperties = 0;
+  for (var p = 0; p < properties.length; p++) {
+    if (propertyIsActive_(properties[p])) {activeProperties++;}
+  }
+
+  var rentTotals = sumApplicableLeaseRent_(data, period);
+
   return {
     total_outstanding_rent_cents: rentTotal,
     late_tenants: lateTenants,
     vacant_units: countVacantUnits_(tenants, properties),
-    // The calendar-month window is intentional here. The separate lease
-    // attention queue uses a fixed 60-day window, so the two labels differ.
     expiring_leases: countExpiringLeasesWithinMonths_(leases, tenants, today, 2),
-    total_properties: properties.length,
+    active_properties: activeProperties,
     active_tenants: activeTenants,
+    total_monthly_rent_cents: rentTotals.total_rent_cents,
+    monthly_tenant_rent_cents: rentTotals.tenant_rent_cents,
+    tenant_rent_missing_count: rentTotals.tenant_rent_missing_count,
+    applicable_lease_count: rentTotals.applicable_lease_count,
+  };
+}
+
+/**
+ * Total and tenant monthly rent over the leases applicable to a period.
+ * Uses the same `eligibleLeasesForPeriod_` set as rent-charge generation so
+ * historical, superseded and ineligible records are never double-counted. A
+ * lease whose Tenant Rent is unrecorded is not silently counted as zero; it is
+ * reported in `tenant_rent_missing_count` so the UI never presents an
+ * incomplete total as confirmed.
+ */
+function sumApplicableLeaseRent_(data, period) {
+  var leases = data.Leases || [];
+  var tenants = data.Tenants || [];
+  var eligible = eligibleLeasesForPeriod_(leases, tenants, period);
+
+  var totalRent = 0;
+  var tenantRent = 0;
+  var tenantRentMissing = 0;
+  for (var i = 0; i < eligible.length; i++) {
+    var lease = eligible[i];
+    totalRent += parseInt(lease.rent_cents, 10) || 0;
+    var tenantPortion = parseNonNegativeCents_(lease.tenant_rent_cents);
+    if (tenantPortion === null) {
+      tenantRentMissing++;
+    } else {
+      tenantRent += tenantPortion;
+    }
+  }
+  return {
+    total_rent_cents: totalRent,
+    tenant_rent_cents: tenantRent,
+    applicable_lease_count: eligible.length,
+    tenant_rent_missing_count: tenantRentMissing,
   };
 }
 

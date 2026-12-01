@@ -231,7 +231,8 @@ function validateLeaseData_(data, existingLeases, existingTenants) {
 
   // Required fields
   var requiredErrors = checkRequiredFields_(data,
-    ['tenant_id', 'start_date', 'end_date', 'rent_cents', 'due_day', 'status'], 'Lease'
+    ['tenant_id', 'start_date', 'end_date', 'rent_cents', 'tenant_rent_cents',
+      'due_day', 'status', 'late_fee_cents'], 'Lease'
   );
   errors = errors.concat(requiredErrors);
 
@@ -269,10 +270,37 @@ function validateLeaseData_(data, existingLeases, existingTenants) {
     }
   }
 
-  // Rent cents
+  // Total Rent (rent_cents) — required, positive integer cents within the
+  // ledger ceiling.
+  var totalRentCents = null;
   if (data.rent_cents !== undefined && data.rent_cents !== null && data.rent_cents !== '') {
-    if (!isValidCents_(data.rent_cents)) {
-      errors.push('Lease: rent_cents must be a positive integer (in cents).');
+    totalRentCents = parsePositiveCents_(data.rent_cents);
+    if (totalRentCents === null) {
+      errors.push('Lease: rent_cents (Total Rent) must be a positive integer (in cents).');
+    }
+  }
+
+  // Tenant Rent (tenant_rent_cents) — required, non-negative, and never more
+  // than Total Rent. A conventional tenant may equal Total Rent; a fully
+  // subsidized tenant may be zero.
+  var tenantRentCents = null;
+  if (data.tenant_rent_cents !== undefined && data.tenant_rent_cents !== null &&
+      data.tenant_rent_cents !== '') {
+    tenantRentCents = parseNonNegativeCents_(data.tenant_rent_cents);
+    if (tenantRentCents === null) {
+      errors.push('Lease: tenant_rent_cents (Tenant Rent) must be a non-negative integer (in cents).');
+    } else if (totalRentCents !== null && tenantRentCents > totalRentCents) {
+      errors.push('Lease: Tenant Rent cannot exceed Total Rent.');
+    }
+  }
+
+  // Late Fee Amount (late_fee_cents) — required, non-negative, within the
+  // ledger ceiling. Zero means no new late fee applies; there is no empty or
+  // percentage configuration.
+  if (data.late_fee_cents !== undefined && data.late_fee_cents !== null &&
+      data.late_fee_cents !== '') {
+    if (parseNonNegativeCents_(data.late_fee_cents) === null) {
+      errors.push('Lease: late_fee_cents (Late Fee Amount) must be a non-negative integer (in cents).');
     }
   }
 

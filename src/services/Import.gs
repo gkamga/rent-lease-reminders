@@ -329,6 +329,24 @@ function sanitizeImportedTenantRows_(rows) {
 }
 
 /**
+ * Backfill the INC-10 lease columns on imported rows that predate them, so a
+ * legacy import produces the same system-initialized state as the migration:
+ * `late_fee_cents` defaults to `0` ("no late fee applies") and
+ * `tenant_rent_cents` stays empty ("unrecorded").
+ */
+function backfillLeaseImportColumns_(rows) {
+  for (var i = 0; i < (rows || []).length; i++) {
+    var row = rows[i];
+    if (row.tenant_rent_cents === undefined) {row.tenant_rent_cents = '';}
+    if (row.late_fee_cents === undefined || row.late_fee_cents === null ||
+        String(row.late_fee_cents).trim() === '') {
+      row.late_fee_cents = '0';
+    }
+  }
+  return rows;
+}
+
+/**
  * Merge imported tenant rows over the stored ones by tenant_id.
  *
  * An import is not a deletion. A tenant omitted from the file is retained
@@ -387,6 +405,12 @@ function executeImport_(importRows) {
           rows = mergeImportedTenantRows_(
             getRows_('Tenants') || [], sanitizeImportedTenantRows_(rows)
           );
+        } else if (tabName === 'Leases') {
+          // INC-10: a legacy lease import (without the new columns) gets the
+          // same system-initialized defaults as the migration — no late fee,
+          // and an unrecorded Tenant Rent that is never assumed to equal Total
+          // Rent.
+          rows = backfillLeaseImportColumns_(rows);
         }
         setRows_(tabName, rows);
         imported.push(tabName);

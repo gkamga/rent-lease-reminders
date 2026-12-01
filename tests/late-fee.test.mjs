@@ -257,8 +257,10 @@ function tenantRow(overrides = {}) {
 function leaseRow(overrides = {}) {
   return {
     lease_id: 'L-001', tenant_id: 'T-001', start_date: '2026-01-01',
-    end_date: '2027-12-31', rent_cents: '150000', due_day: '1', status: 'ACTIVE',
+    end_date: '2027-12-31', rent_cents: '150000', tenant_rent_cents: '150000',
+    due_day: '1', status: 'ACTIVE',
     renewal_status: 'PENDING', superseded_by_lease_id: '', late_fee_policy_id: 'FP-FIX150',
+    late_fee_cents: '15000',
     updated_at: '2026-11-19T18:00:00-05:00',
     ...overrides,
   };
@@ -468,20 +470,20 @@ test('eligibility does not begin before the 6th of the month', () => {
 
 test('unverified leases never get a fee candidate and cannot post a fee', () => {
   const {context} = setupMinimal({
-    leases: [leaseRow({late_fee_policy_id: ''})],
+    leases: [leaseRow({late_fee_policy_id: '', late_fee_cents: '0'})],
   });
   const result = context.generateLateFeeCandidates_('2026-12', {asOfDate: '2026-12-06'});
   assert.equal(result.candidates.length, 0);
-  assert.ok(result.excluded.some(e => e.reason === 'LEASE_HAS_NO_FEE_POLICY'));
+  assert.ok(result.excluded.some(e => e.reason === 'NO_LATE_FEE_CONFIGURED'));
 });
 
-test('a policy not yet effective for the period produces no candidate', () => {
+test('a configured late-fee amount is not gated by a legacy policy effective date', () => {
   const {context} = setupMinimal({
     feePolicies: [feePolicyRow({effective_from: '2027-01-01'})],
   });
   const result = context.generateLateFeeCandidates_('2026-12', {asOfDate: '2026-12-06'});
-  assert.equal(result.candidates.length, 0);
-  assert.ok(result.excluded.some(e => e.reason === 'POLICY_NOT_EFFECTIVE'));
+  assert.equal(result.candidates.length, 1, 'the configured amount applies; no effective-date gate remains');
+  assert.equal(result.candidates[0].fee_amount_cents, 15000);
 });
 
 // =====================================================================
@@ -702,28 +704,27 @@ test('D1 regression: reconciled after the deadline but received before it still 
   assert.equal(result.candidates[0].lease_id, 'L-002', 'received on the 4th is on time despite late reconciliation');
 });
 
-test('D1 regression: a percentage policy uses the lease-specific rent base', () => {
-  const pctPolicy = feePolicyRow({policy_id: 'FP-PCT5', type: 'PERCENT', amount_or_rate: '0.05'});
+test('D1 regression: each lease uses its own configured late-fee amount', () => {
   const {context} = setupMinimal({
     tenants: [
       tenantRow({tenant_id: 'T-001', name: 'Tenant One'}),
       tenantRow({tenant_id: 'T-002', name: 'Tenant Two', email: 'two@rent-fixture.test'}),
     ],
     leases: [
-      leaseRow({lease_id: 'L-001', tenant_id: 'T-001', rent_cents: '150000', late_fee_policy_id: 'FP-PCT5'}),
-      leaseRow({lease_id: 'L-002', tenant_id: 'T-002', rent_cents: '185000', late_fee_policy_id: 'FP-PCT5'}),
+      leaseRow({lease_id: 'L-001', tenant_id: 'T-001', rent_cents: '150000', late_fee_cents: '5000'}),
+      leaseRow({lease_id: 'L-002', tenant_id: 'T-002', rent_cents: '185000', late_fee_cents: '7500'}),
     ],
     charges: [
       chargeRow({charge_id: 'C-00001', lease_id: 'L-001', tenant_id: 'T-001', unique_key: 'L-001|2026-12|RENT'}),
       chargeRow({charge_id: 'C-00002', lease_id: 'L-002', tenant_id: 'T-002', amount_cents: '185000', unique_key: 'L-002|2026-12|RENT'}),
     ],
-    feePolicies: [pctPolicy],
+    feePolicies: [],
   });
   const result = context.generateLateFeeCandidates_('2026-12', {dryRun: true, asOfDate: '2026-12-06'});
   assert.equal(result.candidates.length, 2);
   const byLease = Object.fromEntries(result.candidates.map(c => [c.lease_id, c.fee_amount_cents]));
-  assert.equal(byLease['L-001'], 7500, '5% of $1,500');
-  assert.equal(byLease['L-002'], 9250, '5% of $1,850, not 5% of the portfolio total');
+  assert.equal(byLease['L-001'], 5000, 'the fixed $50 amount for L-001');
+  assert.equal(byLease['L-002'], 7500, 'the fixed $75 amount for L-002, never the portfolio total');
 });
 
 test('D1 regression: the fixed $150 policy applies only to eligible leases', () => {
@@ -736,7 +737,7 @@ test('D1 regression: the fixed $150 policy applies only to eligible leases', () 
     leases: [
       leaseRow({lease_id: 'L-001', tenant_id: 'T-001', rent_cents: '150000'}),
       leaseRow({lease_id: 'L-002', tenant_id: 'T-002', rent_cents: '185000'}),
-      leaseRow({lease_id: 'L-003', tenant_id: 'T-003', rent_cents: '120000', late_fee_policy_id: ''}),
+      leaseRow({lease_id: 'L-003', tenant_id: 'T-003', rent_cents: '120000', late_fee_policy_id: '', late_fee_cents: '0'}),
     ],
     charges: [
       chargeRow({charge_id: 'C-00001', lease_id: 'L-001', tenant_id: 'T-001', unique_key: 'L-001|2026-12|RENT'}),
@@ -751,10 +752,10 @@ test('D1 regression: the fixed $150 policy applies only to eligible leases', () 
     ],
   });
   const result = context.generateLateFeeCandidates_('2026-12', {dryRun: true, asOfDate: '2026-12-06'});
-  assert.equal(result.candidates.length, 1, 'only the unpaid, policy-authorized lease gets the fee');
+  assert.equal(result.candidates.length, 1, 'only the unpaid lease with a configured fee gets a candidate');
   assert.equal(result.candidates[0].lease_id, 'L-002');
   assert.equal(result.candidates[0].fee_amount_cents, 15000);
-  assert.ok(result.excluded.some(e => e.lease_id === 'L-003' && e.reason === 'LEASE_HAS_NO_FEE_POLICY'));
+  assert.ok(result.excluded.some(e => e.lease_id === 'L-003' && e.reason === 'NO_LATE_FEE_CONFIGURED'));
 });
 
 test('D1 regression: duplicate prevention is lease-scoped and idempotent', () => {
@@ -909,7 +910,7 @@ test('approval and adjustment refuse non-PROPOSED fees', () => {
 });
 
 test('an unverified lease cannot approve a fee even if a charge exists', () => {
-  const {context} = setupMinimal({leases: [leaseRow({late_fee_policy_id: ''})]});
+  const {context} = setupMinimal({leases: [leaseRow({late_fee_policy_id: '', late_fee_cents: '0'})]});
   // Manually plant a proposed fee for the unverified lease.
   const generated = context.generateLateFeeCandidates_('2026-12', {asOfDate: '2026-12-06'});
   assert.equal(generated.created, 0);
@@ -1120,7 +1121,7 @@ test('every late-fee mutation writes an audit entry and stays inside the lock', 
 
 test('saveFeePolicy_ creates a fixed policy and links all active leases without posting a fee', () => {
   const {context, shared} = setupMinimal({
-    leases: [leaseRow({late_fee_policy_id: ''})],
+    leases: [leaseRow({late_fee_policy_id: '', late_fee_cents: '0'})],
     feePolicies: [],
   });
   const chargesBefore = readTab(context, 'Charges').length;
@@ -1157,8 +1158,8 @@ test('saveFeePolicy_ creates a fixed policy and links all active leases without 
 test('saveFeePolicy_ supports a percentage for one lease and leaves others alone', () => {
   const {context} = setupMinimal({
     leases: [
-      leaseRow({lease_id: 'L-001', tenant_id: 'T-001', late_fee_policy_id: ''}),
-      leaseRow({lease_id: 'L-002', tenant_id: 'T-002', late_fee_policy_id: ''}),
+      leaseRow({lease_id: 'L-001', tenant_id: 'T-001', late_fee_policy_id: '', late_fee_cents: '0'}),
+      leaseRow({lease_id: 'L-002', tenant_id: 'T-002', late_fee_policy_id: '', late_fee_cents: '0'}),
     ],
     tenants: [tenantRow(), tenantRow({tenant_id: 'T-002', name: 'Second Tenant'})],
     feePolicies: [],
@@ -1246,26 +1247,19 @@ test('saveFeePolicy_ fails closed on a missing scope, bad amount or unknown poli
   assert.equal(readTab(context, 'FeePolicies').length, 1, 'no partial write survives a refusal');
 });
 
-test('a saved $50 policy feeds the overdue reminder fee calculation', () => {
+test('the per-lease Late Fee Amount feeds the overdue reminder; no policy fallback', () => {
   const {context} = setupMinimal({
-    leases: [leaseRow({late_fee_policy_id: ''})],
+    leases: [leaseRow({late_fee_policy_id: '', late_fee_cents: '5000'})],
     feePolicies: [],
     charges: [],
   });
-  const saved = context.saveFeePolicy_({
-    lease_id_or_scope: 'L-001',
-    type: 'FIXED',
-    amount_or_rate: '5000',
-    effective_from: '2026-01-01',
-  });
-  assert.equal(saved.success, true, JSON.stringify(saved.errors));
 
+  // The configured amount is the single source, even with no policy link.
   const lease = readTab(context, 'Leases')[0];
-  const fee = context.overdueFeeForLease_(
-    lease, readTab(context, 'FeePolicies'), [], '2026-12');
+  const fee = context.overdueFeeForLease_(lease, [], '2026-12');
   assert.equal(fee.authorized, true);
   assert.equal(fee.fee_cents, 5000);
-  assert.equal(fee.source, 'POLICY');
+  assert.equal(fee.source, 'LEASE_LATE_FEE');
   assert.equal(readTab(context, 'Charges').length, 0,
     'the reminder never posts a fee charge');
 });
