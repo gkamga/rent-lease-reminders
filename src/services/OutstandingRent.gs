@@ -317,6 +317,26 @@ function saveOutstandingRent_(data) {
     var actor = currentActor_();
     var existing = existingIndex === -1 ? null : rows[existingIndex];
     var before = existing ? JSON.stringify(existing) : null;
+    var beforeDigest = existing ? operationRowDigest_('OutstandingRent', existing) : '';
+
+    // An identical re-save writes nothing and creates no audit row (FR-04
+    // semantics). This also prevents a retry after an interrupted operation
+    // from producing a second modification entry for the same values.
+    if (existing &&
+        String(existing.amount_cents) === String(amount) &&
+        normalizeDateOnlyValue_(existing.as_of_date) === asOfDate &&
+        String(existing.lease_id || '') === String(leaseId || '')) {
+      return {
+        success: true,
+        outstanding_id: existing.outstanding_id,
+        tenant_id: tenantId,
+        rent_period: period,
+        amount_cents: amount,
+        as_of_date: asOfDate,
+        unchanged: true,
+        errors: [],
+      };
+    }
 
     if (existing) {
       existing.amount_cents = String(amount);
@@ -343,13 +363,49 @@ function saveOutstandingRent_(data) {
       existing = row;
     }
 
-    setRows_('OutstandingRent', rows);
-    recordAuditUnderLock_(
-      'OUTSTANDING_RENT_SAVED', 'OUTSTANDING_RENT', existing.outstanding_id,
-      before, JSON.stringify(existing),
-      'Outstanding rent ' + amount + ' cents as of ' + asOfDate +
-        ' for tenant ' + tenantId + ' period ' + period
-    );
+    var after = JSON.stringify(existing);
+    var auditReason = 'Outstanding rent ' + amount + ' cents as of ' + asOfDate +
+      ' for tenant ' + tenantId + ' period ' + period;
+    var operation;
+    try {
+      operation = beginTrackedOperationUnderLock_(
+        'OUTSTANDING_RENT_SAVE', 'OUTSTANDING_RENT', existing.outstanding_id, {
+          summary: auditReason,
+          writes: [{
+            tab: 'OutstandingRent', key: 'outstanding_id', id: existing.outstanding_id,
+            kind: existingIndex === -1 ? 'create' : 'update',
+            before_digest: beforeDigest,
+            after_digest: operationRowDigest_('OutstandingRent', existing),
+          }],
+          audit: [{
+            action: 'OUTSTANDING_RENT_SAVED', entity_type: 'OUTSTANDING_RENT',
+            entity_id: existing.outstanding_id, reason: auditReason,
+            before: before, after: after,
+          }],
+        }
+      );
+    } catch (_startError) {
+      return {
+        success: false, outstanding_id: null, recovery_required: false,
+        errors: ['Changes were not saved because durable operation evidence could not ' +
+          'be recorded. Nothing was changed.'],
+      };
+    }
+
+    try {
+      applyRowWritesUnderLock_('OutstandingRent', [{
+        kind: existingIndex === -1 ? 'create' : 'update',
+        key: existing.outstanding_id, row: existing,
+      }]);
+      commitTrackedOperationUnderLock_(operation.operation_id, [buildAuditEntry_(
+        'OUTSTANDING_RENT_SAVED', 'OUTSTANDING_RENT', existing.outstanding_id,
+        before, after, auditReason, operation.actor
+      )], operation.actor);
+    } catch (writeError) {
+      return trackedMutationFailureResult_(operation.operation_id, writeError, {
+        tenant_id: tenantId, rent_period: period,
+      });
+    }
 
     return {
       success: true,

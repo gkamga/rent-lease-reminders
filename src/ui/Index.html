@@ -432,18 +432,34 @@
         #nt-history-wrap table,
         #nt-history-wrap tbody,
         #nt-history-wrap tr,
-        #nt-history-wrap td { display: block; }
-        #nt-history-wrap thead { display: none; }
-        #nt-history-wrap tr {
+        #nt-history-wrap td,
+        #ledger-table-wrap table,
+        #ledger-table-wrap tbody,
+        #ledger-table-wrap tr,
+        #ledger-table-wrap td,
+        #notif-table-wrap table,
+        #notif-table-wrap tbody,
+        #notif-table-wrap tr,
+        #notif-table-wrap td { display: block; }
+        #nt-history-wrap thead,
+        #ledger-table-wrap thead,
+        #notif-table-wrap thead { display: none; }
+        #nt-history-wrap tr,
+        #ledger-table-wrap tr,
+        #notif-table-wrap tr {
           padding: .55rem 0;
           border-bottom: 1px solid var(--border);
         }
-        #nt-history-wrap td {
+        #nt-history-wrap td,
+        #ledger-table-wrap td,
+        #notif-table-wrap td {
           border: 0;
           padding: .1rem 0;
           font-size: .82rem;
         }
-        #nt-history-wrap td::before {
+        #nt-history-wrap td::before,
+        #ledger-table-wrap td::before,
+        #notif-table-wrap td::before {
           content: attr(data-label) ": ";
           color: var(--text-muted);
         }
@@ -465,6 +481,8 @@
         <li><a href="#" data-page="tenants" onclick="showPage('tenants')">Tenants &amp; Properties</a></li>
         <li><a href="#" data-page="outstanding" onclick="showPage('outstanding')">Outstanding Rent</a></li>
         <li><a href="#" data-page="notifications" onclick="showPage('notifications')">Reminders</a></li>
+        <li><a href="#" data-page="ledger" onclick="showPage('ledger')">Ledger</a></li>
+        <li><a href="#" data-page="notification-history" onclick="showPage('notification-history')">Notifications</a></li>
       </ul>
     </nav>
 
@@ -823,6 +841,152 @@
         </div>
       </div>
 
+      <!-- ======== Ledger Page (INC-12 FR-05) ======== -->
+      <div id="page-ledger" class="page">
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2>Ledger</h2>
+              <div class="scope-note">A read-only record of business changes: what changed, when, and who made the change. Identifiers and previous/new values are historical; a tenant or property name shown is the current record.</div>
+            </div>
+            <button class="btn" onclick="exportLedger()">Export CSV</button>
+          </div>
+          <div id="ledger-recovery" style="display:none"></div>
+          <div class="search-bar">
+            <label class="sr-only" for="ledger-from">From date</label>
+            <input type="date" id="ledger-from" aria-label="From date" onchange="loadLedger(1)">
+            <label class="sr-only" for="ledger-to">To date</label>
+            <input type="date" id="ledger-to" aria-label="To date" onchange="loadLedger(1)">
+            <select id="ledger-category" onchange="loadLedger(1)" aria-label="Category">
+              <option value="">All categories</option>
+              <option value="PROPERTY">Properties</option>
+              <option value="TENANT">Tenants</option>
+              <option value="LEASE">Leases</option>
+              <option value="FINANCIAL">Money</option>
+              <option value="NOTIFICATION">Reminders</option>
+              <option value="IMPORT">Imports</option>
+              <option value="ADMIN">Administration</option>
+              <option value="OTHER">Other</option>
+            </select>
+            <select id="ledger-property" onchange="loadLedger(1)" aria-label="Property"><option value="">All properties</option></select>
+            <select id="ledger-tenant" onchange="loadLedger(1)" aria-label="Tenant"><option value="">All tenants</option></select>
+            <input type="text" id="ledger-actor" placeholder="Performed by" aria-label="Performed by" onchange="loadLedger(1)">
+            <input type="text" id="ledger-search" placeholder="Search ledger…" aria-label="Search ledger" oninput="debounceLedgerSearch()">
+            <button class="btn" onclick="clearLedgerFilters()">Clear filters</button>
+          </div>
+          <div id="ledger-count" class="dash-count"></div>
+          <div id="ledger-loading" class="loading" style="display:none">Loading ledger…</div>
+          <div id="ledger-error" class="error-state" style="display:none"></div>
+          <div id="ledger-empty" class="empty-state" style="display:none">No ledger entries match these filters.</div>
+          <div class="table-wrap" id="ledger-table-wrap" style="display:none">
+            <table>
+              <thead>
+                <tr>
+                  <th>Date &amp; Time</th>
+                  <th>Operation</th>
+                  <th>Property</th>
+                  <th>Tenant</th>
+                  <th>Details</th>
+                  <th>Performed By</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody id="ledger-body"></tbody>
+            </table>
+          </div>
+          <div class="search-bar" style="justify-content:flex-end">
+            <button class="btn" id="ledger-prev" onclick="ledgerPage(-1)">Previous</button>
+            <span id="ledger-page" class="dash-count"></span>
+            <button class="btn" id="ledger-next" onclick="ledgerPage(1)">Next</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- ======== Notifications history Page (INC-12 FR-07) ======== -->
+      <div id="page-notification-history" class="page">
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2>Notifications</h2>
+              <div class="scope-note">Recorded reminder submissions and their latest delivery outcomes. This page never sends anything. Tenant and property names are current records; the masked recipient is the address recorded at submission.</div>
+            </div>
+            <button class="btn" onclick="exportNotifications()">Export CSV</button>
+          </div>
+          <div class="search-bar">
+            <label class="sr-only" for="notif-from">From date</label>
+            <input type="date" id="notif-from" aria-label="From date" onchange="loadNotificationHistory(1)">
+            <label class="sr-only" for="notif-to">To date</label>
+            <input type="date" id="notif-to" aria-label="To date" onchange="loadNotificationHistory(1)">
+            <select id="notif-type" onchange="loadNotificationHistory(1)" aria-label="Notification type">
+              <option value="">All types</option>
+              <option value="UPCOMING_RENT">Upcoming rent</option>
+              <option value="OVERDUE_RENT">Late payment</option>
+              <option value="LEASE_RENEWAL">Lease expiration</option>
+            </select>
+            <select id="notif-channel" onchange="loadNotificationHistory(1)" aria-label="Channel">
+              <option value="">All channels</option>
+              <option value="EMAIL">Email</option>
+              <option value="SMS">SMS</option>
+            </select>
+            <select id="notif-status" onchange="loadNotificationHistory(1)" aria-label="Status">
+              <option value="">All statuses</option>
+              <option value="ACCEPTED">Submitted</option>
+              <option value="DELIVERED">Delivered</option>
+              <option value="UNDELIVERED">Undelivered</option>
+              <option value="FAILED">Failed</option>
+              <option value="UNKNOWN_REVIEW">Outcome unknown</option>
+              <option value="SUBMITTING">In progress</option>
+              <option value="SUPPRESSED">Not sent (suppressed)</option>
+              <option value="HELD">Not sent (held)</option>
+            </select>
+            <select id="notif-mode" onchange="loadNotificationHistory(1)" aria-label="Execution mode">
+              <option value="LIVE" selected>Live only</option>
+              <option value="ALL">All modes</option>
+              <option value="TEST">Test</option>
+              <option value="DRY">Preview (dry run)</option>
+              <option value="UNKNOWN">Unknown mode</option>
+            </select>
+            <select id="notif-property" onchange="loadNotificationHistory(1)" aria-label="Current property"><option value="">All current properties</option></select>
+            <select id="notif-tenant" onchange="loadNotificationHistory(1)" aria-label="Tenant"><option value="">All tenants</option></select>
+            <input type="text" id="notif-search" placeholder="Search notifications…" aria-label="Search notifications" oninput="debounceNotifSearch()">
+            <button class="btn" onclick="clearNotificationFilters()">Clear filters</button>
+          </div>
+          <div class="summary-grid" id="notif-summary"></div>
+          <div id="notif-count" class="dash-count"></div>
+          <div id="notif-loading" class="loading" style="display:none">Loading notifications…</div>
+          <div id="notif-error" class="error-state" style="display:none"></div>
+          <div id="notif-empty" class="empty-state" style="display:none">No notifications match these filters.</div>
+          <div class="table-wrap" id="notif-table-wrap" style="display:none">
+            <table>
+              <thead>
+                <tr>
+                  <th>Date &amp; Time</th>
+                  <th>Tenant</th>
+                  <th>Property (current)</th>
+                  <th>Notification</th>
+                  <th>Channel</th>
+                  <th>Amount</th>
+                  <th>Status</th>
+                  <th>Mode</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody id="notif-body"></tbody>
+            </table>
+          </div>
+          <div class="search-bar" style="justify-content:flex-end">
+            <button class="btn" id="notif-prev" onclick="notificationPage(-1)">Previous</button>
+            <span id="notif-page" class="dash-count"></span>
+            <button class="btn" id="notif-next" onclick="notificationPage(1)">Next</button>
+          </div>
+          <div class="dashboard-section-head">
+            <h3 class="section-title">Runs and previews</h3>
+            <span class="scope-note">Workflow evaluation is not a sent message.</span>
+          </div>
+          <div id="notif-runs" class="scope-note"></div>
+        </div>
+      </div>
+
     </main>
 
     <!-- ======== Tenant Form Modal ======== -->
@@ -1098,6 +1262,28 @@
         <div class="form-actions">
           <button class="btn btn-primary btn-sm" onclick="editLeaseFromDetail()">Edit</button>
           <button class="btn btn-sm" onclick="closeModal('lease-detail-modal')">Close</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ======== Ledger Detail Modal (INC-12) ======== -->
+    <div id="ledger-detail-modal" class="modal-overlay" style="display:none">
+      <div class="modal">
+        <h3 id="ledger-detail-title">Ledger entry</h3>
+        <div id="ledger-detail-content"></div>
+        <div class="form-actions">
+          <button class="btn btn-sm" onclick="closeModal('ledger-detail-modal')">Close</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ======== Notification Detail Modal (INC-12) ======== -->
+    <div id="notification-detail-modal" class="modal-overlay" style="display:none">
+      <div class="modal">
+        <h3 id="notification-detail-title">Notification</h3>
+        <div id="notification-detail-content"></div>
+        <div class="form-actions">
+          <button class="btn btn-sm" onclick="closeModal('notification-detail-modal')">Close</button>
         </div>
       </div>
     </div>
@@ -1384,6 +1570,9 @@
         notificationDate: '',
         notificationDecisions: [],
         reminderType: 'UPCOMING_RENT',
+        // INC-12 reporting state (server response is authoritative).
+        ledger: { entries: [], page: 1, pageCount: 1, total: 0, pageSize: 50 },
+        notificationHistory: { records: [], runs: [], page: 1, pageCount: 1, total: 0, pageSize: 50 },
         searchTimers: {},
         health: <?!= JSON.stringify(health).replace(/</g, '\\u003c') ?>,
       };
@@ -1410,6 +1599,13 @@
         else if (name === 'notifications') {
           loadNotificationScheduleStatus();
           loadRecentReminders();
+        }
+        else if (name === 'ledger') {
+          loadLedger(1);
+          loadLedgerRecovery();
+        }
+        else if (name === 'notification-history') {
+          loadNotificationHistory(1);
         }
       }
 
@@ -1978,6 +2174,21 @@
           opt.textContent = state.properties[i].property_label;
           filterSel.appendChild(opt);
         }
+
+        // INC-12 report filters share the property inventory.
+        ['ledger-property', 'notif-property'].forEach(function (id) {
+          var reportSel = document.getElementById(id);
+          if (!reportSel) return;
+          var selected = reportSel.value;
+          reportSel.innerHTML = '<option value="">All properties</option>';
+          for (var r = 0; r < state.properties.length; r++) {
+            var ro = document.createElement('option');
+            ro.value = state.properties[r].property_id;
+            ro.textContent = state.properties[r].property_label;
+            reportSel.appendChild(ro);
+          }
+          if (selected && optionExists(reportSel, selected)) reportSel.value = selected;
+        });
       }
 
       function optionExists(select, value) {
@@ -2018,6 +2229,20 @@
         if (selectedFilter && optionExists(leaseFilter, selectedFilter)) {
           leaseFilter.value = selectedFilter;
         }
+
+        ['ledger-tenant', 'notif-tenant'].forEach(function (id) {
+          var reportSel = document.getElementById(id);
+          if (!reportSel) return;
+          var selected = reportSel.value;
+          reportSel.innerHTML = '<option value="">All tenants</option>';
+          for (var r = 0; r < tenants.length; r++) {
+            var ro = document.createElement('option');
+            ro.value = tenants[r].tenant_id;
+            ro.textContent = tenants[r].name + ' (' + tenants[r].tenant_id + ')';
+            reportSel.appendChild(ro);
+          }
+          if (selected && optionExists(reportSel, selected)) reportSel.value = selected;
+        });
       }
 
       /** Refresh the unfiltered tenant selectors after a tenant change. */
@@ -4408,12 +4633,446 @@
         else if (action === 'deactivate') {deactivatePropertyAction(propertyId);}
       });
 
+      // Route report actions through data attributes so record identifiers and
+      // row indices never become part of an executable string.
+      document.addEventListener('click', function (e) {
+        var node = e.target;
+        while (node && node !== document && node.getAttribute) {
+          var ledgerIndex = node.getAttribute('data-ledger-index');
+          var notifIndex = node.getAttribute('data-notification-index');
+          var recoveryId = node.getAttribute('data-recovery-id');
+          if (ledgerIndex !== null) { openLedgerDetail(parseInt(ledgerIndex, 10)); return; }
+          if (notifIndex !== null) { openNotificationDetail(parseInt(notifIndex, 10)); return; }
+          if (recoveryId) { reconcileOperationAction(recoveryId); return; }
+          node = node.parentNode;
+        }
+      });
+
       var debounceTimers = {};
       function debounceSearch(type) {
         if (debounceTimers[type]) clearTimeout(debounceTimers[type]);
         debounceTimers[type] = setTimeout(function () {
           if (type === 'tenants') loadTenants();
         }, 300);
+      }
+
+      // ============================================================
+      // INC-12: Ledger (read-only operational history)
+      // ============================================================
+      function ledgerFilters(page) {
+        return {
+          from: document.getElementById('ledger-from').value || '',
+          to: document.getElementById('ledger-to').value || '',
+          category: document.getElementById('ledger-category').value || '',
+          propertyId: document.getElementById('ledger-property').value || '',
+          tenantId: document.getElementById('ledger-tenant').value || '',
+          actor: document.getElementById('ledger-actor').value || '',
+          search: document.getElementById('ledger-search').value || '',
+          page: page || 1,
+          pageSize: state.ledger.pageSize || 50,
+        };
+      }
+
+      function loadLedger(page) {
+        var loading = document.getElementById('ledger-loading');
+        var error = document.getElementById('ledger-error');
+        loading.style.display = 'block';
+        error.style.display = 'none';
+        serverCall('getLedgerEntries', [ledgerFilters(page)], {
+          success: function (result) {
+            loading.style.display = 'none';
+            if (!result || result.success === false) {
+              error.style.display = 'block';
+              error.textContent = (result && result.errors && result.errors.join(' ')) || 'Unable to load the ledger.';
+              return;
+            }
+            state.ledger.entries = result.entries || [];
+            state.ledger.page = result.page || 1;
+            state.ledger.pageCount = result.page_count || 1;
+            state.ledger.total = result.total_matches || 0;
+            state.ledger.pageSize = result.page_size || 50;
+            renderLedger();
+          },
+          failure: function (err) {
+            loading.style.display = 'none';
+            error.style.display = 'block';
+            error.textContent = 'Error loading the ledger: ' + err;
+          },
+        });
+      }
+
+      function renderLedger() {
+        var entries = state.ledger.entries || [];
+        var body = document.getElementById('ledger-body');
+        var wrap = document.getElementById('ledger-table-wrap');
+        var empty = document.getElementById('ledger-empty');
+        body.innerHTML = '';
+        document.getElementById('ledger-count').textContent = state.ledger.total + ' matching ' +
+          (state.ledger.total === 1 ? 'entry' : 'entries');
+        if (entries.length === 0) {
+          wrap.style.display = 'none';
+          empty.style.display = 'block';
+        } else {
+          wrap.style.display = 'block';
+          empty.style.display = 'none';
+          entries.forEach(function (e, index) {
+            var tr = document.createElement('tr');
+            tr.innerHTML =
+              '<td data-label="Date &amp; Time">' + escapeHtml(e.at_display || '—') + '</td>' +
+              '<td data-label="Operation">' + escapeHtml(e.operation_label || '') + '</td>' +
+              '<td data-label="Property">' + escapeHtml(e.property_label || '—') + '</td>' +
+              '<td data-label="Tenant">' + escapeHtml(e.tenant_name || '—') + '</td>' +
+              '<td data-label="Details">' + escapeHtml(e.description || '') + '</td>' +
+              '<td data-label="Performed By">' + escapeHtml(e.actor || '—') + '</td>' +
+              '<td><button class="btn btn-sm" data-ledger-index="' + index + '">View</button></td>';
+            body.appendChild(tr);
+          });
+        }
+        document.getElementById('ledger-page').textContent =
+          'Page ' + state.ledger.page + ' of ' + state.ledger.pageCount;
+        document.getElementById('ledger-prev').disabled = state.ledger.page <= 1;
+        document.getElementById('ledger-next').disabled = state.ledger.page >= state.ledger.pageCount;
+      }
+
+      function ledgerPage(delta) {
+        var next = state.ledger.page + delta;
+        if (next < 1 || next > state.ledger.pageCount) return;
+        loadLedger(next);
+      }
+
+      function clearLedgerFilters() {
+        ['ledger-from', 'ledger-to', 'ledger-actor', 'ledger-search'].forEach(function (id) {
+          document.getElementById(id).value = '';
+        });
+        ['ledger-category', 'ledger-property', 'ledger-tenant'].forEach(function (id) {
+          document.getElementById(id).value = '';
+        });
+        loadLedger(1);
+      }
+
+      var ledgerSearchTimer = null;
+      function debounceLedgerSearch() {
+        if (ledgerSearchTimer) clearTimeout(ledgerSearchTimer);
+        ledgerSearchTimer = setTimeout(function () { loadLedger(1); }, 300);
+      }
+
+      function detailItemHtml_(label, value) {
+        return '<div class="detail-item"><div class="detail-label">' + escapeHtml(label) +
+          '</div><div class="detail-value">' + escapeHtml(value) + '</div></div>';
+      }
+
+      function renderValueList_(title, values) {
+        if (!values || values.length === 0) return '';
+        var html = '<div style="margin-top:.75rem"><div class="detail-label">' +
+          escapeHtml(title) + '</div>';
+        values.forEach(function (v) {
+          html += '<div class="detail-value">' + escapeHtml(v.label) + ': ' +
+            escapeHtml(v.value) + '</div>';
+        });
+        return html + '</div>';
+      }
+
+      function openLedgerDetail(index) {
+        var e = (state.ledger.entries || [])[index];
+        if (!e) return;
+        document.getElementById('ledger-detail-title').textContent = e.operation_label || 'Ledger entry';
+        var html = detailItemHtml_('Date & time', e.at_display || '—') +
+          detailItemHtml_('Performed by', e.actor || '—') +
+          detailItemHtml_('Record', (e.entity_type || '') + ' ' + (e.entity_id || ''));
+        if (e.tenant_id) {
+          html += detailItemHtml_(
+            e.tenant_name_basis === 'CURRENT' ? 'Tenant (current name)' : 'Tenant',
+            e.tenant_name || e.tenant_id
+          );
+        }
+        if (e.property_label) {
+          var propertyDetailLabel = e.property_basis === 'RECORDED'
+            ? 'Property (as recorded)'
+            : (e.property_basis === 'CURRENT' ? 'Property (current assignment)' : 'Property');
+          html += detailItemHtml_(propertyDetailLabel, e.property_label);
+        }
+        if (e.operation_id) html += detailItemHtml_('Operation ID', e.operation_id);
+        if (e.reason) html += detailItemHtml_('Reason', e.reason);
+        html += renderValueList_('Previous values', e.previous);
+        html += renderValueList_('New values', e.next);
+        document.getElementById('ledger-detail-content').innerHTML = html;
+        showModal('ledger-detail-modal');
+      }
+
+      function loadLedgerRecovery() {
+        var target = document.getElementById('ledger-recovery');
+        if (!target) return;
+        target.style.display = 'none';
+        serverCall('getOperationRecoveryReport', [], {
+          success: function (result) {
+            if (!result || !result.unresolved_count) return;
+            var html = '<div class="error-state" style="margin-bottom:.75rem"><strong>' +
+              result.unresolved_count + ' operation' +
+              (result.unresolved_count === 1 ? '' : 's') + ' need review.</strong>';
+            (result.operations || []).forEach(function (op) {
+              var stateLabels = {
+                PRESENT: 'saved', NOT_APPLIED: 'not changed', CONFLICT: 'needs review',
+              };
+              var affected = (op.writes || []).map(function (w) {
+                return w.tab + ': ' + (stateLabels[w.state] || w.state);
+              }).join('; ');
+              html += '<div style="margin-top:.5rem">' + escapeHtml(op.action || 'Operation') +
+                ' — ' + escapeHtml(op.status) + '. ' + escapeHtml(op.message || '') +
+                (affected ? ' Affected: ' + escapeHtml(affected) + '.' : '') +
+                ' <button class="btn btn-sm" data-recovery-id="' + escapeHtml(op.operation_id) +
+                '">Reconcile</button></div>';
+            });
+            if (result.truncated) {
+              html += '<div style="margin-top:.5rem">Only the first ' +
+                (result.operations || []).length + ' are shown; additional unresolved ' +
+                'operations remain in history.</div>';
+            }
+            html += '</div>';
+            target.innerHTML = html;
+            target.style.display = 'block';
+          },
+          failure: function () { /* non-fatal: the Ledger remains usable */ },
+        });
+      }
+
+      function reconcileOperationAction(operationId) {
+        serverCall('reconcileOperation', [operationId, {}], {
+          success: function (result) {
+            if (result && result.success) {
+              loadLedgerRecovery();
+              loadLedger(state.ledger.page || 1);
+              return;
+            }
+            var message = (result && result.classification && result.classification.message) ||
+              (result && result.errors && result.errors.join(' ')) || 'This operation needs manual review.';
+            var reason = window.prompt(message + '\n\nEnter a reason to mark it reviewed, or Cancel.', '');
+            if (!reason) return;
+            serverCall('reconcileOperation', [operationId, { acknowledge: true, reason: reason }], {
+              success: function (ack) {
+                if (!ack || ack.success === false) {
+                  window.alert((ack && ack.errors && ack.errors.join(' ')) || 'Could not reconcile the operation.');
+                  return;
+                }
+                loadLedgerRecovery();
+                loadLedger(state.ledger.page || 1);
+              },
+              failure: function (err) { window.alert('Error reconciling: ' + err); },
+            });
+          },
+          failure: function (err) { window.alert('Error reconciling: ' + err); },
+        });
+      }
+
+      function exportLedger() {
+        serverCall('exportLedgerCsv', [ledgerFilters(1)], {
+          success: function (result) {
+            if (!result || result.success === false) {
+              window.alert((result && result.errors && result.errors.join(' ')) || 'Export failed.');
+              return;
+            }
+            downloadCsv(result.filename, result.csv);
+            if (result.truncated) {
+              window.alert('The export was capped at ' + result.row_count +
+                ' rows. Narrow the filters to export less.');
+            }
+          },
+          failure: function (err) { window.alert('Export failed: ' + err); },
+        });
+      }
+
+      // ============================================================
+      // INC-12: Notifications history (read-only)
+      // ============================================================
+      function notificationHistoryFilters(page) {
+        return {
+          from: document.getElementById('notif-from').value || '',
+          to: document.getElementById('notif-to').value || '',
+          type: document.getElementById('notif-type').value || '',
+          channel: document.getElementById('notif-channel').value || '',
+          status: document.getElementById('notif-status').value || '',
+          mode: document.getElementById('notif-mode').value || 'LIVE',
+          propertyId: document.getElementById('notif-property').value || '',
+          tenantId: document.getElementById('notif-tenant').value || '',
+          search: document.getElementById('notif-search').value || '',
+          page: page || 1,
+          pageSize: state.notificationHistory.pageSize || 50,
+        };
+      }
+
+      function loadNotificationHistory(page) {
+        var loading = document.getElementById('notif-loading');
+        var error = document.getElementById('notif-error');
+        loading.style.display = 'block';
+        error.style.display = 'none';
+        serverCall('getNotificationReport', [notificationHistoryFilters(page)], {
+          success: function (result) {
+            loading.style.display = 'none';
+            if (!result || result.success === false) {
+              error.style.display = 'block';
+              error.textContent = (result && result.errors && result.errors.join(' ')) ||
+                'Unable to load notifications.';
+              return;
+            }
+            state.notificationHistory.records = result.records || [];
+            state.notificationHistory.runs = result.runs || [];
+            state.notificationHistory.page = result.page || 1;
+            state.notificationHistory.pageCount = result.page_count || 1;
+            state.notificationHistory.total = result.total_matches || 0;
+            state.notificationHistory.pageSize = result.page_size || 50;
+            renderNotificationHistory(result);
+          },
+          failure: function (err) {
+            loading.style.display = 'none';
+            error.style.display = 'block';
+            error.textContent = 'Error loading notifications: ' + err;
+          },
+        });
+      }
+
+      function renderNotificationHistory(result) {
+        var records = state.notificationHistory.records || [];
+        var summary = (result && result.summary) || {};
+        var body = document.getElementById('notif-body');
+        var wrap = document.getElementById('notif-table-wrap');
+        var empty = document.getElementById('notif-empty');
+        body.innerHTML = '';
+
+        var tiles = '';
+        var submittedNote = summary.mode_scope === 'LIVE'
+          ? 'Confirmed live submissions' : 'Confirmed submissions in scope';
+        tiles += dashboardTile('Notifications submitted', String(summary.submitted_count || 0), '', submittedNote);
+        tiles += dashboardTile('Tenants with submitted notifications',
+          String(summary.unique_tenants || 0), '', 'Confirmed submissions only');
+        tiles += dashboardTile('Email / SMS', String(summary.email_submitted || 0) + ' / ' +
+          String(summary.sms_submitted || 0), '', 'Submissions by channel');
+        tiles += dashboardTile('Delivered / undelivered',
+          String(summary.delivered_count || 0) + ' / ' + String(summary.undelivered_count || 0),
+          '', 'Latest outcome; awaiting ' + String(summary.awaiting_delivery_count || 0));
+        tiles += dashboardTile('Failed / unknown', String(summary.failed_attempts || 0) + ' / ' +
+          String(summary.unknown_outcomes || 0), '', 'No confirmed submission');
+        document.getElementById('notif-summary').innerHTML = tiles;
+
+        if (records.length === 0) {
+          wrap.style.display = 'none';
+          empty.style.display = 'block';
+          empty.textContent = summary.mode_scope === 'LIVE'
+            ? 'No live notifications have been submitted for this scope.'
+            : 'No notifications match these filters.';
+        } else {
+          wrap.style.display = 'block';
+          empty.style.display = 'none';
+          records.forEach(function (r, index) {
+            var tr = document.createElement('tr');
+            tr.innerHTML =
+              '<td data-label="Date &amp; Time">' + escapeHtml(r.at_display || '—') + '</td>' +
+              '<td data-label="Tenant">' + escapeHtml(r.tenant_name || '—') + '</td>' +
+              '<td data-label="Property (current)">' + escapeHtml(r.property_label || '—') + '</td>' +
+              '<td data-label="Notification">' + escapeHtml(r.notice_label || '') + '</td>' +
+              '<td data-label="Channel">' + escapeHtml(r.channel || '') + '</td>' +
+              '<td data-label="Amount">' + escapeHtml(r.amount_label || '') + '</td>' +
+              '<td data-label="Status">' + escapeHtml(r.status_label || '') + '</td>' +
+              '<td data-label="Mode">' + escapeHtml(r.mode_label || '') + '</td>' +
+              '<td><button class="btn btn-sm" data-notification-index="' + index + '">View</button></td>';
+            body.appendChild(tr);
+          });
+        }
+
+        document.getElementById('notif-count').textContent = state.notificationHistory.total +
+          ' matching ' + (state.notificationHistory.total === 1 ? 'notification' : 'notifications');
+        document.getElementById('notif-page').textContent =
+          'Page ' + state.notificationHistory.page + ' of ' + state.notificationHistory.pageCount;
+        document.getElementById('notif-prev').disabled = state.notificationHistory.page <= 1;
+        document.getElementById('notif-next').disabled =
+          state.notificationHistory.page >= state.notificationHistory.pageCount;
+
+        var runs = state.notificationHistory.runs || [];
+        var runsTarget = document.getElementById('notif-runs');
+        if (runs.length === 0) {
+          runsTarget.textContent = 'No runs recorded for this period.';
+        } else {
+          runsTarget.innerHTML = runs.slice(0, 12).map(function (run) {
+            return '<div>' + escapeHtml(run.notice_label || '') + ' on ' +
+              escapeHtml(run.scheduled_for || '—') + ' · ' + escapeHtml(run.status || '') +
+              ' · ' + escapeHtml(run.mode_label || '') + ' · eligible ' + run.eligible_count +
+              ', sent ' + run.sent_count + ', held ' + run.held_count + ', failed ' + run.failed_count +
+              '</div>';
+          }).join('');
+        }
+      }
+
+      function notificationPage(delta) {
+        var next = state.notificationHistory.page + delta;
+        if (next < 1 || next > state.notificationHistory.pageCount) return;
+        loadNotificationHistory(next);
+      }
+
+      function clearNotificationFilters() {
+        ['notif-from', 'notif-to', 'notif-search'].forEach(function (id) {
+          document.getElementById(id).value = '';
+        });
+        ['notif-type', 'notif-channel', 'notif-status', 'notif-property', 'notif-tenant'].forEach(function (id) {
+          document.getElementById(id).value = '';
+        });
+        document.getElementById('notif-mode').value = 'LIVE';
+        loadNotificationHistory(1);
+      }
+
+      var notifSearchTimer = null;
+      function debounceNotifSearch() {
+        if (notifSearchTimer) clearTimeout(notifSearchTimer);
+        notifSearchTimer = setTimeout(function () { loadNotificationHistory(1); }, 300);
+      }
+
+      function openNotificationDetail(index) {
+        var r = (state.notificationHistory.records || [])[index];
+        if (!r) return;
+        document.getElementById('notification-detail-title').textContent = r.notice_label || 'Notification';
+        var html = detailItemHtml_('Date & time', r.at_display || '—') +
+          detailItemHtml_('Tenant (current name)', r.tenant_name || '—') +
+          detailItemHtml_('Current property assignment', r.property_label || '—') +
+          detailItemHtml_('Channel', r.channel || '') +
+          detailItemHtml_('Status', r.status_label || '') +
+          detailItemHtml_('Submission', r.submission_label || 'Not established') +
+          detailItemHtml_('Delivery outcome', r.delivery_label || 'Not established') +
+          detailItemHtml_('Amount', r.amount_label || '') +
+          detailItemHtml_('Execution mode', r.mode_label || '') +
+          detailItemHtml_('Rent period / expiration', r.reference_label || '—');
+        if (r.recipient_masked) html += detailItemHtml_('Recipient at submission (masked)', r.recipient_masked);
+        if (r.run_id) html += detailItemHtml_('Run identifier', r.run_id);
+        if (r.event_key) html += detailItemHtml_('Event ID', r.event_key);
+        if (r.error_code) html += detailItemHtml_('Failure reason', r.error_code);
+        document.getElementById('notification-detail-content').innerHTML = html;
+        showModal('notification-detail-modal');
+      }
+
+      function exportNotifications() {
+        serverCall('exportNotificationCsv', [notificationHistoryFilters(1)], {
+          success: function (result) {
+            if (!result || result.success === false) {
+              window.alert((result && result.errors && result.errors.join(' ')) || 'Export failed.');
+              return;
+            }
+            downloadCsv(result.filename, result.csv);
+            if (result.truncated) {
+              window.alert('The export was capped at ' + result.row_count +
+                ' rows. Narrow the filters to export less.');
+            }
+          },
+          failure: function (err) { window.alert('Export failed: ' + err); },
+        });
+      }
+
+      /** Save a server-built CSV locally; nothing is uploaded. */
+      function downloadCsv(filename, text) {
+        var blob = new Blob([text], { type: 'text/csv;charset=utf-8;' });
+        var url = URL.createObjectURL(blob);
+        var link = document.createElement('a');
+        link.href = url;
+        link.download = filename || 'export.csv';
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        setTimeout(function () { URL.revokeObjectURL(url); }, 0);
       }
 
       // ============================================================

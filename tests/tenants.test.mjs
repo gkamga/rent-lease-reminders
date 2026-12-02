@@ -243,6 +243,8 @@ function createRuntime(ss, options = {}) {
     // eligibility is defined in RentLedger.gs.
     'src/services/RentLedger.gs',
     'src/services/TenantLease.gs',
+    'src/services/Operations.gs',
+    'src/services/Reporting.gs',
   ];
   for (const file of files) {
     vm.runInContext(readFileSync(join(root, file), 'utf8'), context, { filename: file });
@@ -2443,10 +2445,15 @@ test('a legacy workbook without AuditLog reads as empty and is initialized by th
 
   assert.ok(ss.getSheetByName('AuditLog'), 'the first audited mutation creates the tab');
   const rows = context.getRows_('AuditLog');
-  assert.equal(rows.length, 1);
-  assert.equal(rows[0].action, 'PROPERTY_CREATED');
-  assert.equal(rows[0].entity_id, result.property_id);
-  assert.ok(rows[0].audit_id);
+  // INC-12 adds durable OPERATION_STARTED / OPERATION_COMMITTED control rows
+  // around the business event. The business history itself stays one row.
+  assert.ok(rows.some(r => r.action === 'OPERATION_STARTED'));
+  assert.ok(rows.some(r => r.action === 'OPERATION_COMMITTED'));
+  const business = rows.filter(r => r.entity_type !== 'OPERATION');
+  assert.equal(business.length, 1);
+  assert.equal(business[0].action, 'PROPERTY_CREATED');
+  assert.equal(business[0].entity_id, result.property_id);
+  assert.ok(business[0].audit_id);
 
   const persisted = context.getAuditLog({});
   assert.equal(persisted.length, 1);
@@ -2803,7 +2810,7 @@ test('saveTenant_ writes rent to the applicable lease and leaves the tenant time
   const tenant = context.getRows_('Tenants').find(t => t.tenant_id === 'T-001');
   assert.equal(tenant.updated_at, 'tenant-old', 'rent-only change does not bump the tenant timestamp');
 
-  const audit = context.getRows_('AuditLog');
+  const audit = context.getRows_('AuditLog').filter(e => e.entity_type !== 'OPERATION');
   assert.equal(audit.length, auditBefore + 1, 'exactly one modification entry');
   assert.equal(audit[audit.length - 1].action, 'LEASE_UPDATED');
   assert.ok(/Tenant Rent/.test(audit[audit.length - 1].reason), audit[audit.length - 1].reason);

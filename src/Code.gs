@@ -152,6 +152,9 @@ function importData(importRows, execute) {
     warnings: preview.warnings,
     reconciliation: reconciliation,
     imported: importResult.imported,
+    operation_id: importResult.operation_id || '',
+    partial: importResult.partial === true,
+    recovery_required: importResult.recovery_required === true,
     safeToProceed: importResult.errors.length === 0 && preview.errors.length === 0,
   };
 }
@@ -292,7 +295,12 @@ function getTenantBalance(tenantId, rentPeriod) {
 function getAuditLog(filters) {
   requireOwner_();
   var allData = exportAllTabRows_();
-  var entries = allData.AuditLog || [];
+  // Operations.gs durability markers are internal control rows, not business
+  // activity; the Settings convenience view shows business events only.
+  var entries = (allData.AuditLog || []).filter(function (e) {
+    return e.entity_type !== OPERATION_ENTITY_TYPE_ &&
+      String(e.action || '').indexOf('OPERATION_') !== 0;
+  });
 
   if (filters) {
     if (filters.action) {
@@ -319,6 +327,40 @@ function getAuditLog(filters) {
     display.at = formatAuditTimestamp_(entry.at, timeZone);
     return display;
   });
+}
+
+// =========================================================================
+// INC-12: dedicated Ledger and Notifications reporting (read-only)
+// =========================================================================
+
+/** Owner-gated, read-only Ledger history with filters and pagination. */
+function getLedgerEntries(filters) {
+  return getLedgerEntries_(filters);
+}
+
+/** Owner-gated CSV export of every Ledger row matching the active filters. */
+function exportLedgerCsv(filters) {
+  return getLedgerCsv_(filters);
+}
+
+/** Owner-gated list of unresolved tracked operations requiring review. */
+function getOperationRecoveryReport() {
+  return getOperationRecoveryReport_();
+}
+
+/** Owner-gated reconciliation of one unresolved tracked operation. */
+function reconcileOperation(operationId, options) {
+  return reconcileOperation_(operationId, options);
+}
+
+/** Owner-gated, read-only notification history and summary counts. */
+function getNotificationReport(filters) {
+  return getNotificationReport_(filters);
+}
+
+/** Owner-gated CSV export of every notification row matching the filters. */
+function exportNotificationCsv(filters) {
+  return getNotificationCsv_(filters);
 }
 
 /**

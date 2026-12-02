@@ -411,14 +411,46 @@ function saveProperty_(data) {
       properties[existingIndex] = after;
     }
 
-    setRows_('Properties', properties);
-    recordAuditUnderLock_(
-      isNew ? 'PROPERTY_CREATED' : 'PROPERTY_UPDATED',
-      'PROPERTY', propertyId,
-      before ? JSON.stringify(redactPropertyAuditSnapshot_(before)) : null,
-      JSON.stringify(redactPropertyAuditSnapshot_(after)),
-      'Property ' + (isNew ? 'created' : 'updated')
-    );
+    var plannedAudit = {
+      action: isNew ? 'PROPERTY_CREATED' : 'PROPERTY_UPDATED',
+      entity_type: 'PROPERTY', entity_id: propertyId,
+      reason: 'Property ' + (isNew ? 'created' : 'updated'),
+      before: before ? JSON.stringify(redactPropertyAuditSnapshot_(before)) : null,
+      after: JSON.stringify(redactPropertyAuditSnapshot_(after)),
+    };
+    var operation;
+    try {
+      operation = beginTrackedOperationUnderLock_('PROPERTY_SAVE', 'PROPERTY', propertyId, {
+        summary: 'Property ' + (isNew ? 'created' : 'updated'),
+        writes: [{
+          tab: 'Properties', key: 'property_id', id: propertyId, kind: isNew ? 'create' : 'update',
+          before_digest: before ? operationRowDigest_('Properties', before) : '',
+          after_digest: operationRowDigest_('Properties', after),
+        }],
+        audit: [plannedAudit],
+      });
+    } catch (_startError) {
+      return {
+        success: false, property_id: propertyId, recovery_required: false,
+        errors: ['Changes were not saved because durable operation evidence could not ' +
+          'be recorded. Nothing was changed.'],
+        warnings: warnings,
+      };
+    }
+
+    try {
+      applyRowWritesUnderLock_('Properties', [{
+        kind: isNew ? 'create' : 'update', key: propertyId, row: after,
+      }]);
+      commitTrackedOperationUnderLock_(operation.operation_id, [buildAuditEntry_(
+        plannedAudit.action, plannedAudit.entity_type, plannedAudit.entity_id,
+        plannedAudit.before, plannedAudit.after, plannedAudit.reason, operation.actor
+      )], operation.actor);
+    } catch (writeError) {
+      return trackedMutationFailureResult_(operation.operation_id, writeError, {
+        property_id: propertyId, warnings: warnings,
+      });
+    }
 
     return {
       success: true,
@@ -481,15 +513,48 @@ function deactivateProperty_(propertyId, reason) {
       };
     }
 
+    var beforeDigest = operationRowDigest_('Properties', property);
     var before = JSON.stringify(redactPropertyAuditSnapshot_(property));
     property.active = 'False';
     property.updated_at = new Date().toISOString();
     properties[index] = property;
     var after = JSON.stringify(redactPropertyAuditSnapshot_(property));
 
-    setRows_('Properties', properties);
-    recordAuditUnderLock_('PROPERTY_DEACTIVATED', 'PROPERTY', propertyId, before, after,
-      reason || 'Property deactivated');
+    var operation;
+    try {
+      operation = beginTrackedOperationUnderLock_('PROPERTY_DEACTIVATE', 'PROPERTY', propertyId, {
+        summary: 'Property deactivated',
+        writes: [{
+          tab: 'Properties', key: 'property_id', id: propertyId, kind: 'update',
+          before_digest: beforeDigest,
+          after_digest: operationRowDigest_('Properties', property),
+        }],
+        audit: [{
+          action: 'PROPERTY_DEACTIVATED', entity_type: 'PROPERTY', entity_id: propertyId,
+          reason: reason || 'Property deactivated', before: before, after: after,
+        }],
+      });
+    } catch (_startError) {
+      return {
+        success: false, property_id: propertyId, recovery_required: false,
+        errors: ['Changes were not saved because durable operation evidence could not ' +
+          'be recorded. Nothing was changed.'],
+      };
+    }
+
+    try {
+      applyRowWritesUnderLock_('Properties', [{
+        kind: 'update', key: propertyId, row: property,
+      }]);
+      commitTrackedOperationUnderLock_(operation.operation_id, [buildAuditEntry_(
+        'PROPERTY_DEACTIVATED', 'PROPERTY', propertyId, before, after,
+        reason || 'Property deactivated', operation.actor
+      )], operation.actor);
+    } catch (writeError) {
+      return trackedMutationFailureResult_(operation.operation_id, writeError, {
+        property_id: propertyId,
+      });
+    }
 
     return { success: true, property_id: propertyId, changed: true, errors: [] };
   });
@@ -916,16 +981,10 @@ function saveTenant_(data) {
       };
     }
 
+    // Fail closed on header drift (for example a workbook that predates the
+    // occupancy column) before any persistent change. setRows_ writes cells in
+    // schema order, so writing against an old header would misalign every row.
     if (!tenantUnchanged) {
-      if (isNew) {
-        tenants.push(after);
-      } else {
-        tenants[existingIndex] = after;
-      }
-
-      // Fail closed on header drift (for example a workbook that predates the
-      // occupancy column). setRows_ writes cells in schema order, so writing
-      // against an old header would silently misalign every tenant row.
       var headerCheck = verifyTabHeaders_('Tenants');
       if (headerCheck.exists && headerCheck.mismatches) {
         return {
@@ -936,33 +995,93 @@ function saveTenant_(data) {
           warnings: warnings,
         };
       }
-
-      setRows_('Tenants', tenants);
-      // Record audit. The outer lock is already held; do not acquire a second one.
-      recordAuditUnderLock_(
-        isNew ? 'TENANT_CREATED' : 'TENANT_UPDATED',
-        'TENANT', tenantId,
-        before ? JSON.stringify(redactTenantAuditSnapshot_(before)) : null,
-        JSON.stringify(redactTenantAuditSnapshot_(after)),
-        'Tenant ' + (isNew ? 'created' : 'updated')
-      );
     }
 
-    // Rent-only changes update the applicable Lease and its timestamp; the
-    // Tenant timestamp is left untouched. The lease row and audit evidence are
-    // written only after every amount and the lease itself validated.
+    // Prepare the in-memory rows and the exact audit payloads to persist.
+    // A Tenant-save can touch both the Tenants and the Leases tabs; the durable
+    // operation record lets a partial failure between those writes be detected
+    // and recovered without inventing success or overwriting a later change.
+    var plannedAudit = [];
+    var writeIntent = [];
+    if (!tenantUnchanged) {
+      if (isNew) {
+        tenants.push(after);
+      } else {
+        tenants[existingIndex] = after;
+      }
+      plannedAudit.push({
+        action: isNew ? 'TENANT_CREATED' : 'TENANT_UPDATED',
+        entity_type: 'TENANT', entity_id: tenantId,
+        reason: 'Tenant ' + (isNew ? 'created' : 'updated'),
+        before: before ? JSON.stringify(redactTenantAuditSnapshot_(before)) : null,
+        after: JSON.stringify(redactTenantAuditSnapshot_(after)),
+      });
+      writeIntent.push({
+        tab: 'Tenants', key: 'tenant_id', id: tenantId,
+        kind: isNew ? 'create' : 'update',
+        before_digest: before ? operationRowDigest_('Tenants', before) : '',
+        after_digest: operationRowDigest_('Tenants', after),
+      });
+    }
     if (rentChanged) {
-      var leaseRows = (allData.Leases || []).slice();
-      leaseRows[leaseUpdate.index] = leaseUpdate.row;
-      setRows_('Leases', leaseRows);
       var leaseAuditReason = 'Lease rent updated from tenant ' + tenantId;
       var moneySummary = leaseMoneyChangeSummary_(leaseUpdate.lease, leaseUpdate.row);
       if (moneySummary) {leaseAuditReason += ' — ' + moneySummary;}
-      recordAuditUnderLock_(
-        'LEASE_UPDATED', 'LEASE', leaseUpdate.lease.lease_id,
-        JSON.stringify(leaseUpdate.lease), JSON.stringify(leaseUpdate.row),
-        leaseAuditReason
-      );
+      plannedAudit.push({
+        action: 'LEASE_UPDATED', entity_type: 'LEASE', entity_id: leaseUpdate.lease.lease_id,
+        reason: leaseAuditReason,
+        before: JSON.stringify(leaseUpdate.lease),
+        after: JSON.stringify(leaseUpdate.row),
+      });
+      writeIntent.push({
+        tab: 'Leases', key: 'lease_id', id: leaseUpdate.lease.lease_id, kind: 'update',
+        before_digest: operationRowDigest_('Leases', leaseUpdate.lease),
+        after_digest: operationRowDigest_('Leases', leaseUpdate.row),
+      });
+    }
+
+    var operation;
+    try {
+      operation = beginTrackedOperationUnderLock_('TENANT_SAVE', 'TENANT', tenantId, {
+        summary: 'Tenant save for ' + tenantId + ' (' + writeIntent.length + ' record' +
+          (writeIntent.length === 1 ? '' : 's') + ')',
+        writes: writeIntent,
+        audit: plannedAudit,
+      });
+    } catch (_startError) {
+      return {
+        success: false,
+        tenant_id: tenantId,
+        recovery_required: false,
+        errors: ['Changes were not saved because durable operation evidence could not ' +
+          'be recorded. Nothing was changed.'],
+        warnings: warnings,
+      };
+    }
+
+    try {
+      if (!tenantUnchanged) {
+        applyRowWritesUnderLock_('Tenants', [{
+          kind: isNew ? 'create' : 'update', key: tenantId, row: after,
+        }]);
+      }
+      if (rentChanged) {
+        applyRowWritesUnderLock_('Leases', [{
+          kind: 'update', key: leaseUpdate.lease.lease_id, row: leaseUpdate.row,
+        }]);
+      }
+      var businessEntries = [];
+      for (var pa = 0; pa < plannedAudit.length; pa++) {
+        businessEntries.push(buildAuditEntry_(
+          plannedAudit[pa].action, plannedAudit[pa].entity_type, plannedAudit[pa].entity_id,
+          plannedAudit[pa].before, plannedAudit[pa].after, plannedAudit[pa].reason, operation.actor
+        ));
+      }
+      commitTrackedOperationUnderLock_(operation.operation_id, businessEntries, operation.actor);
+    } catch (writeError) {
+      return trackedMutationFailureResult_(operation.operation_id, writeError, {
+        tenant_id: tenantId, warnings: warnings,
+      });
     }
 
     return {
@@ -1044,22 +1163,51 @@ function authorizeTenantSms_(request) {
       };
     }
 
+    var beforeDigest = operationRowDigest_('Tenants', tenant);
     var before = smsAuthorizationAuditSnapshot_(tenant);
     tenant.sms_consent = 'True';
     tenant.updated_at = new Date().toISOString();
     tenants[index] = tenant;
-    setRows_('Tenants', tenants);
+    var after = smsAuthorizationAuditSnapshot_(tenant);
 
     var reason = 'SMS reminders authorized after signed-lease initials attestation (' +
       check.initials + ') on lease ' + check.lease_id;
     if (consentFlagIsTrue_(tenant.sms_opt_out)) {
       reason += '; tenant opt-out remains active';
     }
-    recordAuditUnderLock_(
-      'TENANT_SMS_AUTHORIZED', 'TENANT', tenantId,
-      JSON.stringify(before), JSON.stringify(smsAuthorizationAuditSnapshot_(tenant)),
-      reason
-    );
+    var operation;
+    try {
+      operation = beginTrackedOperationUnderLock_('TENANT_SMS_AUTHORIZE', 'TENANT', tenantId, {
+        summary: reason,
+        writes: [{
+          tab: 'Tenants', key: 'tenant_id', id: tenantId, kind: 'update',
+          before_digest: beforeDigest, after_digest: operationRowDigest_('Tenants', tenant),
+        }],
+        audit: [{
+          action: 'TENANT_SMS_AUTHORIZED', entity_type: 'TENANT', entity_id: tenantId,
+          reason: reason, before: JSON.stringify(before), after: JSON.stringify(after),
+        }],
+      });
+    } catch (_startError) {
+      return {
+        success: false, changed: false, tenant_id: tenantId, recovery_required: false,
+        errors: ['Changes were not saved because durable operation evidence could not ' +
+          'be recorded. Nothing was changed.'], warnings: check.warnings,
+      };
+    }
+    try {
+      applyRowWritesUnderLock_('Tenants', [{
+        kind: 'update', key: tenantId, row: tenant,
+      }]);
+      commitTrackedOperationUnderLock_(operation.operation_id, [buildAuditEntry_(
+        'TENANT_SMS_AUTHORIZED', 'TENANT', tenantId,
+        JSON.stringify(before), JSON.stringify(after), reason, operation.actor
+      )], operation.actor);
+    } catch (writeError) {
+      return trackedMutationFailureResult_(operation.operation_id, writeError, {
+        tenant_id: tenantId, changed: false, warnings: check.warnings,
+      });
+    }
 
     return {
       success: true, changed: true, tenant_id: tenantId,
@@ -1162,6 +1310,9 @@ function authorizeTenantsSms_(request) {
     var changed = [];
     var unchanged = [];
     var auditEntries = [];
+    var auditPayloads = [];
+    var writeIntent = [];
+    var writeChanges = [];
     var now = new Date().toISOString();
     for (var t = 0; t < targets.length; t++) {
       var target = targets[t];
@@ -1170,30 +1321,83 @@ function authorizeTenantsSms_(request) {
         unchanged.push(target.tenant_id);
         continue;
       }
+      var beforeDigest = operationRowDigest_('Tenants', tenant);
       var before = smsAuthorizationAuditSnapshot_(tenant);
       tenant.sms_consent = 'True';
       tenant.updated_at = now;
       tenants[target.index] = tenant;
+      var after = smsAuthorizationAuditSnapshot_(tenant);
+      var perTenantReason = 'SMS reminders authorized after signed-lease initials attestation (' +
+        target.check.initials + ') on lease ' + target.check.lease_id +
+        (consentFlagIsTrue_(tenant.sms_opt_out) ? '; tenant opt-out remains active' : '');
       changed.push(target.tenant_id);
+      writeChanges.push({ kind: 'update', key: target.tenant_id, row: tenant });
+      writeIntent.push({
+        tab: 'Tenants', key: 'tenant_id', id: target.tenant_id, kind: 'update',
+        before_digest: beforeDigest,
+        after_digest: operationRowDigest_('Tenants', tenant),
+      });
+      auditPayloads.push({
+        action: 'TENANT_SMS_AUTHORIZED', entity_type: 'TENANT', entity_id: target.tenant_id,
+        reason: perTenantReason,
+        before: JSON.stringify(before), after: JSON.stringify(after),
+      });
       auditEntries.push(buildAuditEntry_(
         'TENANT_SMS_AUTHORIZED', 'TENANT', target.tenant_id,
-        JSON.stringify(before), JSON.stringify(smsAuthorizationAuditSnapshot_(tenant)),
-        'SMS reminders authorized after signed-lease initials attestation (' +
-          target.check.initials + ') on lease ' + target.check.lease_id +
-          (consentFlagIsTrue_(tenant.sms_opt_out) ? '; tenant opt-out remains active' : ''),
-        currentActor_()
+        JSON.stringify(before), JSON.stringify(after), perTenantReason, currentActor_()
       ));
     }
 
-    if (changed.length > 0) {
-      setRows_('Tenants', tenants);
-      auditEntries.push(buildAuditEntry_(
-        'TENANT_SMS_AUTHORIZED_BULK', 'TENANT_BATCH', 'SMS_BULK',
-        null, JSON.stringify({ tenant_ids: changed }),
-        'Bulk SMS authorization recorded for ' + changed.length + ' tenant(s): ' +
-          changed.join(', ') + '; initials attested per tenant.'
-      ));
-      appendAuditEntriesUnderLock_(auditEntries);
+    if (changed.length === 0) {
+      return {
+        success: true,
+        changed_count: 0,
+        unchanged_count: unchanged.length,
+        changed_tenant_ids: changed,
+        unchanged_tenant_ids: unchanged,
+        errors: [], warnings: warnings,
+      };
+    }
+
+    var bulkReason = 'Bulk SMS authorization recorded for ' + changed.length + ' tenant(s): ' +
+      changed.join(', ') + '; initials attested per tenant.';
+    var bulkEntry = buildAuditEntry_(
+      'TENANT_SMS_AUTHORIZED_BULK', 'TENANT_BATCH', 'SMS_BULK',
+      null, JSON.stringify({ tenant_ids: changed }), bulkReason
+    );
+    auditEntries.push(bulkEntry);
+    auditPayloads.push({
+      action: 'TENANT_SMS_AUTHORIZED_BULK', entity_type: 'TENANT_BATCH', entity_id: 'SMS_BULK',
+      reason: bulkReason, before: null, after: JSON.stringify({ tenant_ids: changed }),
+    });
+
+    var operation;
+    try {
+      operation = beginTrackedOperationUnderLock_(
+        'TENANT_SMS_AUTHORIZE_BULK', 'TENANT_BATCH', 'SMS_BULK', {
+          summary: bulkReason,
+          writes: writeIntent,
+          audit: auditPayloads,
+        }
+      );
+    } catch (_startError) {
+      return {
+        success: false, changed_count: 0, unchanged_count: unchanged.length,
+        changed_tenant_ids: [], unchanged_tenant_ids: unchanged,
+        recovery_required: false,
+        errors: ['Changes were not saved because durable operation evidence could not ' +
+          'be recorded. Nothing was changed.'], warnings: warnings,
+      };
+    }
+    try {
+      applyRowWritesUnderLock_('Tenants', writeChanges);
+      commitTrackedOperationUnderLock_(operation.operation_id, auditEntries, operation.actor);
+    } catch (writeError) {
+      return trackedMutationFailureResult_(operation.operation_id, writeError, {
+        changed_count: 0, unchanged_count: unchanged.length,
+        changed_tenant_ids: [], unchanged_tenant_ids: unchanged,
+        warnings: warnings,
+      });
     }
 
     return {
@@ -1250,16 +1454,50 @@ function disableTenantSms_(tenantId, reason) {
       };
     }
 
+    var beforeDigest = operationRowDigest_('Tenants', tenant);
     var before = smsAuthorizationAuditSnapshot_(tenant);
     tenant.sms_consent = 'False';
     tenant.updated_at = new Date().toISOString();
     tenants[index] = tenant;
-    setRows_('Tenants', tenants);
-    recordAuditUnderLock_(
-      'TENANT_SMS_AUTHORIZATION_DISABLED', 'TENANT', tenantId,
-      JSON.stringify(before), JSON.stringify(smsAuthorizationAuditSnapshot_(tenant)),
-      String(reason || '').trim() || 'Owner disabled SMS authorization.'
-    );
+    var after = smsAuthorizationAuditSnapshot_(tenant);
+    var auditReason = String(reason || '').trim() || 'Owner disabled SMS authorization.';
+
+    var operation;
+    try {
+      operation = beginTrackedOperationUnderLock_(
+        'TENANT_SMS_DISABLE', 'TENANT', tenantId, {
+          summary: auditReason,
+          writes: [{
+            tab: 'Tenants', key: 'tenant_id', id: tenantId, kind: 'update',
+            before_digest: beforeDigest, after_digest: operationRowDigest_('Tenants', tenant),
+          }],
+          audit: [{
+            action: 'TENANT_SMS_AUTHORIZATION_DISABLED', entity_type: 'TENANT',
+            entity_id: tenantId, reason: auditReason,
+            before: JSON.stringify(before), after: JSON.stringify(after),
+          }],
+        }
+      );
+    } catch (_startError) {
+      return {
+        success: false, changed: false, tenant_id: tenantId, recovery_required: false,
+        errors: ['Changes were not saved because durable operation evidence could not ' +
+          'be recorded. Nothing was changed.'],
+      };
+    }
+    try {
+      applyRowWritesUnderLock_('Tenants', [{
+        kind: 'update', key: tenantId, row: tenant,
+      }]);
+      commitTrackedOperationUnderLock_(operation.operation_id, [buildAuditEntry_(
+        'TENANT_SMS_AUTHORIZATION_DISABLED', 'TENANT', tenantId,
+        JSON.stringify(before), JSON.stringify(after), auditReason, operation.actor
+      )], operation.actor);
+    } catch (writeError) {
+      return trackedMutationFailureResult_(operation.operation_id, writeError, {
+        tenant_id: tenantId, changed: false,
+      });
+    }
 
     return { success: true, changed: true, tenant_id: tenantId, errors: [] };
   });
@@ -1313,17 +1551,51 @@ function reconcileSmsStop_(request) {
       };
     }
 
+    var beforeDigest = operationRowDigest_('Tenants', tenant);
     var before = smsAuthorizationAuditSnapshot_(tenant);
     tenant.sms_opt_out = 'True';
     tenant.updated_at = new Date().toISOString();
     tenants[indexes[0]] = tenant;
-    setRows_('Tenants', tenants);
-    recordAuditUnderLock_(
-      'TENANT_SMS_OPT_OUT_OWNER_RECONCILED', 'TENANT', tenantId,
-      JSON.stringify(before), JSON.stringify(smsAuthorizationAuditSnapshot_(tenant)),
-      'Owner-recorded inbound STOP' + (providerRefMasked ? ' (' + providerRefMasked + ')' : '') +
-        ': ' + reason
-    );
+    var after = smsAuthorizationAuditSnapshot_(tenant);
+    var auditReason = 'Owner-recorded inbound STOP' +
+      (providerRefMasked ? ' (' + providerRefMasked + ')' : '') + ': ' + reason;
+
+    var operation;
+    try {
+      operation = beginTrackedOperationUnderLock_(
+        'TENANT_SMS_OPT_OUT', 'TENANT', tenantId, {
+          summary: auditReason,
+          writes: [{
+            tab: 'Tenants', key: 'tenant_id', id: tenantId, kind: 'update',
+            before_digest: beforeDigest, after_digest: operationRowDigest_('Tenants', tenant),
+          }],
+          audit: [{
+            action: 'TENANT_SMS_OPT_OUT_OWNER_RECONCILED', entity_type: 'TENANT',
+            entity_id: tenantId, reason: auditReason,
+            before: JSON.stringify(before), after: JSON.stringify(after),
+          }],
+        }
+      );
+    } catch (_startError) {
+      return {
+        success: false, changed: false, tenant_id: tenantId, recovery_required: false,
+        errors: ['Changes were not saved because durable operation evidence could not ' +
+          'be recorded. Nothing was changed.'],
+      };
+    }
+    try {
+      applyRowWritesUnderLock_('Tenants', [{
+        kind: 'update', key: tenantId, row: tenant,
+      }]);
+      commitTrackedOperationUnderLock_(operation.operation_id, [buildAuditEntry_(
+        'TENANT_SMS_OPT_OUT_OWNER_RECONCILED', 'TENANT', tenantId,
+        JSON.stringify(before), JSON.stringify(after), auditReason, operation.actor
+      )], operation.actor);
+    } catch (writeError) {
+      return trackedMutationFailureResult_(operation.operation_id, writeError, {
+        tenant_id: tenantId, changed: false,
+      });
+    }
 
     return { success: true, changed: true, tenant_id: tenantId, errors: [] };
   });
@@ -1358,14 +1630,45 @@ function deactivateTenant_(tenantId, reason) {
     }
 
     var tenant = tenants[matching[0]];
+    var beforeDigest = operationRowDigest_('Tenants', tenant);
     var before = JSON.stringify(redactTenantAuditSnapshot_(tenant));
     tenant.active = 'False';
     var after = JSON.stringify(redactTenantAuditSnapshot_(tenant));
     tenants[matching[0]] = tenant;
 
-    setRows_('Tenants', tenants);
-    recordAuditUnderLock_('TENANT_DEACTIVATED', 'TENANT', tenantId, before, after,
-      reason || 'Tenant deactivated');
+    var operation;
+    try {
+      operation = beginTrackedOperationUnderLock_('TENANT_DEACTIVATE', 'TENANT', tenantId, {
+        summary: 'Tenant deactivated',
+        writes: [{
+          tab: 'Tenants', key: 'tenant_id', id: tenantId, kind: 'update',
+          before_digest: beforeDigest,
+          after_digest: operationRowDigest_('Tenants', tenant),
+        }],
+        audit: [{
+          action: 'TENANT_DEACTIVATED', entity_type: 'TENANT', entity_id: tenantId,
+          reason: reason || 'Tenant deactivated', before: before, after: after,
+        }],
+      });
+    } catch (_startError) {
+      return {
+        success: false, recovery_required: false,
+        errors: ['Changes were not saved because durable operation evidence could not ' +
+          'be recorded. Nothing was changed.'],
+      };
+    }
+
+    try {
+      applyRowWritesUnderLock_('Tenants', [{
+        kind: 'update', key: tenantId, row: tenant,
+      }]);
+      commitTrackedOperationUnderLock_(operation.operation_id, [buildAuditEntry_(
+        'TENANT_DEACTIVATED', 'TENANT', tenantId, before, after,
+        reason || 'Tenant deactivated', operation.actor
+      )], operation.actor);
+    } catch (writeError) {
+      return trackedMutationFailureResult_(operation.operation_id, writeError, {});
+    }
 
     return { success: true, errors: [] };
   });
@@ -1631,20 +1934,54 @@ function saveLease_(data) {
       };
     }
 
-    setRows_('Leases', leases);
     var leaseAuditReason = 'Lease ' + (isNew ? 'created' : 'updated') +
       ' for tenant ' + effective.tenant_id;
     if (!isNew) {
       var moneySummary = leaseMoneyChangeSummary_(before, after);
       if (moneySummary) {leaseAuditReason += ' — ' + moneySummary;}
     }
-    recordAuditUnderLock_(
-      isNew ? 'LEASE_CREATED' : 'LEASE_UPDATED',
-      'LEASE', leaseId,
-      before ? JSON.stringify(before) : null,
-      JSON.stringify(after),
-      leaseAuditReason
-    );
+    var plannedAudit = {
+      action: isNew ? 'LEASE_CREATED' : 'LEASE_UPDATED',
+      entity_type: 'LEASE', entity_id: leaseId,
+      reason: leaseAuditReason,
+      before: before ? JSON.stringify(before) : null,
+      after: JSON.stringify(after),
+    };
+    var writeIntent = {
+      tab: 'Leases', key: 'lease_id', id: leaseId, kind: isNew ? 'create' : 'update',
+      before_digest: before ? operationRowDigest_('Leases', before) : '',
+      after_digest: operationRowDigest_('Leases', after),
+    };
+
+    var operation;
+    try {
+      operation = beginTrackedOperationUnderLock_('LEASE_SAVE', 'LEASE', leaseId, {
+        summary: 'Lease ' + (isNew ? 'created' : 'updated') + ' for tenant ' + effective.tenant_id,
+        writes: [writeIntent],
+        audit: [plannedAudit],
+      });
+    } catch (_startError) {
+      return {
+        success: false, lease_id: leaseId, recovery_required: false,
+        errors: ['Changes were not saved because durable operation evidence could not ' +
+          'be recorded. Nothing was changed.'],
+        warnings: validation.warnings,
+      };
+    }
+
+    try {
+      applyRowWritesUnderLock_('Leases', [{
+        kind: isNew ? 'create' : 'update', key: leaseId, row: after,
+      }]);
+      commitTrackedOperationUnderLock_(operation.operation_id, [buildAuditEntry_(
+        plannedAudit.action, plannedAudit.entity_type, plannedAudit.entity_id,
+        plannedAudit.before, plannedAudit.after, plannedAudit.reason, operation.actor
+      )], operation.actor);
+    } catch (writeError) {
+      return trackedMutationFailureResult_(operation.operation_id, writeError, {
+        lease_id: leaseId, warnings: validation.warnings,
+      });
+    }
 
     return {
       success: true,

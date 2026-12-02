@@ -193,19 +193,29 @@ function rowsToObjects_(tabName, headers, dataRows) {
 /**
  * Write rows to a tab. Replaces all existing data (past row 1 header).
  * Use under a lock for data-integrity-critical tabs.
+ *
+ * The replacement is written before any surplus rows are removed. Clearing the
+ * old range first (the pre-INC-12 order) meant a failure between the clear and
+ * the write left the tab empty and depended on a backup restore. Writing first
+ * means the new content is in place before any destructive step; a failure
+ * while removing trailing rows leaves the new rows intact and is detectable as
+ * a digest mismatch by the operation journal. This is still a whole-tab
+ * replacement, not a transaction: Google Sheets provides no cross-range
+ * commit guarantee.
  */
 function setRows_(tabName, rows) {
   var sheet = ensureTabExists_(tabName, getAllTabColumns_(tabName));
   var cols = getAllTabColumns_(tabName);
   if (!cols) {throw new Error('Unknown tab schema: ' + tabName);}
+  var existingLastRow = sheet.getLastRow();
 
-  // Clear existing data (keep header)
-  var lastRow = sheet.getLastRow();
-  if (lastRow > 1) {
-    sheet.getRange(2, 1, lastRow - 1, cols.length).clearContent();
+  if (rows.length === 0) {
+    // An explicit empty replacement is the only case that must clear first.
+    if (existingLastRow > 1) {
+      sheet.getRange(2, 1, existingLastRow - 1, cols.length).clearContent();
+    }
+    return;
   }
-
-  if (rows.length === 0) {return;}
 
   // Build data matrix from objects. Date and timestamp columns are converted
   // to their canonical string form so Google Sheets cannot reinterpret them
@@ -226,6 +236,14 @@ function setRows_(tabName, rows) {
   applyDateOnlyColumnFormats_(tabName, sheet, 2, data.length);
   applyTextColumnFormats_(tabName, sheet, 2, data.length);
   sheet.getRange(2, 1, data.length, cols.length).setValues(data);
+
+  // Remove surplus rows that belonged to the previous contents. They are
+  // cleared only after the replacement is written, so a failure here cannot
+  // erase the new content.
+  if (existingLastRow > 1 + data.length) {
+    sheet.getRange(2 + data.length, 1, existingLastRow - 1 - data.length, cols.length)
+      .clearContent();
+  }
 }
 
 /**
@@ -348,6 +366,45 @@ function updateRowByKey_(tabName, keyField, key, row) {
   applyTextColumnFormats_(tabName, sheet, rowNumber, 1);
   sheet.getRange(rowNumber, 1, 1, cols.length).setValues([values]);
   return true;
+}
+
+/**
+ * Apply record-scoped writes by primary key without clearing the tab.
+ *
+ * Ordinary record updates and creates use this instead of setRows_: an updated
+ * row is written in place and a created row is appended, so unrelated rows are
+ * never touched. The caller must already hold the script lock. A missing update
+ * target throws rather than silently doing nothing, so a partial write cannot
+ * be reported as success.
+ *
+ * changes: [{ kind: 'create'|'update', key?, keyField?, row }]
+ */
+function applyRowWritesUnderLock_(tabName, changes) {
+  var keyField = getPrimaryKey_(tabName);
+  var applied = [];
+  for (var i = 0; i < (changes || []).length; i++) {
+    var change = changes[i] || {};
+    var row = change.row;
+    if (!row) {throw new Error('Row write for ' + tabName + ' is missing its row.');}
+    var kind = change.kind || 'update';
+    var field = change.keyField || keyField;
+    var key = change.key !== undefined && change.key !== null
+      ? change.key
+      : (field ? row[field] : '');
+    if (kind === 'create') {
+      appendRows_(tabName, [row]);
+    } else {
+      if (!field || key === undefined || key === null || String(key).trim() === '') {
+        throw new Error('Row update for ' + tabName + ' is missing its primary key.');
+      }
+      if (!updateRowByKey_(tabName, field, key, row)) {
+        throw new Error('Expected ' + tabName + ' row ' + key +
+          ' was not found; the write was refused.');
+      }
+    }
+    applied.push({ tab: tabName, kind: kind, key: String(key) });
+  }
+  return applied;
 }
 
 // ---- Tab existence / schema verification ----

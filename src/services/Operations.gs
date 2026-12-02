@@ -1,0 +1,711 @@
+/**
+ * Durable operation tracking and bounded recovery for audited business
+ * mutations (INC-12, FR-05 integrity).
+ *
+ * A business mutation and its AuditLog row are separate spreadsheet writes.
+ * Google Sheets gives no transaction across tabs. To keep a partial failure
+ * detectable, truthful and recoverable, every tracked mutation:
+ *
+ *   1. validates fully (no writes),
+ *   2. appends an OPERATION_STARTED control row to the existing AuditLog
+ *      (durable evidence) before the first business write,
+ *   3. performs its business write(s),
+ *   4. appends the business audit row(s) together with an OPERATION_COMMITTED
+ *      control row in one final append.
+ *
+ * If the process dies between (2) and (4), the STARTED row survives and
+ * `getOperationRecoveryReport_` classifies the actual persisted rows against
+ * the recorded intent. `reconcileOperation_` can safely complete a missing
+ * audit or mark a no-op failure; it never overwrites a later change and never
+ * fabricates a business audit for a change that did not happen.
+ *
+ * The control rows live in the existing AuditLog, so there is no second
+ * operational store. The Ledger report filters them out of the business view
+ * and surfaces unresolved operations separately. The system is an operational
+ * audit history: locking provides serialization, not rollback.
+ */
+
+var OPERATION_STARTED_ = 'OPERATION_STARTED';
+var OPERATION_COMMITTED_ = 'OPERATION_COMMITTED';
+var OPERATION_FAILED_ = 'OPERATION_FAILED';
+var OPERATION_RECOVERED_ = 'OPERATION_RECOVERED';
+var OPERATION_ENTITY_TYPE_ = 'OPERATION';
+var OPERATION_INTENT_MAX_CELL_ = 45000;
+var OPERATION_RECOVERY_MAX_ = 200;
+var OPERATION_ID_PATTERN_ = /^OP-\d{5}$/;
+
+/** Deterministic, non-reversible digest (FNV-1a) for row-state comparison. */
+function operationDigest_(text) {
+  var hash = 2166136261;
+  var source = String(text === undefined || text === null ? '' : text);
+  for (var i = 0; i < source.length; i++) {
+    hash ^= source.charCodeAt(i);
+    hash = (hash * 16777619) >>> 0;
+  }
+  return ('00000000' + hash.toString(16)).slice(-8);
+}
+
+function operationSafeRows_(tabName) {
+  try {
+    if (!getSheetByName_(tabName)) {return [];}
+    return getRows_(tabName) || [];
+  } catch (_e) {
+    return [];
+  }
+}
+
+function operationTrim_(value) {
+  return String(value === undefined || value === null ? '' : value).trim();
+}
+
+/** Next unused operation id (OP-#####) from the existing control rows. */
+function operationNextId_(auditRows) {
+  var max = 0;
+  for (var i = 0; i < (auditRows || []).length; i++) {
+    var row = auditRows[i];
+    if (operationTrim_(row.entity_type) !== OPERATION_ENTITY_TYPE_) {continue;}
+    var match = operationTrim_(row.entity_id).match(/^OP-(\d+)$/);
+    if (match) {
+      var n = parseInt(match[1], 10);
+      if (n > max) {max = n;}
+    }
+  }
+  var text = String(max + 1);
+  while (text.length < 5) {text = '0' + text;}
+  return 'OP-' + text;
+}
+
+/**
+ * Canonical per-tab digest of the fields a tracked mutation changed. Only the
+ * digest is persisted; contact values never appear in the operation evidence.
+ */
+function operationRowDigest_(tab, row) {
+  if (!row) {return '';}
+  if (tab === 'Tenants') {
+    // The FR-04 change signature deliberately excludes consent/opt-out so an
+    // ordinary tenant edit does not count as a consent change. Operation
+    // tracking must include them: otherwise an interrupted authorization that
+    // never persisted would still match its intended after-state and recovery
+    // could append a false TENANT_SMS_AUTHORIZED audit.
+    return operationDigest_('T|' + tenantBusinessSignature_(row) + '|' +
+      operationTrim_(row.sms_consent) + '|' + operationTrim_(row.sms_opt_out));
+  }
+  if (tab === 'Leases') {
+    return operationDigest_('L|' + leaseBusinessSignature_(row));
+  }
+  if (tab === 'Properties') {
+    return operationDigest_('P|' + [
+      row.property_label, row.address_1, row.unit, row.city, row.state, row.zip,
+      propertyIsActive_(row) ? 'True' : 'False',
+    ].map(operationTrim_).join('|'));
+  }
+  if (tab === 'OutstandingRent') {
+    return operationDigest_('O|' + [
+      row.tenant_id, row.lease_id, row.rent_period,
+      row.amount_cents, normalizeDateOnlyValue_(row.as_of_date),
+    ].map(operationTrim_).join('|'));
+  }
+  if (tab === 'Charges') {
+    // `note` carries the approval/waiver/adjustment and timestamp, so two
+    // otherwise-identical retries remain distinguishable.
+    return operationDigest_('C|' + [
+      row.charge_id, row.lease_id, row.tenant_id, row.rent_period, row.category,
+      row.amount_cents, row.status, row.unique_key, row.note,
+    ].map(operationTrim_).join('|'));
+  }
+  var keys = Object.keys(row).sort();
+  var parts = [];
+  for (var i = 0; i < keys.length; i++) {
+    parts.push(keys[i] + '=' + operationTrim_(row[keys[i]]));
+  }
+  return operationDigest_(tab + '|' + parts.join('&'));
+}
+
+/**
+ * Full-row digest used for batch replacements. Unlike the record-scoped
+ * business signature, this includes the primary key, consent/opt-out flags and
+ * every other persisted column, so replacing one row with a different identity
+ * or a changed consent flag is detected.
+ */
+function operationBatchRowDigest_(tab, row) {
+  var keys = Object.keys(row || {}).sort();
+  var parts = [];
+  for (var i = 0; i < keys.length; i++) {
+    parts.push(keys[i] + '=' + operationTrim_(row[keys[i]]));
+  }
+  return operationDigest_(tab + '|' + parts.join('&'));
+}
+
+/**
+ * Canonical digest for a whole-tab replacement (imports and other batch
+ * writes). Row digests are sorted so a harmless row reorder does not look like
+ * a conflicting change; the row count is included so a shorter replacement is
+ * distinguishable from the previous state.
+ */
+function operationTabDigest_(tab, rows) {
+  var digests = [];
+  for (var i = 0; i < (rows || []).length; i++) {
+    digests.push(operationBatchRowDigest_(tab, rows[i]));
+  }
+  digests.sort();
+  return operationDigest_(tab + '#' + digests.length + '#' + digests.join(','));
+}
+
+/**
+ * Digest the exact rows a replacement will persist: write-normalized and
+ * projected onto the tab's schema columns, exactly as `setRows_` writes them.
+ * Extra object keys that the sheet does not store are excluded so they cannot
+ * make a completed replacement look like a conflict on recovery.
+ */
+function operationTabWriteDigest_(tab, rows) {
+  var columns = getAllTabColumns_(tab) || [];
+  var normalized = [];
+  for (var i = 0; i < (rows || []).length; i++) {
+    var source = normalizeRowForWrite_(tab, rows[i]);
+    var projected = {};
+    for (var c = 0; c < columns.length; c++) {
+      var column = columns[c];
+      projected[column] = source[column] !== undefined ? source[column] : '';
+    }
+    normalized.push(projected);
+  }
+  return operationTabDigest_(tab, normalized);
+}
+
+/** Strip contact-shaped text and cap the length of a stored error message. */
+function operationRedactError_(message) {
+  var text = String(message === undefined || message === null ? '' : message);
+  text = text.replace(
+    /[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,}/g,
+    '[redacted-email]'
+  );
+  text = text.replace(/\+[1-9]\d{7,14}/g, '[redacted-phone]');
+  text = text.replace(/\(?\d{3}\)?[ .-]\d{3}[ .-]\d{4}/g, '[redacted-phone]');
+  if (text.length > 500) {text = text.slice(0, 500);}
+  return text;
+}
+
+/**
+ * Build the durable STARTED record without appending it. `auditRows` supplies
+ * the operation sequence; the caller persists the returned entry under the
+ * script lock.
+ */
+function prepareTrackedOperation_(action, entityType, entityId, intent, actor, auditRows) {
+  var operationId = operationNextId_(auditRows || []);
+  var payload = {};
+  for (var key in (intent || {})) {
+    if (Object.prototype.hasOwnProperty.call(intent, key)) {payload[key] = intent[key];}
+  }
+  payload.v = 1;
+  payload.action = action;
+  payload.entity_type = entityType;
+  payload.entity_id = entityId;
+  payload.actor = actor || currentActor_();
+  payload.at = new Date().toISOString();
+  var text = JSON.stringify(payload);
+  if (text.length > OPERATION_INTENT_MAX_CELL_) {
+    payload.audit = [];
+    payload.audit_embedded = false;
+    payload.note = 'Intent exceeded the audit cell limit; audit payloads were not embedded.';
+    text = JSON.stringify(payload);
+  }
+  var entry = buildAuditEntry_(
+    OPERATION_STARTED_, OPERATION_ENTITY_TYPE_, operationId, null, text,
+    'Operation started: ' + action + ' ' + entityType + ' ' + entityId, payload.actor
+  );
+  entry.at = payload.at;
+  return {
+    operation_id: operationId, at: payload.at, intent: payload, actor: payload.actor,
+    entry: entry,
+  };
+}
+
+/**
+ * Append the durable STARTED marker. The caller holds the script lock. If this
+ * append fails it throws, so no business write can proceed without recovery
+ * evidence. Returns { operation_id, at, intent }.
+ */
+function beginTrackedOperationUnderLock_(action, entityType, entityId, intent, actor) {
+  var started = prepareTrackedOperation_(
+    action, entityType, entityId, intent, actor, operationSafeRows_('AuditLog')
+  );
+  appendAuditEntriesUnderLock_([started.entry]);
+  return {
+    operation_id: started.operation_id, at: started.at,
+    intent: started.intent, actor: started.actor,
+  };
+}
+
+/**
+ * Append the business audit row(s) and the COMMITTED marker in one append.
+ * A single append keeps success evidence and its completion marker together.
+ */
+function commitTrackedOperationUnderLock_(operationId, businessEntries, actor) {
+  var entries = (businessEntries || []).slice();
+  // Correlate every business event of a multi-record operation with the one
+  // operation identifier, using the existing reason text (no new column).
+  for (var i = 0; i < entries.length; i++) {
+    var reason = operationTrim_(entries[i].reason);
+    if (reason.indexOf(operationId) === -1) {
+      entries[i].reason = (reason ? reason + ' ' : '') + '[op ' + operationId + ']';
+    }
+  }
+  entries.push(buildAuditEntry_(
+    OPERATION_COMMITTED_, OPERATION_ENTITY_TYPE_, operationId, null,
+    JSON.stringify({ operation_id: operationId, at: new Date().toISOString() }),
+    'Operation committed', actor || undefined
+  ));
+  appendAuditEntriesUnderLock_(entries);
+}
+
+/** Best-effort FAILED marker; never masks the original error. */
+function markTrackedOperationFailureUnderLock_(operationId, detail) {
+  detail = detail || {};
+  var payload = {
+    operation_id: operationId,
+    classification: detail.classification || 'FAILED',
+    message: operationRedactError_(detail.message),
+    entity_states: detail.entity_states || [],
+    at: new Date().toISOString(),
+  };
+  try {
+    appendAuditEntriesUnderLock_([buildAuditEntry_(
+      OPERATION_FAILED_, OPERATION_ENTITY_TYPE_, operationId, null,
+      JSON.stringify(payload), 'Operation failed: ' + payload.classification
+    )]);
+  } catch (_e) {
+    // The STARTED row remains the durable evidence for later recovery.
+  }
+}
+
+/**
+ * Persisted business tabs needed to classify an interrupted operation. Pass a
+ * tab list to read exactly the worksheets a batch operation touched; without
+ * one, the five tabs used by record-scoped tracked mutations are read.
+ */
+function operationRecoveryData_(tabNames) {
+  var names = (tabNames && tabNames.length)
+    ? tabNames
+    : ['Tenants', 'Leases', 'Properties', 'OutstandingRent', 'Charges'];
+  var data = {};
+  for (var i = 0; i < names.length; i++) {
+    if (Object.prototype.hasOwnProperty.call(data, names[i])) {continue;}
+    data[names[i]] = operationSafeRows_(names[i]);
+  }
+  return data;
+}
+
+/** Tabs referenced by a recorded intent, for recovery reads. */
+function operationIntentTabs_(intent) {
+  var tabs = [];
+  var writes = (intent && intent.writes) || [];
+  for (var i = 0; i < writes.length; i++) {
+    var tab = operationTrim_(writes[i] && writes[i].tab);
+    if (tab && tabs.indexOf(tab) === -1) {tabs.push(tab);}
+  }
+  return tabs;
+}
+
+function operationTabsForStartedRows_(startedRows) {
+  var tabs = [];
+  for (var i = 0; i < (startedRows || []).length; i++) {
+    var intent = parseOperationIntent_(startedRows[i] && startedRows[i].after_redacted);
+    var referenced = operationIntentTabs_(intent);
+    for (var j = 0; j < referenced.length; j++) {
+      if (tabs.indexOf(referenced[j]) === -1) {tabs.push(referenced[j]);}
+    }
+  }
+  return tabs;
+}
+
+function parseOperationIntent_(value) {
+  try {
+    var parsed = JSON.parse(String(value || ''));
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch (_e) {
+    return null;
+  }
+}
+
+/** Find one row by primary-key field. */
+function operationFindRow_(rows, keyField, key) {
+  for (var i = 0; i < (rows || []).length; i++) {
+    if (operationTrim_(rows[i][keyField]) === operationTrim_(key)) {return rows[i];}
+  }
+  return null;
+}
+
+/**
+ * Classify one started operation against persisted state. Pure in its inputs.
+ *
+ * status: COMPLETE_AUDIT_PENDING (business present, audit/commit missing),
+ *         NOT_APPLIED (no business change), PARTIAL (some but not all writes),
+ *         CONFLICT (a later change altered a written row), UNREADABLE.
+ */
+function classifyTrackedOperation_(startedRow, data, failedRow) {
+  var intent = parseOperationIntent_(startedRow && startedRow.after_redacted);
+  var operationId = operationTrim_(startedRow && startedRow.entity_id);
+  if (!intent) {
+    return {
+      operation_id: operationId, status: 'UNREADABLE',
+      action: '', entity_type: '', entity_id: '',
+      at: normalizeTimestampValue_(startedRow && startedRow.at),
+      summary: 'Operation evidence could not be read.', writes: [],
+      message: 'The recorded operation evidence is unreadable and cannot be repaired automatically.',
+    };
+  }
+  var writes = intent.writes || [];
+  var states = [];
+  var present = 0;
+  var notApplied = 0;
+  var conflicts = 0;
+  for (var i = 0; i < writes.length; i++) {
+    var w = writes[i] || {};
+    var state;
+    if (w.kind === 'replace') {
+      // A batch replacement proves completion by the whole-tab digest. A crash
+      // between the new rows and the removal of surplus old rows leaves a
+      // digest matching neither state, which is a conflict, never "no change".
+      var tabDigest = operationTabDigest_(w.tab, (data && data[w.tab]) || []);
+      if (tabDigest === w.after_digest) {state = 'PRESENT';}
+      else if (w.before_digest && tabDigest === w.before_digest) {state = 'NOT_APPLIED';}
+      else {state = 'CONFLICT';}
+    } else {
+      var current = operationFindRow_((data && data[w.tab]) || [], w.key, w.id);
+      if (!current) {
+        // A create that never landed is a clean no-op. A row that an update
+        // expected to modify but is now absent is a serious condition (for
+        // example a failure inside a clear-then-write), never "nothing changed".
+        state = (w.kind === 'create') ? 'NOT_APPLIED' : 'CONFLICT';
+      } else {
+        var digest = operationRowDigest_(w.tab, current);
+        if (digest === w.after_digest) {state = 'PRESENT';}
+        else if (w.before_digest && digest === w.before_digest) {state = 'NOT_APPLIED';}
+        else {state = 'CONFLICT';}
+      }
+    }
+    if (state === 'PRESENT') {present++;}
+    else if (state === 'NOT_APPLIED') {notApplied++;}
+    else {conflicts++;}
+    states.push({
+      tab: w.tab, key: w.key || '', id: w.id || '', kind: w.kind || 'update', state: state,
+    });
+  }
+
+  var status;
+  var message;
+  if (writes.length === 0) {
+    status = 'UNREADABLE';
+    message = 'The operation has no recorded writes and cannot be classified.';
+  } else if (conflicts > 0) {
+    status = 'CONFLICT';
+    message = 'A written record has since changed. Review the affected record; nothing was overwritten.';
+  } else if (present === writes.length) {
+    status = 'COMPLETE_AUDIT_PENDING';
+    message = 'The business change was saved but its activity record was not finished. It can be completed safely.';
+  } else if (notApplied === writes.length) {
+    status = 'NOT_APPLIED';
+    message = 'No business changes were saved. The operation can be marked as not applied.';
+  } else {
+    status = 'PARTIAL';
+    message = 'Only part of the operation was saved. Review the affected records before retrying.';
+  }
+
+  // A recorded FAILED marker is authoritative about what this operation did.
+  // Without this gate, an operation that failed before writing could later
+  // converge (through a separate successful retry) and be mistaken for one
+  // whose audit is merely missing — which would fabricate a business audit.
+  if (failedRow) {
+    var failedPayload = parseOperationIntent_(failedRow.after_redacted) || {};
+    var recordedClass = operationTrim_(failedPayload.classification);
+    if (recordedClass === 'COMPLETE_AUDIT_PENDING' && status === 'COMPLETE_AUDIT_PENDING') {
+      // The business change was already present when the failure was recorded,
+      // so completing the missing audit is safe.
+    } else if (recordedClass === 'NOT_APPLIED') {
+      status = 'FAILED_NOT_APPLIED';
+      message = 'The operation failed before saving a business change; it will never be given a business audit.';
+    } else if (status === 'COMPLETE_AUDIT_PENDING') {
+      // The operation had failed, but a later change now matches its target —
+      // most likely a separate successful retry. Never fabricate this
+      // operation's audit for a change it did not perform.
+      status = 'FAILED_REVIEW';
+      message = 'The operation failed earlier, but a later change now matches its target. Review before closing; no business audit is added automatically.';
+    } else {
+      message = message + ' No business audit is added automatically.';
+    }
+  }
+
+  return {
+    operation_id: operationId,
+    status: status,
+    action: operationTrim_(intent.action),
+    entity_type: operationTrim_(intent.entity_type),
+    entity_id: operationTrim_(intent.entity_id),
+    at: normalizeTimestampValue_(intent.at || (startedRow && startedRow.at)),
+    actor: operationTrim_(intent.actor),
+    summary: operationTrim_(intent.summary),
+    writes: states,
+    message: message,
+    audit_embedded: intent.audit_embedded !== false,
+  };
+}
+
+/** Index the control rows by operation id. */
+function operationControlIndex_(auditRows) {
+  var index = {};
+  for (var i = 0; i < (auditRows || []).length; i++) {
+    var row = auditRows[i];
+    if (operationTrim_(row.entity_type) !== OPERATION_ENTITY_TYPE_) {continue;}
+    var action = operationTrim_(row.action);
+    if ([OPERATION_STARTED_, OPERATION_COMMITTED_, OPERATION_FAILED_, OPERATION_RECOVERED_]
+      .indexOf(action) === -1) {continue;}
+    var id = operationTrim_(row.entity_id);
+    if (!id) {continue;}
+    if (!index[id]) {
+      index[id] = { id: id, started: null, committed: null, failed: null, recovered: null };
+    }
+    if (action === OPERATION_STARTED_) {index[id].started = row;}
+    else if (action === OPERATION_COMMITTED_) {index[id].committed = row;}
+    else if (action === OPERATION_FAILED_) {index[id].failed = row;}
+    else if (action === OPERATION_RECOVERED_) {index[id].recovered = row;}
+  }
+  return index;
+}
+
+/** True when this operation is still unresolved (no commit or recovery row). */
+function operationIsUnresolved_(control) {
+  return !!(control && control.started && !control.committed && !control.recovered);
+}
+
+/** Owner-visible list of unresolved operations with their persisted-state class. */
+function getOperationRecoveryReport_() {
+  requireOwner_();
+  var auditRows = operationSafeRows_('AuditLog');
+  var index = operationControlIndex_(auditRows);
+  var unresolvedStarteds = [];
+  var ids = Object.keys(index).sort();
+  for (var u = 0; u < ids.length; u++) {
+    if (operationIsUnresolved_(index[ids[u]])) {
+      unresolvedStarteds.push(index[ids[u]].started);
+    }
+  }
+  var data = unresolvedStarteds.length
+    ? operationRecoveryData_(operationTabsForStartedRows_(unresolvedStarteds))
+    : {};
+  var all = [];
+  for (var i = 0; i < ids.length; i++) {
+    if (!operationIsUnresolved_(index[ids[i]])) {continue;}
+    all.push(classifyTrackedOperation_(index[ids[i]].started, data, index[ids[i]].failed));
+  }
+  all.sort(function (a, b) {
+    var am = Date.parse(a.at || '') || 0;
+    var bm = Date.parse(b.at || '') || 0;
+    if (am !== bm) {return bm - am;}
+    return a.operation_id < b.operation_id ? -1 : 1;
+  });
+  var operations = all.length > OPERATION_RECOVERY_MAX_
+    ? all.slice(0, OPERATION_RECOVERY_MAX_) : all;
+  return {
+    success: true,
+    operations: operations,
+    unresolved_count: all.length,
+    truncated: all.length > operations.length,
+    errors: [],
+  };
+}
+
+/**
+ * Compare two business-audit payloads. A retry legitimately writes a new
+ * `updated_at`, so the exact JSON differs even though the business values are
+ * identical. Ignoring only the volatile write timestamp prevents recovery from
+ * appending a duplicate audit for a change the retry already recorded, while
+ * every business field and identifier must still match.
+ */
+function operationAuditPayloadsEquivalent_(recorded, planned) {
+  var left = operationTrim_(recorded);
+  var right = operationTrim_(planned);
+  if (left === right) {return true;}
+  var a = parseOperationIntent_(left);
+  var b = parseOperationIntent_(right);
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object') {return false;}
+  var keysA = Object.keys(a).sort();
+  var keysB = Object.keys(b).sort();
+  if (keysA.length !== keysB.length) {return false;}
+  for (var i = 0; i < keysA.length; i++) {
+    var key = keysA[i];
+    if (key !== keysB[i]) {return false;}
+    if (key === 'updated_at') {continue;}
+    if (operationTrim_(a[key]) !== operationTrim_(b[key])) {return false;}
+  }
+  return true;
+}
+
+/** True when an equivalent business audit row is already recorded. */
+function operationAuditAlreadyRecorded_(auditRows, planned) {
+  for (var i = 0; i < (auditRows || []).length; i++) {
+    var row = auditRows[i];
+    if (operationTrim_(row.action) !== operationTrim_(planned.action)) {continue;}
+    if (operationTrim_(row.entity_type) !== operationTrim_(planned.entity_type)) {continue;}
+    if (operationTrim_(row.entity_id) !== operationTrim_(planned.entity_id)) {continue;}
+    if (operationAuditPayloadsEquivalent_(row.after_redacted, planned.after)) {return true;}
+  }
+  return false;
+}
+
+/**
+ * Owner-authorized reconciliation of one unresolved operation under the lock.
+ * Safe outcomes are applied automatically; PARTIAL/CONFLICT require an explicit
+ * acknowledge with a reason and never change business data.
+ */
+function reconcileOperation_(operationId, options) {
+  requireOwner_();
+  options = options || {};
+  var id = operationTrim_(operationId);
+  if (!OPERATION_ID_PATTERN_.test(id)) {
+    return { success: false, errors: ['operation_id must be OP-#####.'], operation_id: id };
+  }
+  return withLock_(function () {
+    var auditRows = operationSafeRows_('AuditLog');
+    var index = operationControlIndex_(auditRows);
+    var control = index[id];
+    if (!control || !control.started) {
+      return { success: false, operation_id: id, errors: ['Operation ' + id + ' was not found.'] };
+    }
+    if (control.committed || control.recovered) {
+      return { success: true, operation_id: id, already_resolved: true, errors: [] };
+    }
+
+    var intentForRead = parseOperationIntent_(control.started.after_redacted);
+    var classification = classifyTrackedOperation_(
+      control.started,
+      operationRecoveryData_(operationIntentTabs_(intentForRead)),
+      control.failed
+    );
+    var now = new Date().toISOString();
+    var actor = currentActor_();
+
+    if (classification.status === 'COMPLETE_AUDIT_PENDING') {
+      var intent = parseOperationIntent_(control.started.after_redacted) || {};
+      if (intent.audit_embedded === false) {
+        return {
+          success: false, operation_id: id, outcome: classification.status,
+          classification: classification,
+          errors: ['The business change is present, but its audit payload was not recorded and cannot be reconstructed.'],
+        };
+      }
+      var entries = [];
+      var planned = intent.audit || [];
+      var originalAt = operationTrim_(intent.at) || operationTrim_(control.started.at);
+      var auditsAdded = 0;
+      for (var a = 0; a < planned.length; a++) {
+        if (operationAuditAlreadyRecorded_(auditRows, planned[a])) {continue;}
+        var businessEntry = buildAuditEntry_(
+          planned[a].action, planned[a].entity_type, planned[a].entity_id,
+          planned[a].before, planned[a].after,
+          operationTrim_(planned[a].reason) + ' (recovered)', intent.actor
+        );
+        // Preserve the original operation time; only the recovery marker uses
+        // the reconciliation time. Recovery never falsifies when it happened.
+        if (originalAt) {businessEntry.at = originalAt;}
+        entries.push(businessEntry);
+        auditsAdded++;
+      }
+      var outcome = auditsAdded > 0 ? 'AUDIT_COMPLETED' : 'AUDIT_ALREADY_PRESENT';
+      entries.push(buildAuditEntry_(
+        OPERATION_RECOVERED_, OPERATION_ENTITY_TYPE_, id, null,
+        JSON.stringify({ operation_id: id, outcome: outcome, recovered_by: actor, at: now }),
+        'Operation recovered: business change confirmed, audit completed', actor
+      ));
+      appendAuditEntriesUnderLock_(entries);
+      return {
+        success: true, operation_id: id, outcome: outcome,
+        audits_added: auditsAdded, errors: [],
+      };
+    }
+
+    if (classification.status === 'NOT_APPLIED' ||
+        classification.status === 'FAILED_NOT_APPLIED') {
+      // Either the process died before the business write, or the failure
+      // marker already recorded that nothing was saved. Never add a business
+      // audit for an operation that did not change business data.
+      appendAuditEntriesUnderLock_([buildAuditEntry_(
+        OPERATION_RECOVERED_, OPERATION_ENTITY_TYPE_, id, null,
+        JSON.stringify({ operation_id: id, outcome: 'MARKED_NOT_APPLIED', recovered_by: actor, at: now }),
+        'Operation recovered: no business change was saved', actor
+      )]);
+      return { success: true, operation_id: id, outcome: 'MARKED_NOT_APPLIED', errors: [] };
+    }
+
+    // PARTIAL / CONFLICT / UNREADABLE: never guess. Require an explicit review.
+    var reason = operationTrim_(options.reason);
+    if (options.acknowledge === true) {
+      if (!reason) {
+        return {
+          success: false, operation_id: id, outcome: classification.status,
+          classification: classification,
+          errors: ['A reason is required to acknowledge an unresolved operation.'],
+        };
+      }
+      appendAuditEntriesUnderLock_([buildAuditEntry_(
+        OPERATION_RECOVERED_, OPERATION_ENTITY_TYPE_, id, null,
+        JSON.stringify({
+          operation_id: id, outcome: 'ACKNOWLEDGED_' + classification.status,
+          recovered_by: actor, at: now, reason: operationRedactError_(reason),
+        }),
+        'Operation reviewed and acknowledged: ' + classification.status, actor
+      )]);
+      return {
+        success: true, operation_id: id,
+        outcome: 'ACKNOWLEDGED_' + classification.status, errors: [],
+      };
+    }
+    return {
+      success: false, operation_id: id, outcome: classification.status,
+      classification: classification,
+      errors: [classification.message + ' Acknowledge with a reason after manual review if it cannot be repaired.'],
+    };
+  });
+}
+
+/**
+ * Build the failure result returned to the caller of an interrupted mutation.
+ * It classifies the persisted state (best effort) and never claims success.
+ */
+function trackedMutationFailureResult_(operationId, error, extra) {
+  var classification = { status: 'UNKNOWN', states: [] };
+  try {
+    var index = operationControlIndex_(operationSafeRows_('AuditLog'));
+    if (index[operationId] && index[operationId].started) {
+      var startedIntent = parseOperationIntent_(index[operationId].started.after_redacted);
+      classification = classifyTrackedOperation_(
+        index[operationId].started,
+        operationRecoveryData_(operationIntentTabs_(startedIntent))
+      );
+    }
+  } catch (_e) {
+    classification = { status: 'UNKNOWN', states: [] };
+  }
+  markTrackedOperationFailureUnderLock_(operationId, {
+    classification: classification.status,
+    message: error && error.message ? error.message : String(error),
+    entity_states: classification.writes || classification.states || [],
+  });
+  var partial = classification.status !== 'NOT_APPLIED';
+  var message = partial
+    ? 'Some changes were saved, but the operation could not be completed. Review the affected record before retrying.'
+    : 'The operation could not be completed; no changes were saved. You can try again.';
+  var result = {
+    success: false,
+    partial: partial,
+    recovery_required: true,
+    operation_id: operationId,
+    errors: [message],
+  };
+  for (var key in (extra || {})) {
+    if (Object.prototype.hasOwnProperty.call(extra, key)) {
+      result[key] = extra[key];
+    }
+  }
+  if (result.warnings === undefined) {result.warnings = [];}
+  return result;
+}

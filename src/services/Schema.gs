@@ -184,8 +184,14 @@ var TAB_SCHEMAS_ = {
   },
 };
 
-/** Tabs to preserve — never overwrite or delete. */
-var PROTECTED_TABS_ = ['Unpaid Rent'];
+/**
+ * Tabs the import path must never replace. `Unpaid Rent` is retained legacy
+ * data; `AuditLog` is the append-only operation journal and audit history.
+ * Replacing the journal would erase the very evidence used to detect and
+ * reconcile an interrupted import, so the owner-gated import refuses it. A
+ * baseline reset must exclude `AuditLog`; existing audit history is preserved.
+ */
+var PROTECTED_TABS_ = ['Unpaid Rent', 'AuditLog'];
 
 /**
  * ID pattern definitions for validation.
