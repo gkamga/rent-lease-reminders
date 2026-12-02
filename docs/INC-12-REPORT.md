@@ -20,10 +20,10 @@
 |---|---|
 | Base | `main` @ `050f94a` (identical to `origin/main`; clean working tree) |
 | Feature branch | `inc-12-ledger-notifications` |
-| INC-11 acceptance docs | Commit `docs: record INC-11 owner acceptance` |
-| INC-12 implementation | Commit `feat: INC-12 ledger, notifications and audit integrity` |
-| Report/docs | Commit `docs: record INC-12 implementation and validation` |
-| Pull request | INC-12 → `main` (opened after the report commit; number recorded in the PR) |
+| INC-11 acceptance docs | Commit `8d34b0f` |
+| INC-12 implementation | Commit `a7e6130` |
+| Report/docs | This commit |
+| Pull request | **#30** — https://github.com/gkamga/rent-lease-reminders/pull/30 → `main` |
 
 ## 3. Changed-file inventory
 
