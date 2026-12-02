@@ -447,7 +447,7 @@ test('one channel throwing never suppresses the other scheduled channel', () => 
 
 test('scheduled LIVE SMS dispatch covers upcoming, overdue and renewal dates', () => {
   const cases = [
-    ['2026-11-20', 'LEASE_RENEWAL'],
+    ['2026-10-20', 'LEASE_RENEWAL'],
     ['2026-11-25', 'UPCOMING_RENT'],
     ['2026-12-06', 'OVERDUE_RENT'],
   ];

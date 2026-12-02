@@ -62,14 +62,14 @@
     {
       "test_id": "AT-09",
       "name": "Renewal clamp and suppression",
-      "base_run_date": "2026-11-20",
+      "base_run_date": "2026-10-20",
       "mutation": "Use T-001 end Jan 20; T-005 end Jan 31; T-006 renewed; T-009 Aug 31; T-010 Jun 30.",
-      "assertion": "Correct renewal dates Nov 20, Nov 30, Jun 30, Apr 30; renewed lease excluded"
+      "assertion": "Correct renewal dates Oct 20, Oct 31, May 31, Mar 30; renewed lease excluded"
     },
     {
       "test_id": "AT-10",
       "name": "Double trigger and unknown outcome",
-      "base_run_date": "2026-11-20",
+      "base_run_date": "2026-10-20",
       "mutation": "Try duplicate already-accepted T-007 renewal SMS and old T-004 unknown result.",
       "assertion": "No duplicate SMS; UNKNOWN_REVIEW does not auto-retry"
     },

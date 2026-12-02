@@ -38,7 +38,7 @@
   },
   "workflow_run_examples": [
     {
-      "run_date": "2026-11-20",
+      "run_date": "2026-10-20",
       "notice_type": "LEASE_RENEWAL",
       "eligible_tenants": 3,
       "email_sendable": 3,

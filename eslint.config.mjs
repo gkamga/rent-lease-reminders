@@ -331,8 +331,9 @@ export default [
         listHolds_: 'readonly',
         buildHolds_: 'readonly',
         // INC-05 dashboard
-        DASHBOARD_EXPIRING_NEAR_DAYS_: 'readonly',
-        DASHBOARD_EXPIRING_FAR_DAYS_: 'readonly',
+        DASHBOARD_EXPIRING_MONTHS_: 'readonly',
+        dashboardExpiringWindowUpper_: 'readonly',
+        isLeaseInDashboardExpirationWindow_: 'readonly',
         DASHBOARD_PAYMENT_HISTORY_LIMIT_: 'readonly',
         DASHBOARD_SEVERITY_RANK_: 'readonly',
         daysBetweenDateOnly_: 'readonly',
@@ -777,7 +778,6 @@ export default [
         listOutstandingRent_: 'readonly',
         saveOutstandingRent_: 'readonly',
         // Simplified MVP 1.1: landlord-facing dashboard metrics
-        countExpiringLeasesWithinMonths_: 'readonly',
         countVacantUnits_: 'readonly',
         rentPeriodDisplayLabel_: 'readonly',
         buildPrimaryMetrics_: 'readonly',

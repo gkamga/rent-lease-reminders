@@ -8,8 +8,7 @@
  * values, so a Sheets Date in a stored cell can never break the RPC.
  */
 
-var DASHBOARD_EXPIRING_NEAR_DAYS_ = 60;
-var DASHBOARD_EXPIRING_FAR_DAYS_ = 90;
+var DASHBOARD_EXPIRING_MONTHS_ = 3;
 var DASHBOARD_PAYMENT_HISTORY_LIMIT_ = 100;
 var DASHBOARD_MONTH_LABELS_ = [
   'January', 'February', 'March', 'April', 'May', 'June',
@@ -295,23 +294,62 @@ function splitFeeCandidates_(candidates) {
   return result;
 }
 
-/** Active leases whose end date falls in the next 60 or 90 property-local days. */
+/**
+ * Inclusive upper bound of the dashboard's upcoming lease-expiration window:
+ * the reference date plus three calendar months, clamped to the target month's
+ * last day. The dashboard reports a prospective window from the current
+ * business date; it is not the scheduler's per-lease reminder-date predicate.
+ */
+function dashboardExpiringWindowUpper_(today) {
+  if (!isValidDateOnly_(today)) {return null;}
+  return addMonthsToDateOnly_(today, DASHBOARD_EXPIRING_MONTHS_);
+}
+
+/**
+ * True when a lease belongs to the dashboard's upcoming expiration population.
+ *
+ * The primary metric and the Needs attention list both call this predicate
+ * with the same reference date, so they report one count for one population.
+ * Included: an ACTIVE lease with a valid future end date on or before the
+ * three-calendar-month upper bound, whose renewal is not already closed and
+ * which is not superseded. The closed set (RENEWED, SIGNED, DECLINED,
+ * TERMINATED) matches the lease-renewal notification eligibility semantics, so
+ * a terminated, declined, renewed, signed, superseded or expired lease is never
+ * reported as upcoming.
+ */
+function isLeaseInDashboardExpirationWindow_(lease, today, upper) {
+  if (!lease || lease.status !== 'ACTIVE') {return false;}
+  if (!isValidDateOnly_(today) || !upper) {return false;}
+  var endDate = normalizeDateOnlyValue_(lease.end_date);
+  if (!endDate || compareDateOnly_(endDate, today) <= 0) {return false;}
+  if (compareDateOnly_(endDate, upper) > 0) {return false;}
+  var renewalStatus = String(lease.renewal_status || '').trim().toUpperCase();
+  if (renewalStatus === 'RENEWED' || renewalStatus === 'SIGNED' ||
+      renewalStatus === 'DECLINED' || renewalStatus === 'TERMINATED') {
+    return false;
+  }
+  return String(lease.superseded_by_lease_id || '').trim() === '';
+}
+
+/**
+ * Eligible leases in the dashboard's three-calendar-month expiration window.
+ * Every returned row needs a renewal decision, so the Needs attention count is
+ * exactly the metric count. The window is measured from `today` (the current
+ * business date), never from a selected historical rent-reporting period.
+ */
 function buildDashboardExpiringLeases_(leases, tenants, today) {
   var tenantMap = ledgerIndex_(tenants || [], 'tenant_id');
   var rows = [];
-  var within60 = 0;
-  var within90 = 0;
+  var upper = dashboardExpiringWindowUpper_(today);
+  if (upper === null) {return {within_window_count: 0, leases: []};}
 
   for (var i = 0; i < (leases || []).length; i++) {
     var lease = leases[i];
-    if (lease.status !== 'ACTIVE') {continue;}
+    if (!isLeaseInDashboardExpirationWindow_(lease, today, upper)) {continue;}
+
     var endDate = normalizeDateOnlyValue_(lease.end_date);
     var days = daysBetweenDateOnly_(today, endDate);
-    if (days === null || days < 0 || days > DASHBOARD_EXPIRING_FAR_DAYS_) {continue;}
-
     var tenant = tenantMap[lease.tenant_id] || {};
-    var renewalStatus = String(lease.renewal_status || '').trim().toUpperCase();
-    var superseded = String(lease.superseded_by_lease_id || '').trim();
     rows.push({
       lease_id: lease.lease_id,
       tenant_id: lease.tenant_id,
@@ -320,15 +358,11 @@ function buildDashboardExpiringLeases_(leases, tenants, today) {
       unit: jsonSafeValue_(tenant.unit || ''),
       end_date: endDate,
       days_remaining: days,
-      within_60_days: days <= DASHBOARD_EXPIRING_NEAR_DAYS_,
       renewal_status: lease.renewal_status || '',
-      superseded_by_lease_id: superseded,
-      renewal_action_needed: days <= DASHBOARD_EXPIRING_NEAR_DAYS_ &&
-        renewalStatus !== 'RENEWED' && renewalStatus !== 'SIGNED' && !superseded,
+      superseded_by_lease_id: String(lease.superseded_by_lease_id || '').trim(),
+      renewal_action_needed: true,
       rent_cents: parseInt(lease.rent_cents, 10) || 0,
     });
-    if (days <= DASHBOARD_EXPIRING_NEAR_DAYS_) {within60++;}
-    within90++;
   }
 
   rows.sort(function (a, b) {
@@ -340,36 +374,9 @@ function buildDashboardExpiringLeases_(leases, tenants, today) {
   });
 
   return {
-    within_60_count: within60,
-    within_90_count: within90,
+    within_window_count: rows.length,
     leases: rows,
   };
-}
-
-/**
- * Active, unrenewed leases ending within the next N calendar months.
- * Simplified MVP 1.1 metric: "leases expiring within two calendar months".
- * A declined renewal is still unrenewed and counts; a signed, renewed,
- * terminated or superseded lease does not.
- */
-function countExpiringLeasesWithinMonths_(leases, tenants, today, months) {
-  var upper = addMonthsToDateOnly_(today, parseInt(months, 10) || 2);
-  if (!upper) {return 0;}
-  var count = 0;
-  for (var i = 0; i < (leases || []).length; i++) {
-    var lease = leases[i];
-    if (lease.status !== 'ACTIVE') {continue;}
-    var endDate = normalizeDateOnlyValue_(lease.end_date);
-    if (!endDate || endDate <= today || endDate > upper) {continue;}
-    var renewalStatus = String(lease.renewal_status || '').trim().toUpperCase();
-    var superseded = String(lease.superseded_by_lease_id || '').trim();
-    if (renewalStatus === 'RENEWED' || renewalStatus === 'SIGNED' ||
-        renewalStatus === 'TERMINATED' || superseded) {
-      continue;
-    }
-    count++;
-  }
-  return count;
 }
 
 /**
@@ -455,7 +462,8 @@ function countVacantUnits_(tenants, properties) {
  * Landlord-facing dashboard metrics. The outstanding total and the count of
  * tenants with outstanding rent come from the landlord-entered snapshots and
  * exclude late fees (fees are added only when computing an overdue notice).
- * Vacancy and the two-month lease window come from occupancy and lease data.
+ * Vacancy and the three-calendar-month lease window come from occupancy and
+ * lease data.
  * Property and active-tenant counts are simple record counts over data the
  * dashboard already reads; they add no financial calculation or schema.
  *
@@ -493,7 +501,7 @@ function buildPrimaryMetrics_(data, period, today) {
     total_outstanding_rent_cents: rentTotal,
     late_tenants: lateTenants,
     vacant_units: countVacantUnits_(tenants, properties),
-    expiring_leases: countExpiringLeasesWithinMonths_(leases, tenants, today, 2),
+    expiring_leases: buildDashboardExpiringLeases_(leases, tenants, today).within_window_count,
     active_properties: activeProperties,
     active_tenants: activeTenants,
     total_monthly_rent_cents: rentTotals.total_rent_cents,
@@ -635,9 +643,18 @@ function buildOutstandingRentStatus_(data, period, runDate) {
     message = 'No rent balances recorded for ' + periodLabel + ' yet.';
   } else if (needsUpdate) {
     var needsCount = counts.stale + counts.invalid;
-    message = needsCount + ' rent balance' + (needsCount === 1 ? '' : 's') +
-      (needsCount === 1 ? ' needs' : ' need') + ' updating for ' + periodLabel +
-      '. The total above is not confirmed as current.';
+    var readableCount = counts.current + counts.paid + counts.stale;
+    if (readableCount === 0) {
+      // Every recorded entry is unreadable: the recorded total is unknown, not
+      // zero, so it is shown as a dash and never as a confirmed $0.00.
+      message = needsCount + ' rent balance' + (needsCount === 1 ? ' has' : 's have') +
+        ' an unreadable amount for ' + periodLabel +
+        '. The recorded total is unknown until corrected.';
+    } else {
+      message = needsCount + ' rent balance' + (needsCount === 1 ? ' needs' : 's need') +
+        ' updating for ' + periodLabel +
+        '. The known recorded subtotal is not confirmed as current.';
+    }
   }
 
   return {
@@ -821,7 +838,9 @@ function buildDashboardExceptions_(period, data, readiness, unreconciledPayments
     ));
   }
 
-  // 6. Leases expiring within 60 days that still need a renewal decision.
+  // 6. Leases expiring within three calendar months that still need a renewal
+  // decision. The shared window predicate guarantees this count matches the
+  // "Leases expiring within 3 months" metric card for the same reference date.
   for (var x = 0; x < (expiring.leases || []).length; x++) {
     var lease = expiring.leases[x];
     if (!lease.renewal_action_needed) {continue;}
@@ -1277,8 +1296,7 @@ function getDashboard_(period, options) {
       posted_fee_cents: feeSplit.posted_total_cents,
       waived_fee_count: feeSplit.waived_count,
       active_hold_count: (holdsResult.holds || []).length,
-      expiring_lease_count_60: expiring.within_60_count,
-      expiring_lease_count_90: expiring.within_90_count,
+      expiring_lease_count: expiring.within_window_count,
       tenant_count: tenantRows.length,
       active_tenant_count: activeTenantCount,
       tenants_with_balance_count: tenantsWithBalance,

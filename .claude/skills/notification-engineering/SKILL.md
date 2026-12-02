@@ -37,7 +37,7 @@ See `docs/INC-06-REPORT.md`, `docs/INC-07-REPORT.md`, `docs/INC-08-STEP1-REPORT.
 
 - **Upcoming rent:** the last day of the current month minus five calendar days; refers to the **next** rent period. Example: 2026-11-25 → December 2026 rent.
 - **Overdue rent:** the 6th calendar day of the current rent month; refers to the current period and requires effective `READY`.
-- **Lease renewal:** lease end date minus two calendar months, clamping an invalid target day to the target month's last day. Examples: 2027-06-30 → 2027-04-30; 2027-08-31 → 2027-06-30.
+- **Lease renewal:** lease end date minus three calendar months, clamping an invalid target day to the target month's last day. Examples: 2027-06-30 → 2027-03-30; 2027-05-31 → 2027-02-28 (2027-02-29 in a leap year).
 - Scheduling resolves the time zone in code order: `APP_TIME_ZONE` Script Property, then `Settings.timezone`, then the script time zone; no valid zone fails closed. (`docs/CONFIGURATION.md` describes only the Settings fallback.) `src/notifications/Calendar.gs` and `src/services/DateTime.gs` own the date math; do not reimplement month arithmetic in a dispatcher.
 - Test leap years, month ends, DST transitions and the day before/on/after each boundary. The 6th is a date boundary, not a 24-hour timer.
 - A missed run is reported, not silently backdated. Late notices require owner review.

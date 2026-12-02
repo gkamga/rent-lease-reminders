@@ -10,7 +10,7 @@
 var NOTICE_TYPES_ = ['UPCOMING_RENT', 'OVERDUE_RENT', 'LEASE_RENEWAL'];
 var NOTICE_CHANNELS_ = ['EMAIL', 'SMS'];
 var UPCOMING_RENT_LEAD_DAYS_ = 5;
-var RENEWAL_LEAD_MONTHS_ = 2;
+var RENEWAL_LEAD_MONTHS_ = 3;
 var OVERDUE_RENT_DAY_ = 6;
 var NOTIFICATION_SCHEDULE_HORIZON_DAYS_ = 366;
 
@@ -35,7 +35,7 @@ function addDaysToDateOnly_(dateOnly, days) {
 
 /**
  * Add calendar months to a date-only value, clamping an impossible target day
- * (for example 31 January minus two months) to the target month's last day.
+ * (for example 31 January minus three months) to the target month's last day.
  */
 function addMonthsToDateOnly_(dateOnly, delta) {
   var ms = parseDateOnlyToUtcMs_(dateOnly);
@@ -70,7 +70,7 @@ function upcomingRentDateForMonth_(period) {
   return addDaysToDateOnly_(period + '-' + pad2_(lastDay), -UPCOMING_RENT_LEAD_DAYS_);
 }
 
-/** Date of the lease-renewal reminder: the end date minus two calendar months. */
+/** Date of the lease-renewal reminder: the end date minus three calendar months. */
 function renewalReminderDate_(leaseEndDate) {
   if (!isValidDateOnly_(leaseEndDate)) {return null;}
   return addMonthsToDateOnly_(leaseEndDate, -RENEWAL_LEAD_MONTHS_);

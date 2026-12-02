@@ -1,6 +1,6 @@
 # INC-10 Report — Simplified Late Fee Amount and Tenant/Total Rent (FR-02, FR-03)
 
-**Status:** **MERGED to `main` as merge commit `2dda6f4` (PR #28) on 2026-12-01.** Implemented, locally validated, protected fixtures updated under the owner's 2026-12-01 authorization, with the 2026-12-01 final-acceptance corrections applied (§18). Focused independent financial-integrity review and verification: **PASS**, no remaining blocker/major findings. **DEV manual acceptance is PENDING. Not deployed to DEV or PROD; no live delivery.** INC-09 is ACCEPTED; INC-10 is AUTHORIZED (owner authorization 2026-11-30; protected-fixture decisions approved 2026-12-01; final-acceptance directive 2026-12-01).
+**Status:** **ACCEPTED by the owner on 2026-12-01.** Merged to `main` as merge commit `2dda6f4` (PR #28). Implemented, locally validated, protected fixtures updated under the owner's 2026-12-01 authorization, with the 2026-12-01 final-acceptance corrections applied (§18). Focused independent financial-integrity review and verification: **PASS**, no remaining blocker/major findings. **Owner acceptance is complete: all nine manual acceptance checks passed (§23). Accepted engineering baseline: 810 Node + 15 Python = 825 passing tests. INC-11 is AUTHORIZED.** Not deployed to DEV or PROD; no live delivery.
 
 **Branch:** `inc-10-financial-calculations` (base `main` @ `9813d81`).
 
@@ -330,4 +330,30 @@ Do **not** assume the previous application version can safely write to the migra
 - **Oracles on merged `main`:** 300/300 fixture channel decisions, 3/3 aggregate run rows, 194/194 financial balances.
 - **Post-merge GitHub CI:** Foundation validation run `46591220351` passed on `main` at `2dda6f4`.
 - **Scope:** the merge adds the INC-10 implementation (`95173dd`), the completion change (`a6eefc5`), the final-acceptance correction (`914596a`) and the INC-09 authorization docs (`5b58db0`). Protected fixtures changed only in the authorized INC-10 artifacts; the correction commit changed none.
-- **DEV manual acceptance remains PENDING. Nothing was deployed, no trigger installed, no Script Property changed, and no email/SMS sent.**
+- **DEV manual acceptance was PENDING at merge. Nothing was deployed, no trigger installed, no Script Property changed, and no email/SMS sent.**
+
+## 23. Owner acceptance (2026-12-01)
+
+**INC-10 is formally ACCEPTED by the owner on December 1, 2026.** All nine manual acceptance checks passed:
+
+1. Schema migration and historical record preservation.
+2. Tenant Rent and Total Rent entry through the existing tenant management workflow.
+3. Financial input validation.
+4. Simplified fixed Late Fee Amount and removal of landlord-facing fee-policy management.
+5. Upcoming rent reminder calculations.
+6. Late-payment notification calculations and subsidized tenant safeguards.
+7. Dashboard metrics and outstanding balance warning placement.
+8. AuditLog capture and independent Last Updated behavior.
+9. Delivery safety, including disabled email/SMS, absent triggers and disabled automatic fee posting.
+
+| Item | Value |
+|---|---|
+| INC-10 status | **ACCEPTED** |
+| Owner acceptance date | 2026-12-01 |
+| Manual acceptance checks passed | 9 of 9 |
+| PR | #28 |
+| Merge commit | `2dda6f4` |
+| Accepted engineering baseline | 810 Node + 15 Python = 825 passing tests |
+| INC-11 status | **AUTHORIZED** |
+
+The outstanding dashboard refinements assigned to INC-11 (three-calendar-month lease-expiration reporting, metric terminology, outstanding-rent zero-state reporting and balanced layout) do not block INC-10 acceptance. The approved deferred limitations recorded in §13 and §18.6 remain non-blocking. INC-11 is authorized; INC-12 and INC-13 remain unauthorized.

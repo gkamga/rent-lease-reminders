@@ -38,11 +38,11 @@
 
 | Simulated run date | Workflow | Tenant recipients with ≥1 eligible channel | Eligible email sends | Eligible SMS sends | Total unique sends |
 |---|---|---:|---:|---:|---:|
-| **2026-11-20** | Lease renewal (lease ends January 20, 2027) | 3 | 3 | 2 | 5 |
+| **2026-10-20** | Lease renewal (lease ends January 20, 2027) | 3 | 3 | 2 | 5 |
 | **2026-11-25** | Upcoming rent for December 2026 | 47 | 43 | 42 | 85 |
 | **2026-12-06** | Confirmed outstanding-rent overdue (snapshot + authorized fee) | 32 | 28 | 29 | 57 |
 
-These are **test oracle counts**, not promises of actual delivery. Duplicate/suppressed channels are intentionally excluded. Provider status samples in `SendLog.csv` are synthetic.
+These are **test oracle counts**, not promises of actual delivery. Duplicate/suppressed channels are intentionally excluded. Provider status samples in `SendLog.csv` are synthetic. This table describes the applied INC-11 three-calendar-month baseline: a lease ending January 20, 2027 reminds on October 20, 2026 (`end_date - 3 calendar months`).
 
 ## Important data cases
 
@@ -71,8 +71,8 @@ The seed includes a **signed replacement lease** for `T-006` (`L-051`) to exerci
 - Prior balance is calculated from earlier periods and shown **separately** from current rent in tenant statements. Do not use the aggregate `total_due_cents` as if it represented only current-month rent.
 - The December overdue amount comes from each tenant's latest `OutstandingRent` row (`amount_cents`, excluding late fees) plus the lease's authorized fee, computed at preview time and never posted. A missing or out-of-period (stale) row produces no overdue notice, never a guessed balance.
 - Reconciliation for `2026-12` is intentionally marked `READY` at 08:00 on **December 6, 2026**, after the test charges/payments/fees, to permit deterministic 09:00 overdue-preview testing. Readiness remains a ledger/audit state; under Simplified MVP 1.1 an ordinary overdue notice is driven by the confirmed snapshot rather than the reconciliation gate.
-- The initial reminder runs on the **last day of the month minus 5 calendar days**. The overdue preview runs on the **6th**. Renewal runs **2 calendar months before lease end**, clamping end-of-month dates.
-- Note: Lease-end dates can produce renewal notices in months with fewer days. Do not implement this as `end_date - 60 days`.
+- The initial reminder runs on the **last day of the month minus 5 calendar days**. The overdue preview runs on the **6th**. Renewal runs **3 calendar months before lease end**, clamping end-of-month dates.
+- Note: Lease-end dates can produce renewal notices in months with fewer days. Do not implement this as `end_date - 60 days` or `end_date - 90 days`.
 - A `SendLog` row with `ACCEPTED`, `DELIVERED`, `UNKNOWN_REVIEW`, `SUBMITTING`, or `RESERVED` blocks unattended resubmission for its exact event key. `FAILED` requires operator-controlled retry; no automatic blind retry.
 - All late-fee rules are **illustrative contractual placeholders and not statements of Georgia legal limits**. Production use requires landlord approval, lease verification, and legal compliance review.
 

@@ -599,19 +599,37 @@ test('the November 2026 synthetic HLD-001 state is REVIEW REQUIRED', () => {
   assert.equal(shared.writes, 0);
 });
 
-test('expiring leases use the 60/90-day windows and the latest run is selected', () => {
+test('expiring leases use the shared three-calendar-month population', () => {
   const {context} = setupMinimal(controlledWorkbook());
   const dashboard = context.getDashboard_('2026-12', {today: TODAY});
 
-  assert.equal(dashboard.kpis.expiring_lease_count_60, 1);
-  assert.equal(dashboard.kpis.expiring_lease_count_90, 2);
+  assert.equal(dashboard.kpis.expiring_lease_count, 2);
+  assert.equal(dashboard.expiring_leases.within_window_count, 2);
+  assert.equal(dashboard.primaryMetrics.expiring_leases, 2);
+
+  // The metric card and the Needs attention list must report the same count.
+  const leaseExceptions = dashboard.exceptions.filter(item => item.type === 'LEASE_EXPIRING');
+  assert.equal(leaseExceptions.length, dashboard.primaryMetrics.expiring_leases,
+    'the expiring-lease card and Needs attention must agree');
+
   assert.equal(dashboard.expiring_leases.leases[0].lease_id, 'L-002');
   assert.equal(dashboard.expiring_leases.leases[0].days_remaining, 28);
   assert.equal(dashboard.expiring_leases.leases[0].renewal_action_needed, true);
+  // L-003 is renewed and is never reported as upcoming.
+  assert.equal(dashboard.expiring_leases.leases.some(lease => lease.lease_id === 'L-003'), false);
 
   assert.equal(dashboard.latest_run.run_id, 'RUN-002');
   assert.equal(dashboard.latest_run.status, 'COMPLETED_TEST');
   assert.equal(dashboard.latest_run.scheduler_configured, false);
+});
+
+test('the expiration window follows the current business date, not the selected period', () => {
+  const {context} = setupMinimal(controlledWorkbook());
+  const december = context.getDashboard_('2026-12', {today: TODAY});
+  const november = context.getDashboard_('2026-11', {today: TODAY});
+  assert.equal(november.primaryMetrics.expiring_leases,
+    december.primaryMetrics.expiring_leases,
+    'changing the rent-reporting month must not shift the upcoming lease window');
 });
 
 test('period selection scopes totals, payments and tenant status', () => {
@@ -796,7 +814,8 @@ test('the full synthetic fixture round-trips and keeps a 50+ tenant dashboard', 
     'sum of confirmed rent, excluding late fees');
   assert.equal(dashboard.primaryMetrics.late_tenants, 32);
   assert.equal(dashboard.primaryMetrics.vacant_units, 0);
-  assert.equal(dashboard.primaryMetrics.expiring_leases, 5);
+  assert.equal(dashboard.primaryMetrics.expiring_leases, 6,
+    'three-calendar-month window excludes the declined L-004 and adds L-005/L-011');
   assert.equal(dashboard.primaryMetrics.active_properties, 12,
     'every property record is active in the fixture (none deactivated)');
   assert.equal(dashboard.primaryMetrics.active_tenants, 47,
@@ -857,10 +876,29 @@ test('the balance freshness message is plain language and names the month', () =
   assert.equal(
     status.message,
     '2 rent balances need updating for December 2026. ' +
-      'The total above is not confirmed as current.'
+      'The known recorded subtotal is not confirmed as current.'
   );
   assert.equal(status.message.includes('stale'), false,
     'the landlord-facing message uses no internal status vocabulary');
+
+  // When every recorded entry is unreadable, the recorded total is unknown.
+  const invalidOnly = context.buildOutstandingRentStatus_({
+    Tenants: [tenantRow(), tenantRow({tenant_id: 'T-002'})],
+    OutstandingRent: [
+      {
+        outstanding_id: 'OST-00001', tenant_id: 'T-001', rent_period: '2026-12',
+        amount_cents: 'not-a-number', as_of_date: '2026-12-01',
+        updated_at: '2026-12-01T10:00:00-05:00',
+      },
+    ],
+  }, '2026-12', runDate);
+  assert.equal(invalidOnly.status, 'NEEDS_UPDATE');
+  assert.equal(invalidOnly.invalid_count, 1);
+  assert.equal(
+    invalidOnly.message,
+    '1 rent balance has an unreadable amount for December 2026. ' +
+      'The recorded total is unknown until corrected.'
+  );
 
   const none = context.buildOutstandingRentStatus_({
     Tenants: [tenantRow()], OutstandingRent: [],

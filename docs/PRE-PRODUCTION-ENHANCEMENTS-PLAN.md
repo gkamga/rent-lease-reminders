@@ -2,9 +2,11 @@
 
 **Document type:** Read-only assessment + implementation plan (no code changes).
 **Supersedes:** conflicting product/backlog requirements in `docs/01-PRD.md` (Simplified MVP 1.2), `docs/02-ARCHITECTURE.md` and `docs/03-IMPLEMENTATION-PLAN.md` where they contradict this specification. Preserves all financial-integrity, notification-safety, consent, delivery-gate and production-readiness requirements.
-**Status:** Owner-reviewed on 2026-11-28. D1–D5 are resolved (recorded in §12). D3 was **revised on 2026-11-28** to a single mandatory nonnegative Late Fee Amount, superseding the prior tri-state model. D5 was **approved on 2026-11-29** as a simple tenant-level pause with an optional resume date and reason, applying to both email and SMS. D4 (renewal fixture change) still requires independent review and separate authorization during INC-11. **INC-09 (FR-01, FR-04, FR-08) is implemented, merged (PR #27, merge `187775f`) and formally ACCEPTED** (owner acceptance 2026-11-30; all seven manual-acceptance checks passed; 762 Node + 15 Python = 777 passing tests). **INC-10 (FR-02, FR-03) is AUTHORIZED** for implementation (owner authorization 2026-11-30). INC-11/12/13 remain unauthorized. No live delivery, provider call or trigger installation is authorized by this document.
+**Status:** Owner-reviewed on 2026-11-28. D1–D5 are resolved (recorded in §12). D3 was **revised on 2026-11-28** to a single mandatory nonnegative Late Fee Amount, superseding the prior tri-state model. D5 was **approved on 2026-11-29** as a simple tenant-level pause with an optional resume date and reason, applying to both email and SMS. D4 (renewal fixture change) still requires independent review and separate authorization during INC-11. **INC-09 (FR-01, FR-04, FR-08) is implemented, merged (PR #27, merge `187775f`) and formally ACCEPTED** (owner acceptance 2026-11-30; all seven manual-acceptance checks passed; 762 Node + 15 Python = 777 passing tests). **INC-10 (FR-02, FR-03) is implemented, merged (PR #28, merge `2dda6f4`) and formally ACCEPTED** (owner acceptance 2026-12-01; all nine manual-acceptance checks passed; 810 Node + 15 Python = 825 passing tests). **INC-11 (FR-06) is AUTHORIZED** for implementation (owner authorization 2026-12-01) and is **implemented on the INC-11 feature branch**; the protected-fixture baseline regeneration still awaits the separate D4 owner approval. INC-12/13 remain unauthorized. No live delivery, provider call or trigger installation is authorized by this document.
 
 > **Additional INC-10 clarifications (2026-11-29).** Following the owner's manual review of the corrected INC-09 dashboard, a bounded set of INC-10 clarifications was incorporated into §11 (and §12 D3): dashboard organization (balance-confirmation warning into Needs attention, balanced metric grid, metric consistency for inactive properties, Total/Tenant Rent metrics), Late Fee Amount field placement and Settings removal, Ledger audit-coverage preservation, and scope discipline. These clarifications supplement the approved INC-10 requirements. INC-10 implementation is now authorized (owner authorization 2026-11-30); protected-fixture baseline changes remain subject to separate owner authorization (§12, D4-style review).
+
+> **Additional INC-11 clarifications (2026-12-01).** Following the owner's manual review of the INC-10 DEV dashboard, a bounded set of INC-11 clarifications was incorporated into §2 (INC-11): (1) use **three calendar months** as the single lease-expiration window across scheduling, eligibility, previews, templates, dashboard metric, Needs attention and filters, replacing both the two-calendar-month and 60-day dashboard calculations without a fixed 90-day substitute; (2) rename the three financial dashboard cards to **Expected Monthly Rent**, **Expected Tenant Rent** and **Recorded Outstanding Rent**, with explicit non-collection caveats; (3) report zero, explicit-zero, partial-coverage and stale/invalid outstanding-rent records accurately and without mandatory zero-balance entry or a new payment-tracking system; and (4) use a balanced eight-card responsive layout, correct the grammar of the Tenant Rent warning, and keep actionable warnings consolidated under Needs attention. These clarifications supplement the existing INC-11 requirements. INC-10 was formally accepted on 2026-12-01 and INC-11 implementation is now **AUTHORIZED** (owner authorization 2026-12-01). The protected-fixture baseline change still requires independent derivation and separate owner authorization (D4); no delivery, deployment, provider call or fixture change is otherwise authorized.
 
 ---
 
@@ -496,12 +498,75 @@ Implementation scope:
 - Do not introduce unnecessary configuration options, infrastructure, duplicate data models, payment-tracking requirements or accounting complexity.
 
 ### INC-11 — Lease expiration timing (FR-06)
-- Change lease-expiration notifications to **three calendar months** before expiration.
-- Dashboard metrics **and** attention items use the same three-calendar-month calculation (no mixed 60/90-day or two-month windows).
+
+**Accepted requirements (as clarified 2026-12-01)**
+
+- Change lease-expiration notifications to **three calendar months** before expiration. Use calendar-month arithmetic (`addMonthsToDateOnly_`, `src/notifications/Calendar.gs:36-63`, with month-end clamping), never a fixed 90-day or 60-day interval.
+- Apply the same three-calendar-month rule consistently to:
+  - renewal reminder scheduling — `RENEWAL_LEAD_MONTHS_` (`src/notifications/Calendar.gs:13`) and `renewalReminderDate_` (`src/notifications/Calendar.gs:73-77`);
+  - notification eligibility and preview/retry dates — `determineDueNoticeTypes_` (`src/notifications/Calendar.gs:90-110`), the renewal branch in `src/notifications/Eligibility.gs:871-878`, and the `LEASE_RENEWAL` reference date in `src/notifications/EmailTesting.gs:474-482`;
+  - email and SMS templates and previews wherever a lead time or expiration window is described (the current templates carry no explicit month/day count, but previews must remain consistent);
+  - the dashboard metric — currently `countExpiringLeasesWithinMonths_(..., 2)` (`src/services/Dashboard.gs:496`);
+  - the Needs attention section — currently `buildDashboardExpiringLeases_` with `DASHBOARD_EXPIRING_NEAR_DAYS_ = 60` and `DASHBOARD_EXPIRING_FAR_DAYS_ = 90` (`src/services/Dashboard.gs:11-12, 298-347`) and the `LEASE_EXPIRING` copy "expiring within 60 days" (`src/ui/Index.html:1539-1540`);
+  - relevant lease filters and navigation;
+  - documentation and tests, including the labels pinned in `tests/ui.test.mjs` (`tests/ui.test.mjs:676, 1008`).
+- **One population, one count.** The dashboard metric and the Needs attention section must share one eligibility predicate and the same reference date, so they report consistent counts for the same lease population. The current code diverges:
+  - the metric excludes `RENEWED`, `SIGNED`, `TERMINATED` and superseded leases but counts `DECLINED`;
+  - `renewal_action_needed` excludes `RENEWED`, `SIGNED` and superseded but counts `DECLINED` and `TERMINATED`;
+  - notification eligibility treats `RENEWED`, `DECLINED`, `TERMINATED`, `SIGNED` and superseded as a closed renewal (`src/notifications/Eligibility.gs:875-878`).
+  INC-11 must adopt a single shared predicate. The narrowest reconciliation consistent with notification eligibility is: lease status `ACTIVE`, valid future end date, end date no later than three calendar months after the reference date, and renewal status not `RENEWED`/`SIGNED`/`DECLINED`/`TERMINATED` and not superseded. The dashboard metric and Needs attention must then be equal for the same reference date; a test must assert that equality directly rather than comparing two separately derived numbers.
+- Preserve the approved calendar-month boundary and month-end handling rules. `addMonthsToDateOnly_` clamps an impossible target day to the target month's last day (for example, 31 May minus three months is 28 February, or 29 February in a leap year). No fixed-day approximation.
 - Transition/recovery for leases already inside the new window; docs/tests.
-- **Regression oracle regeneration** (baseline fixture review gate); preserve the approved **independent fixture review** requirement (D4).
+- **Regression oracle regeneration** (baseline fixture review gate); preserve the approved **independent fixture review** requirement (D4): derive the expected three-month reminder dates independently, cover month-end and leap-year behavior, produce an exact old-vs-new comparison of expected notifications and runs, demonstrate that upcoming-rent and late-payment decisions are unaffected, preserve the original baseline in Git history, and obtain explicit approval before replacing the fixture baseline. Do not regenerate expected results solely from the implementation under test.
 - **Rollback:** single constant revert + fixture re-pin.
 - **Review:** standard owner review; fixture change reviewed separately.
+
+**Additional owner clarifications (approved 2026-12-01)**
+
+*Three-calendar-month consistency — no mixed windows:* replace the current two-calendar-month metric and the 60/90-day Needs attention calculation with the same three-calendar-month rule. Do not retain a 60-day attention item, a two-month card label, or a fixed 90-day substitute. The metric card label, attention text, filters and documentation all describe the same three-calendar-month window.
+
+*Dashboard financial metric terminology (calculations preserved):*
+
+- Rename the cards and all matching labels/docs:
+  - **Total Monthly Rent → Expected Monthly Rent** — the full contractual monthly rent (Total Rent, `rent_cents`) for applicable leases in the selected reporting period.
+  - **Monthly Tenant Rent → Expected Tenant Rent** — the combined monthly tenant contributions (`tenant_rent_cents`) for applicable leases.
+  - **Total Outstanding Rent → Recorded Outstanding Rent** — the landlord-recorded unpaid rent for the selected reporting period, excluding late fees.
+- These metrics do **not** necessarily represent rent due specifically on the first day of the month, confirmed rent collections, or total historical receivables. Preserve that distinction in labels, attention copy and documentation without adding technical captions to the cards.
+- Preserve the existing financial calculations (`sumApplicableLeaseRent_` and `buildPrimaryMetrics_`, `src/services/Dashboard.gs:465-593`) unless a genuine defect is verified. Do not change the approved INC-10 formulas.
+- Current labels to replace: `Total monthly rent`, `Monthly tenant rent` and `Total outstanding rent` (`src/ui/Index.html:1628-1636`); update the tests that pin them (`tests/ui.test.mjs:669-671, 737-741, 1941`) and the matching README/PRD/architecture wording when INC-11 is implemented.
+
+*Zero, explicit-zero, partial and stale outstanding-rent reporting (verified against current code):*
+
+- Current behavior for a period such as December 2026:
+  - `latestOutstandingRentByTenant_` keeps one latest snapshot per tenant for the period (`src/services/OutstandingRent.gs:54-73`).
+  - `buildPrimaryMetrics_` iterates the tenant list; a missing snapshot is skipped, an unparseable amount is skipped, and only a parseable positive amount increments the recorded total and the late-tenant count (`src/services/Dashboard.gs:465-505`). A positive but stale snapshot still contributes to the displayed total; an invalid amount does not.
+  - `buildOutstandingRentStatus_` distinguishes `NO_BALANCES` (no tenant-linked snapshot recorded), `NEEDS_UPDATE` (stale or invalid positive entries) and `CURRENT` (`src/services/Dashboard.gs:605-650`).
+  - The UI shows "—" for both recorded-outstanding cards when the status is `NO_BALANCES`; otherwise it shows the computed total and count (`src/ui/Index.html:1617-1639, 1661-1669`).
+- Therefore a displayed **$0.00 / 0** requires at least one tenant-linked snapshot for the period and no positive parseable tenant-linked amount — typically explicit zero records (paid in full), possibly alongside invalid entries; tenants with no entry are simply not counted or warned. It does **not** prove that every tenant paid, and it is distinct from the `NO_BALANCES` "—" state. A positive but stale snapshot raises the total and triggers the update warning.
+- INC-11 must use accurate labels and concise, actionable warnings so that:
+  - no recorded balances, explicit zero balances, positive recorded balances, partial coverage and stale/invalid balances are not conflated;
+  - a missing record is never presented as confirmation that a tenant paid;
+  - partial coverage is not presented as a complete portfolio total;
+  - the landlord is **not** required to create a zero-balance record for every tenant to keep the simple outstanding-rent workflow working;
+  - no new accounting, payment-tracking or reconciliation system is introduced, and existing calculations are preserved unless a genuine defect is verified.
+- Exact warning copy and placement are part of the INC-11 implementation, under Needs attention, and must remain concise and nontechnical.
+
+*Dashboard presentation:*
+
+- Arrange the eight metric cards in a balanced responsive layout: four columns × two rows at suitable desktop widths, with mobile usability preserved. The current `.dashboard-summary` uses `repeat(auto-fit, minmax(13rem, 1fr))` (`src/ui/Index.html:263`), which does not guarantee four columns; replace it with an explicit responsive layout.
+- Keep all actionable warnings under **Needs attention**. Correct "15 leases needs a Tenant Rent amount" to "15 leases are missing Tenant Rent amounts." (with correct singular/plural handling) in `src/ui/Index.html:1671-1678`.
+- Preserve useful navigation actions (for example, the existing Update balances / Review leases buttons) and avoid duplicate warnings or unnecessary technical descriptions.
+
+*Scope restrictions (INC-11):*
+
+- Do not change the approved INC-10 financial formulas.
+- Do not introduce mandatory payment tracking.
+- Do not introduce a Government Rent field.
+- Do not add a Total Rent Received metric without authoritative collection data.
+- Do not reintroduce late-fee policy management.
+- Do not implement the Ledger or Notification Reports prematurely.
+- Do not modify protected fixtures without the approved independent derivation and authorization process (D4).
+- Do not enable delivery or deploy without explicit authorization.
 
 ### INC-12 — Operational visibility (FR-05, FR-07)
 - Dedicated **Ledger** and **Notifications** tabs are mandatory. The Settings "Recent activity" panel is not a substitute for the Ledger.
@@ -627,11 +692,11 @@ D3 (FR-02/INC-10) and D5 (§5.1/INC-13) do not affect INC-09's scope, schema, se
 | Req | Existing implementation | Gap | Proposed change | Primary files | Increment | Status |
 |---|---|---|---|---|---|---|
 | FR-01 | `Properties` schema + `listProperties_` + tenant linkage | No create/edit/deactivate; no unit/active/updated_at; no property duplicate guard; no audit | Add property CRUD, unit/active/updated_at, duplicate guard, Ledger capture | `Schema.gs`, `TenantLease.gs`, `Code.gs`, `Index.html` | INC-09 | **Implemented and ACCEPTED** (INC-09, merged `6829868`, accepted 2026-11-30) |
-| FR-02 | Policy-based fees (`saveFeePolicy_`, `late_fee_policy_id`) | No per-lease fixed amount; zero rejected; policy complexity on lease page | Add mandatory nonnegative `late_fee_cents` (default 0); replace selector with `Late Fee Amount`; `late_fee_cents` authoritative, no legacy-policy fallback | `Schema.gs`, `LateFee.gs`, `OutstandingRent.gs`, `Validation.gs`, `Index.html` | INC-10 | **Implemented** (INC-10; fixture regeneration pending) |
-| FR-03 | Single `rent_cents`; snapshot overdue; upcoming uses full rent | No tenant/total split; no zero-tenant suppression; no Total-Rent−payments path; no subsidized guards | Add `tenant_rent_cents` (retain `rent_cents`=Total); upcoming=tenant rent; late-payment semantics + guards | `Schema.gs`, `Validation.gs`, `Eligibility.gs`, `Templates.gs`, `Import.gs` | INC-10 | **Implemented** (INC-10; fixture regeneration pending) |
+| FR-02 | Policy-based fees (`saveFeePolicy_`, `late_fee_policy_id`) | No per-lease fixed amount; zero rejected; policy complexity on lease page | Add mandatory nonnegative `late_fee_cents` (default 0); replace selector with `Late Fee Amount`; `late_fee_cents` authoritative, no legacy-policy fallback | `Schema.gs`, `LateFee.gs`, `OutstandingRent.gs`, `Validation.gs`, `Index.html` | INC-10 | **Implemented and ACCEPTED** (INC-10, merged `2dda6f4`, accepted 2026-12-01) |
+| FR-03 | Single `rent_cents`; snapshot overdue; upcoming uses full rent | No tenant/total split; no zero-tenant suppression; no Total-Rent−payments path; no subsidized guards | Add `tenant_rent_cents` (retain `rent_cents`=Total); upcoming=tenant rent; late-payment semantics + guards | `Schema.gs`, `Validation.gs`, `Eligibility.gs`, `Templates.gs`, `Import.gs` | INC-10 | **Implemented and ACCEPTED** (INC-10, merged `2dda6f4`, accepted 2026-12-01) |
 | FR-04 | Independent `updated_at` columns | Always bumped (no change detection); not displayed/sortable | Change detection; display + sort | `TenantLease.gs`, `Index.html` | INC-09 | **Implemented and ACCEPTED** (INC-09, merged `6829868`, accepted 2026-11-30) |
 | FR-05 | `AuditLog` + `getAuditLog` | No Ledger tab; missing property/pause ops; no plain-language/filter/export | Ledger tab + `listLedgerEntries_` + capture for new ops | `Schema.gs`, `TenantLease.gs`, `Code.gs`, `Index.html` | INC-12 (+capture in 09/10/11) | INC-09 capture implemented; Ledger UI pending INC-12 |
-| FR-06 | `RENEWAL_LEAD_MONTHS_ = 2` | Wrong lead time; two-month dashboard; oracle pinned to 2mo | Constant→3; dashboard→3mo; oracle regeneration; transition | `Calendar.gs`, `Dashboard.gs`, `Index.html`, `test-data/*` | INC-11 | Open |
+| FR-06 | `RENEWAL_LEAD_MONTHS_ = 2`; 60/90-day attention window; two-month metric label | Wrong lead time; metric and attention populations disagree; oracle pinned to 2mo | Constant→3 and one shared three-calendar-month predicate across scheduling, eligibility, previews, metric, attention and filters; oracle regeneration; transition; dashboard terminology and zero/partial outstanding-rent reporting clarifications | `Calendar.gs`, `Eligibility.gs`, `Dashboard.gs`, `OutstandingRent.gs`, `Index.html`, `test-data/*`, `tests/*` | INC-11 | **Implemented on branch** (2026-12-01); protected-fixture regeneration pending separate owner approval |
 | FR-07 | `SendLog`/`RunLog` + `getRecentReminders` | No reporting tab; no full report/summary/filters/export | `getNotificationReport_` + Notifications tab + CSV | `Dispatcher.gs`, `Code.gs`, `Index.html` | INC-12 | Open |
 | FR-08 | Four tiles + diagnostic exceptions/notes | Named diagnostics present; missing business metrics | Remove/relocate diagnostics; add metrics | `Dashboard.gs`, `Index.html` | INC-09 | **Implemented and ACCEPTED** for INC-09 scope (INC-10/11/12 metrics pending) |
 
@@ -662,7 +727,7 @@ D3 (FR-02/INC-10) and D5 (§5.1/INC-13) do not affect INC-09's scope, schema, se
 **Major findings.**
 
 1. **FR-03 is the highest-risk change** and the only one with a genuine unresolved business rule (the `Total Rent − payments` overdue formula vs the preserved snapshot workflow — §12 D1).
-2. **FR-06 is a small code change with a heavy test/oracle consequence**: the renewal schedule is a single constant, but changing it shifts the pinned 300/300 decision oracle and requires a separately reviewed baseline fixture regeneration.
+2. **FR-06 combines a small timing change with a heavy test/oracle consequence and an expanded dashboard scope**: the renewal schedule is driven by a single constant, but three-calendar-month consistency also touches eligibility, previews, the dashboard metric, Needs attention and filters, and changing it shifts the pinned 300/300 decision oracle and requires a separately reviewed baseline fixture regeneration. The INC-11 clarifications add dashboard terminology, zero/partial outstanding-rent reporting and presentation work; they must not alter the INC-10 formulas.
 3. **FR-05 and FR-07 are mostly UI/API layers** over data that already exists (`AuditLog`, `SendLog`/`RunLog`); the real work is plain-language rendering, filters, and CSV export, plus folding audit capture into every earlier increment.
 4. **FR-02 and FR-04 are narrow and well-scoped**: one new per-lease column + one new rent column + a change-detection guard.
 5. **FR-01** reuses the existing `Properties` schema and `listProperties_`; only the write path and unit/active/updated_at fields are missing.
@@ -676,4 +741,4 @@ D3 (FR-02/INC-10) and D5 (§5.1/INC-13) do not affect INC-09's scope, schema, se
 
 **Decisions requiring owner approval.** D1 (late-payment formula scope — resolved), D2 (rent lives on lease — resolved), D3 (simplified Late Fee Amount — resolved, revised 2026-11-28), D4 (fixture/oracle regeneration — resolved in principle, separate review at INC-11), D5 (tenant-level pause — resolved 2026-11-29).
 
-**Recommended next action.** D1, D2, D3, D4 and D5 are resolved. **INC-09 (FR-01, FR-04, FR-08) is accepted** (owner acceptance 2026-11-30). **INC-10 (FR-02, FR-03) is authorized** and is the next implementation increment. INC-11 (FR-06), INC-12 (FR-05/07) and INC-13 (§5.1–5.8) remain unauthorized until separately approved. No live delivery, deployment, trigger installation, scope addition or fee auto-posting is authorized.
+**Recommended next action.** D1, D2, D3, D4 and D5 are resolved. **INC-09 (FR-01, FR-04, FR-08) is ACCEPTED** (owner acceptance 2026-11-30). **INC-10 (FR-02, FR-03) is ACCEPTED** (owner acceptance 2026-12-01; merged PR #28, merge `2dda6f4`; 810 Node + 15 Python = 825 tests). **INC-11 (FR-06) is AUTHORIZED** and is the next implementation increment; its protected-fixture baseline change requires separate owner authorization (D4). INC-12 (FR-05/07) and INC-13 (§5.1–5.8) remain unauthorized until separately approved. No live delivery, deployment, trigger installation, scope addition or fee auto-posting is authorized.

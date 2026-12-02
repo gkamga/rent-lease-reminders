@@ -260,7 +260,15 @@
         font-size: .78rem;
         color: var(--text-muted);
       }
-      .dashboard-summary { grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); }
+      /* Eight business metrics: four columns on desktop, two at medium width
+         and one on narrow phones. Explicit tracks prevent a five/three split. */
+      .dashboard-summary { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+      @media (max-width: 60rem) {
+        .dashboard-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      }
+      @media (max-width: 34rem) {
+        .dashboard-summary { grid-template-columns: minmax(0, 1fr); }
+      }
       .summary-tile.credit .summary-value { color: var(--success); }
       .summary-tile.pending .summary-value { color: var(--warning); }
       .summary-tile.alert .summary-value { color: var(--danger); }
@@ -501,7 +509,7 @@
           </div>
           <div class="segmented" role="tablist" aria-label="Tenants, leases or properties">
             <button type="button" class="segmented-btn active" id="props-tab-tenants" role="tab" aria-selected="true" onclick="showPropertiesView('tenants')">Tenants</button>
-            <button type="button" class="segmented-btn" id="props-tab-leases" role="tab" aria-selected="false" onclick="showPropertiesView('leases')">Leases</button>
+            <button type="button" class="segmented-btn" id="props-tab-leases" role="tab" aria-selected="false" onclick="openLeasesTab()">Leases</button>
             <button type="button" class="segmented-btn" id="props-tab-properties" role="tab" aria-selected="false" onclick="showPropertiesView('properties')">Properties</button>
           </div>
         </div>
@@ -567,16 +575,17 @@
               <button class="btn btn-primary" onclick="openLeaseForm()">+ Add Lease</button>
             </div>
             <div class="search-bar">
-              <select id="lease-status-filter" onchange="loadLeases()">
+              <select id="lease-status-filter" onchange="onLeaseFilterChange()">
                 <option value="">All statuses</option>
                 <option value="ACTIVE">Active</option>
                 <option value="FUTURE">Future</option>
                 <option value="EXPIRED">Expired</option>
               </select>
-              <select id="lease-tenant-filter" onchange="loadLeases()">
+              <select id="lease-tenant-filter" onchange="onLeaseFilterChange()">
                 <option value="">All tenants</option>
               </select>
             </div>
+            <div id="lease-expiring-note" class="scope-note" style="display:none"></div>
             <div id="lease-loading" class="loading">Loading leases…</div>
             <div id="lease-empty" class="empty-state" style="display:none">No leases found.</div>
             <div id="lease-error" class="error-state" style="display:none"></div>
@@ -728,7 +737,7 @@
             </button>
             <button type="button" class="reminder-card" id="nt-card-renewal" data-type="LEASE_RENEWAL" onclick="previewReminder('LEASE_RENEWAL')">
               <span class="reminder-card-name">Lease Renewal</span>
-              <span class="reminder-card-schedule">2 calendar months before expiration</span>
+              <span class="reminder-card-schedule">3 calendar months before expiration</span>
               <span class="reminder-card-status" id="nt-card-status-renewal">Checking schedule…</span>
               <span class="reminder-card-action">Preview Reminder</span>
             </button>
@@ -1359,6 +1368,9 @@
         editingPropertyId: null,
         tenantUpdatedSort: 'none',
         leaseUpdatedSort: 'none',
+        // When the dashboard's expiration item is opened, restrict the lease
+        // list to the ids the shared server predicate already selected.
+        leaseExpiringFilter: null,
         leaseSuccessorLoaded: false,
         // INC-05 dashboard state. The server response is authoritative; the
         // client only filters and formats it.
@@ -1537,11 +1549,13 @@
       function dashboardAttentionText(key, count, fallback) {
         var plural = count === 1 ? '' : 's';
         if (key === 'LEASE_EXPIRING') {
-          return count + ' lease' + plural + ' expiring within 60 days.';
+          return count + ' lease' + plural + ' expiring within 3 months.';
+        }
+        if (count === 1) {
+          return '1 item needs review' + (fallback ? ': ' + fallback : '.');
         }
         if (count > 1) {
-          return count + ' item' + plural + ' need review' +
-            (fallback ? ': ' + fallback : '.');
+          return count + ' items need review' + (fallback ? ': ' + fallback : '.');
         }
         return fallback || 'Some records need review.';
       }
@@ -1616,6 +1630,13 @@
         var rentAmbiguous = parseInt(m.ambiguous_lease_count, 10) || 0;
         var status = data.outstanding_rent_status || {};
         var noBalances = status.status === 'NO_BALANCES';
+        // An unrecorded period and an all-unreadable period are both "unknown":
+        // neither may be presented as a confirmed $0.00.
+        var recordedCount = parseInt(status.recorded_count, 10) || 0;
+        var readableCount = (parseInt(status.current_count, 10) || 0) +
+          (parseInt(status.paid_count, 10) || 0) + (parseInt(status.stale_count, 10) || 0);
+        var invalidOnly = recordedCount > 0 && readableCount === 0;
+        var unknownOutstanding = noBalances || invalidOnly;
 
         // Cards show a business label and its value only. Freshness or a
         // missing balance is communicated once under Needs attention, never as
@@ -1625,21 +1646,24 @@
         var html = '';
         html += dashboardTile('Active properties', String(properties));
         html += dashboardTile('Active tenants', String(activeTenants));
-        html += dashboardTile('Total monthly rent',
+        html += dashboardTile('Expected monthly rent',
           (rentAmbiguous > 0 || totalRentMissing > 0) ? '—' : formatDashboardMoney(totalMonthlyRent),
           (rentAmbiguous > 0 || totalRentMissing > 0) ? '' : 'good');
-        html += dashboardTile('Monthly tenant rent',
+        html += dashboardTile('Expected tenant rent',
           (tenantRentMissing > 0 || rentAmbiguous > 0) ? '—' : formatDashboardMoney(monthlyTenantRent),
           (tenantRentMissing > 0 || rentAmbiguous > 0) ? '' : 'good');
-        html += dashboardTile('Total outstanding rent',
-          noBalances ? '—' : formatDashboardMoney(total),
-          noBalances ? '' : (total > 0 ? 'alert' : 'good'));
+        // Recorded outstanding rent is a landlord-recorded figure, not a
+        // confirmed collection total. Zero is shown neutrally: a green zero
+        // would wrongly imply that every tenant has paid.
+        html += dashboardTile('Recorded outstanding rent',
+          unknownOutstanding ? '—' : formatDashboardMoney(total),
+          unknownOutstanding ? '' : (total > 0 ? 'alert' : ''));
         html += dashboardTile('Tenants with outstanding rent',
-          noBalances ? '—' : String(late),
-          noBalances ? '' : (late > 0 ? 'alert' : 'good'));
+          unknownOutstanding ? '—' : String(late),
+          unknownOutstanding ? '' : (late > 0 ? 'alert' : ''));
         html += dashboardTile('Vacant units', String(vacant),
           vacant > 0 ? 'pending' : 'good');
-        html += dashboardTile('Leases expiring within 2 months', String(expiring),
+        html += dashboardTile('Leases expiring within 3 months', String(expiring),
           expiring > 0 ? 'pending' : 'good');
 
         // Freshness and incomplete-rent messages are actionable warnings, so
@@ -1671,8 +1695,9 @@
         if (tenantRentMissing > 0) {
           notices.push({
             severity: 'INFO',
-            text: tenantRentMissing + ' lease' + (tenantRentMissing === 1 ? '' : 's') +
-              ' needs a Tenant Rent amount before the monthly tenant total is complete.',
+            text: tenantRentMissing === 1
+              ? '1 lease is missing a Tenant Rent amount.'
+              : tenantRentMissing + ' leases are missing Tenant Rent amounts.',
             page: 'leases',
             label: 'Review leases',
           });
@@ -1680,8 +1705,9 @@
         if (totalRentMissing > 0) {
           notices.push({
             severity: 'INFO',
-            text: totalRentMissing + ' lease' + (totalRentMissing === 1 ? '' : 's') +
-              ' has an unreadable Total Rent, so the monthly rent total is incomplete.',
+            text: totalRentMissing === 1
+              ? '1 lease has an unreadable Total Rent, so the monthly rent total is incomplete.'
+              : totalRentMissing + ' leases have unreadable Total Rent amounts, so the monthly rent total is incomplete.',
             page: 'leases',
             label: 'Review leases',
           });
@@ -1689,8 +1715,9 @@
         if (rentAmbiguous > 0) {
           notices.push({
             severity: 'MEDIUM',
-            text: rentAmbiguous + ' tenant' + (rentAmbiguous === 1 ? '' : 's') +
-              ' has more than one applicable lease for this period, so the monthly rent total is unknown until the overlap is resolved.',
+            text: rentAmbiguous === 1
+              ? '1 tenant has more than one applicable lease for this period, so the monthly rent total is unknown until the overlap is resolved.'
+              : rentAmbiguous + ' tenants have more than one applicable lease for this period, so the monthly rent total is unknown until the overlap is resolved.',
             page: 'leases',
             label: 'Resolve leases',
           });
@@ -1720,7 +1747,8 @@
           html += '<div class="exception-item severity-' + escapeHtml(item.severity) + '">' +
             '<div class="exception-title">' + escapeHtml(item.text) + '</div>' +
             '<button class="btn btn-sm" onclick="navigateDashboard(\'' +
-              escapeHtml(item.page) + '\', \'' + escapeHtml(data.period || '') + '\')">' +
+              escapeHtml(item.page) + '\', \'' + escapeHtml(data.period || '') + '\', \'' +
+              escapeHtml(item.key || '') + '\')">' +
               escapeHtml(dashboardActionLabel(item.page)) + '</button>' +
             '</div>';
         });
@@ -1734,9 +1762,20 @@
         renderDashboardAttention(data);
       }
 
-      function navigateDashboard(actionPage, period) {
+      function navigateDashboard(actionPage, period, attentionKey) {
         var targetPeriod = period || state.dashboardPeriod;
         if (actionPage === 'leases') {
+          // Land on the eligible (active) lease population, not an unfiltered
+          // list, using the existing status filter rather than a new control.
+          var leaseStatus = document.getElementById('lease-status-filter');
+          var leaseTenant = document.getElementById('lease-tenant-filter');
+          if (leaseStatus) leaseStatus.value = 'ACTIVE';
+          if (leaseTenant) leaseTenant.value = '';
+          // The expiration item opens the population the metric counted. Reuse
+          // the ids the shared dashboard predicate already returned rather than
+          // rebuilding the window in the browser.
+          state.leaseExpiringFilter = attentionKey === 'LEASE_EXPIRING'
+            ? dashboardExpiringLeaseIds_() : null;
           showPage('tenants');
           showPropertiesView('leases');
         } else if (actionPage === 'tenants') {
@@ -2805,6 +2844,57 @@
         });
       }
 
+      // The dashboard's expiration ids come from the shared server predicate;
+      // the client only narrows the active lease list to that same population.
+      function dashboardExpiringLeaseIds_() {
+        var expiring = (state.dashboard && state.dashboard.expiring_leases) || {};
+        var leases = expiring.leases || [];
+        var ids = {};
+        for (var i = 0; i < leases.length; i++) {
+          if (leases[i] && leases[i].lease_id) {ids[leases[i].lease_id] = true;}
+        }
+        return { ids: ids };
+      }
+
+      // A manual status or tenant choice leaves the dashboard's expiration
+      // population, so drop the narrowing before reloading.
+      function onLeaseFilterChange() {
+        state.leaseExpiringFilter = null;
+        loadLeases();
+      }
+
+      function clearLeaseExpiringFilter() {
+        state.leaseExpiringFilter = null;
+        loadLeases();
+      }
+
+      // The Leases tab is a general list; opening it directly clears any
+      // expiration narrowing left by a dashboard action.
+      function openLeasesTab() {
+        state.leaseExpiringFilter = null;
+        showPropertiesView('leases');
+      }
+
+      function renderLeaseExpiringNote(shown) {
+        var note = document.getElementById('lease-expiring-note');
+        if (!note) {return;}
+        var filter = state.leaseExpiringFilter;
+        if (!filter) {
+          note.style.display = 'none';
+          note.innerHTML = '';
+          return;
+        }
+        var total = Object.keys(filter.ids).length;
+        var plural = total === 1 ? '' : 's';
+        var label = shown === total
+          ? 'Showing ' + total + ' lease' + plural
+          : 'Showing ' + shown + ' of ' + total + ' lease' + plural;
+        note.style.display = 'block';
+        note.innerHTML = label + ' expiring within 3 months. ' +
+          '<button class="btn btn-sm" onclick="clearLeaseExpiringFilter()">' +
+          'Show all active leases</button>';
+      }
+
       function loadLeases() {
         var statusFilter = document.getElementById('lease-status-filter').value;
         var tenantFilter = document.getElementById('lease-tenant-filter').value;
@@ -2817,8 +2907,16 @@
         serverCall('listLeases', [{ status: statusFilter, tenantId: tenantFilter }], {
           success: function (leases) {
             document.getElementById('lease-loading').style.display = 'none';
-            state.leases = leases || [];
-            renderLeaseTable(state.leases);
+            var rows = leases || [];
+            var filter = state.leaseExpiringFilter;
+            if (filter) {
+              rows = rows.filter(function (lease) {
+                return filter.ids[lease.lease_id] === true;
+              });
+            }
+            state.leases = rows;
+            renderLeaseExpiringNote(rows.length);
+            renderLeaseTable(rows);
           },
           failure: function (err) {
             document.getElementById('lease-loading').style.display = 'none';
@@ -3227,6 +3325,9 @@
                 (result.isNew ? 'Lease created' : 'Lease updated') +
                 ': ' + result.lease_id + '</div>';
               closeModal('lease-modal');
+              // A saved lease may enter or leave the expiration window, so the
+              // dashboard's id set is no longer authoritative for display.
+              state.leaseExpiringFilter = null;
               loadLeases();
             } else {
               document.getElementById('lease-form-errors').textContent =

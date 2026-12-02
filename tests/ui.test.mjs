@@ -55,8 +55,7 @@ function dashboardFixture(overrides = {}) {
       posted_fee_cents: 5000,
       waived_fee_count: 1,
       active_hold_count: 1,
-      expiring_lease_count_60: 1,
-      expiring_lease_count_90: 2,
+      expiring_lease_count: 1,
       tenant_count: 3,
       active_tenant_count: 2,
       tenants_with_balance_count: 3,
@@ -143,11 +142,11 @@ function dashboardFixture(overrides = {}) {
     fees: {proposed: [], posted: [], waived: [], proposed_count: 1,
       proposed_total_cents: 7000, posted_count: 1, posted_total_cents: 5000, waived_count: 1},
     expiring_leases: {
-      within_60_count: 1, within_90_count: 2,
+      within_window_count: 1,
       leases: [{
         lease_id: 'L-002', tenant_id: 'T-002', tenant_name: 'Beta Tenant',
         property: 'Test Property', unit: 'Unit-2', end_date: '2026-12-20',
-        days_remaining: 28, within_60_days: true, renewal_status: 'PENDING',
+        days_remaining: 28, renewal_status: 'PENDING',
         superseded_by_lease_id: '', renewal_action_needed: true, rent_cents: 120000,
       }],
     },
@@ -666,14 +665,18 @@ test('INC-05: the dashboard is the landing page and renders the landlord-facing 
     'the dashboard shows the eight landlord-facing metrics');
   assert.ok(kpis.includes('summary-label">Active properties</div><div class="summary-value">3</div>'));
   assert.ok(kpis.includes('summary-label">Active tenants</div><div class="summary-value">2</div>'));
-  assert.ok(kpis.includes('summary-label">Total monthly rent</div><div class="summary-value">$4,440.00</div>'));
-  assert.ok(kpis.includes('summary-label">Monthly tenant rent</div><div class="summary-value">$4,440.00</div>'));
-  assert.ok(kpis.includes('summary-label">Total outstanding rent</div><div class="summary-value">$3,940.00</div>'));
+  assert.ok(kpis.includes('summary-label">Expected monthly rent</div><div class="summary-value">$4,440.00</div>'));
+  assert.ok(kpis.includes('summary-label">Expected tenant rent</div><div class="summary-value">$4,440.00</div>'));
+  assert.ok(kpis.includes('summary-label">Recorded outstanding rent</div><div class="summary-value">$3,940.00</div>'));
   assert.ok(kpis.includes(
     'summary-label">Tenants with outstanding rent</div><div class="summary-value">2</div>'));
   assert.ok(kpis.includes('summary-label">Vacant units</div><div class="summary-value">1</div>'));
   assert.ok(kpis.includes(
-    'summary-label">Leases expiring within 2 months</div><div class="summary-value">1</div>'));
+    'summary-label">Leases expiring within 3 months</div><div class="summary-value">1</div>'));
+  assert.equal(kpis.includes('Total monthly rent'), false, 'the card is renamed Expected monthly rent');
+  assert.equal(kpis.includes('Monthly tenant rent'), false, 'the card is renamed Expected tenant rent');
+  assert.equal(kpis.includes('Total outstanding rent'), false, 'the card is renamed Recorded outstanding rent');
+  assert.equal(kpis.includes('within 2 months'), false, 'no two-month lease window remains');
   assert.equal(kpis.includes('Late tenants'), false,
     'the landlord-facing label is "Tenants with outstanding rent"');
   assert.equal(kpis.includes('late fees $40.00'), false,
@@ -734,13 +737,297 @@ test('INC-10: an incomplete monthly rent total is shown as a dash, not a confirm
 
   const kpis = document.getElementById('dash-kpis').innerHTML;
   assert.ok(kpis.includes(
-    'summary-label">Total monthly rent</div><div class="summary-value">—</div>'),
+    'summary-label">Expected monthly rent</div><div class="summary-value">—</div>'),
     'an unreadable Total Rent makes the total unknown, not a confirmed number');
   assert.ok(kpis.includes(
-    'summary-label">Monthly tenant rent</div><div class="summary-value">$4,440.00</div>'),
+    'summary-label">Expected tenant rent</div><div class="summary-value">$4,440.00</div>'),
     'the tenant total is still known when only Total Rent is unreadable');
   assert.ok(document.getElementById('dash-exceptions').innerHTML
     .includes('unreadable Total Rent'));
+});
+
+test('INC-11: the eight metrics use a balanced responsive grid', () => {
+  const html = readFileSync(`${root}src/ui/Index.html`, 'utf8');
+  assert.ok(html.includes(
+    '.dashboard-summary { grid-template-columns: repeat(4, minmax(0, 1fr)); }'),
+  'desktop shows four columns by two rows');
+  assert.ok(html.includes('.dashboard-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }'),
+    'medium widths fall back to two columns');
+  assert.equal(html.includes('minmax(13rem, 1fr)'), false,
+    'the auto-fit layout that produced a five/three split is removed');
+  assert.ok(html.includes('3 calendar months before expiration'),
+    'the Reminders card describes the per-lease three-month reminder');
+  assert.equal(html.includes('2 calendar months before expiration'), false,
+    'no two-month reminder copy remains');
+});
+
+test('INC-11: no zero-count expiring message is shown', () => {
+  const base = dashboardFixture();
+  const fixture = dashboardFixture({
+    primaryMetrics: { ...base.primaryMetrics, expiring_leases: 0 },
+    exceptions: base.exceptions.filter(item => item.type !== 'LEASE_EXPIRING'),
+  });
+  const { context, document } = loadUi({ responses: { getDashboard: fixture } });
+  context.loadDashboard();
+  assert.equal(document.getElementById('dash-exceptions').innerHTML
+    .includes('expiring within 3 months'), false,
+  'no attention item appears when no eligible lease is in the window');
+});
+
+test('INC-11: recorded outstanding rent at zero is neutral, not a success indicator', () => {
+  const fixture = dashboardFixture({
+    primaryMetrics: {
+      total_outstanding_rent_cents: 0, late_tenants: 0, vacant_units: 0,
+      expiring_leases: 0, active_properties: 3, active_tenants: 2,
+      total_monthly_rent_cents: 444000, monthly_tenant_rent_cents: 444000,
+      tenant_rent_missing_count: 0, total_rent_missing_count: 0, ambiguous_lease_count: 0,
+    },
+    outstanding_rent_status: {
+      status: 'CURRENT', needs_update: false, recorded_count: 1, current_count: 1,
+      paid_count: 1, stale_count: 0, invalid_count: 0, missing_count: 0, message: '',
+    },
+  });
+  const { context, document } = loadUi({ responses: { getDashboard: fixture } });
+  context.loadDashboard();
+
+  const kpis = document.getElementById('dash-kpis').innerHTML;
+  assert.ok(kpis.includes(
+    'summary-label">Recorded outstanding rent</div><div class="summary-value">$0.00</div>'),
+  'an explicitly recorded zero stays a visible recorded amount');
+  assert.equal(kpis.includes(
+    'summary-tile good"><div class="summary-label">Recorded outstanding rent'), false,
+  'a recorded zero is not styled as collected');
+  assert.equal(kpis.includes(
+    'summary-tile good"><div class="summary-label">Tenants with outstanding rent'), false,
+  'a zero tenant count is not styled as collected');
+});
+
+test('INC-11: an all-unreadable balance period shows a dash, mixed periods show the known subtotal', () => {
+  const base = dashboardFixture();
+  const unknown = dashboardFixture({
+    primaryMetrics: {
+      ...base.primaryMetrics, total_outstanding_rent_cents: 0, late_tenants: 0,
+    },
+    outstanding_rent_status: {
+      status: 'NEEDS_UPDATE', needs_update: true, recorded_count: 1,
+      current_count: 0, paid_count: 0, stale_count: 0, invalid_count: 1, missing_count: 0,
+      message: '1 rent balance has an unreadable amount for December 2026. ' +
+        'The recorded total is unknown until corrected.',
+    },
+  });
+  const unknownUi = loadUi({ responses: { getDashboard: unknown } });
+  unknownUi.context.loadDashboard();
+  const unknownKpis = unknownUi.document.getElementById('dash-kpis').innerHTML;
+  assert.ok(unknownKpis.includes(
+    'summary-label">Recorded outstanding rent</div><div class="summary-value">—</div>'),
+  'an unreadable-only period is unknown, not a confirmed zero');
+  assert.ok(unknownKpis.includes(
+    'summary-label">Tenants with outstanding rent</div><div class="summary-value">—</div>'));
+  assert.ok(unknownUi.document.getElementById('dash-exceptions').innerHTML
+    .includes('unreadable amount'));
+
+  const mixed = dashboardFixture({
+    primaryMetrics: {
+      ...base.primaryMetrics, total_outstanding_rent_cents: 50000, late_tenants: 1,
+    },
+    outstanding_rent_status: {
+      status: 'NEEDS_UPDATE', needs_update: true, recorded_count: 2,
+      current_count: 0, paid_count: 0, stale_count: 1, invalid_count: 1, missing_count: 0,
+      message: '2 rent balances need updating for December 2026. ' +
+        'The known recorded subtotal is not confirmed as current.',
+    },
+  });
+  const mixedUi = loadUi({ responses: { getDashboard: mixed } });
+  mixedUi.context.loadDashboard();
+  const mixedKpis = mixedUi.document.getElementById('dash-kpis').innerHTML;
+  assert.ok(mixedKpis.includes(
+    'summary-label">Recorded outstanding rent</div><div class="summary-value">$500.00</div>'),
+  'a mixed period still shows the known recorded subtotal');
+  assert.ok(mixedUi.document.getElementById('dash-exceptions').innerHTML
+    .includes('known recorded subtotal is not confirmed'));
+
+  // Mixed valid+invalid whose readable subtotal is zero: it is a known
+  // subtotal, not a complete verified total; it stays neutral and is flagged.
+  const zeroMixed = dashboardFixture({
+    primaryMetrics: {
+      ...base.primaryMetrics, total_outstanding_rent_cents: 0, late_tenants: 0,
+    },
+    outstanding_rent_status: {
+      status: 'NEEDS_UPDATE', needs_update: true, recorded_count: 2,
+      current_count: 0, paid_count: 1, stale_count: 0, invalid_count: 1, missing_count: 0,
+      message: '2 rent balances need updating for December 2026. ' +
+        'The known recorded subtotal is not confirmed as current.',
+    },
+  });
+  const zeroMixedUi = loadUi({ responses: { getDashboard: zeroMixed } });
+  zeroMixedUi.context.loadDashboard();
+  const zeroKpis = zeroMixedUi.document.getElementById('dash-kpis').innerHTML;
+  assert.ok(zeroKpis.includes(
+    'summary-label">Recorded outstanding rent</div><div class="summary-value">$0.00</div>'));
+  assert.equal(zeroKpis.includes(
+    'summary-tile good"><div class="summary-label">Recorded outstanding rent'), false,
+  'a zero subtotal is never styled as collected');
+  assert.ok(zeroMixedUi.document.getElementById('dash-exceptions').innerHTML
+    .includes('known recorded subtotal is not confirmed'));
+});
+
+test('INC-11: View leases opens the active lease population', () => {
+  const { context, document, calls } = loadUi({
+    responses: { getDashboard: dashboardFixture() },
+  });
+  context.navigateDashboard('leases', '2026-12');
+  assert.equal(document.getElementById('lease-status-filter').value, 'ACTIVE');
+  assert.equal(document.getElementById('lease-tenant-filter').value, '');
+  const leaseCalls = calls.filter(call => call.method === 'listLeases');
+  assert.ok(leaseCalls.length >= 1);
+  const lastArgs = leaseCalls[leaseCalls.length - 1].args;
+  assert.equal(lastArgs[0].status, 'ACTIVE', JSON.stringify(lastArgs));
+  assert.equal(lastArgs[0].tenantId || '', '',
+    'the View leases action reuses the existing active-status filter');
+  assert.equal(document.getElementById('lease-expiring-note').style.display, 'none',
+    'a non-expiration lease navigation is not narrowed');
+});
+
+function leaseRow(overrides = {}) {
+  return {
+    lease_id: 'L-002', tenant_id: 'T-002', tenant_name: 'Beta Tenant',
+    start_date: '2026-01-01', end_date: '2026-12-20', rent_cents: 120000,
+    rent_dollars: '$1,200.00', tenant_rent_cents: 120000,
+    tenant_rent_dollars: '$1,200.00', late_fee_cents: 0, late_fee_dollars: '$0.00',
+    due_day: 1, status: 'ACTIVE', renewal_status: 'PENDING',
+    superseded_by_lease_id: '', updated_at_display: '12/01/2026, 9:00 AM',
+    ...overrides,
+  };
+}
+
+test('INC-11: View leases identifies the leases inside the expiration window', () => {
+  const other = leaseRow({
+    lease_id: 'L-100', tenant_id: 'T-100', tenant_name: 'Other Active Tenant',
+    end_date: '2027-06-30',
+  });
+  const another = leaseRow({
+    lease_id: 'L-101', tenant_id: 'T-101', tenant_name: 'Second Active Tenant',
+    end_date: '2027-04-30',
+  });
+  const { context, document, calls } = loadUi({
+    responses: {
+      getDashboard: dashboardFixture(),
+      listLeases: [other, leaseRow(), another],
+    },
+  });
+  context.loadDashboard();
+
+  context.navigateDashboard('leases', '2026-12', 'LEASE_EXPIRING');
+
+  const leaseCalls = calls.filter(call => call.method === 'listLeases');
+  const lastArgs = leaseCalls[leaseCalls.length - 1].args;
+  assert.equal(lastArgs[0].status, 'ACTIVE');
+
+  const body = document.getElementById('lease-table-body');
+  const rendered = body.children.map(row => row.innerHTML).join(' ');
+  assert.ok(rendered.includes('L-002'),
+    'the lease inside the three-calendar-month window is shown');
+  assert.equal(rendered.includes('L-100'), false,
+    'an active lease outside the window is not shown');
+  assert.equal(rendered.includes('L-101'), false,
+    'a second active lease outside the window is not shown');
+  assert.equal(document.getElementById('lease-expiring-note').style.display, 'block');
+  assert.ok(document.getElementById('lease-expiring-note').innerHTML
+    .includes('Showing 1 lease expiring within 3 months.'));
+
+  context.clearLeaseExpiringFilter();
+  assert.equal(document.getElementById('lease-expiring-note').style.display, 'none',
+    'clearing restores the plain active list');
+  assert.equal(document.getElementById('lease-table-body').children.length, 3);
+});
+
+test('INC-11: a manual lease filter change drops the expiration narrowing', () => {
+  const { context, document } = loadUi({
+    responses: {
+      getDashboard: dashboardFixture(),
+      listLeases: [leaseRow(), leaseRow({ lease_id: 'L-100', end_date: '2027-06-30' })],
+    },
+  });
+  context.loadDashboard();
+  context.navigateDashboard('leases', '2026-12', 'LEASE_EXPIRING');
+  assert.equal(document.getElementById('lease-table-body').children.length, 1);
+
+  document.getElementById('lease-status-filter').value = '';
+  context.onLeaseFilterChange();
+  assert.equal(document.getElementById('lease-expiring-note').style.display, 'none');
+  assert.equal(document.getElementById('lease-table-body').children.length, 2);
+});
+
+test('INC-11: saving a lease drops the stale expiration narrowing', () => {
+  const rows = [leaseRow(), leaseRow({ lease_id: 'L-100', end_date: '2027-06-30' })];
+  const { context, document } = loadUi({
+    responses: {
+      getDashboard: dashboardFixture(),
+      listLeases: rows,
+      getLease: leaseRow(),
+      saveLease: { success: true, lease_id: 'L-002', isNew: false },
+    },
+  });
+  context.loadDashboard();
+  context.navigateDashboard('leases', '2026-12', 'LEASE_EXPIRING');
+  assert.equal(document.getElementById('lease-table-body').children.length, 1);
+
+  // Edit the in-window lease so it may leave the window, then save.
+  context.openLeaseForm('L-002');
+  document.getElementById('lf-end').value = '2027-08-01';
+  context.saveLeaseForm();
+
+  assert.equal(document.getElementById('lease-expiring-note').style.display, 'none',
+    'the dashboard id set is not authoritative after a lease edit');
+  assert.equal(document.getElementById('lease-table-body').children.length, 2,
+    'the full active list is shown after the population may have changed');
+});
+
+test('INC-11: the expiring-lease metric and Needs attention show the same count', () => {
+  const base = dashboardFixture();
+  const leaseExceptions = [1, 2, 3].map(n => ({
+    ...base.exceptions[2], lease_id: 'L-010' + n, tenant_id: 'T-010' + n,
+  }));
+  const fixture = dashboardFixture({
+    primaryMetrics: { ...base.primaryMetrics, expiring_leases: 3 },
+    exceptions: [base.exceptions[0], ...leaseExceptions],
+  });
+  const { context, document } = loadUi({ responses: { getDashboard: fixture } });
+  context.loadDashboard();
+
+  assert.ok(document.getElementById('dash-kpis').innerHTML.includes(
+    'summary-label">Leases expiring within 3 months</div><div class="summary-value">3</div>'),
+  'the metric card shows the eligible population');
+  assert.ok(document.getElementById('dash-exceptions').innerHTML
+    .includes('3 leases expiring within 3 months.'),
+  'Needs attention shows the same count for the same population');
+});
+
+test('INC-11: Tenant Rent warnings use correct singular and plural grammar', () => {
+  const base = dashboardFixture();
+  const one = dashboardFixture({
+    primaryMetrics: { ...base.primaryMetrics, tenant_rent_missing_count: 1 },
+  });
+  const single = loadUi({ responses: { getDashboard: one } });
+  single.context.loadDashboard();
+  assert.ok(single.document.getElementById('dash-exceptions').innerHTML
+    .includes('1 lease is missing a Tenant Rent amount.'));
+
+  const many = dashboardFixture({
+    primaryMetrics: { ...base.primaryMetrics, tenant_rent_missing_count: 15 },
+  });
+  const plural = loadUi({ responses: { getDashboard: many } });
+  plural.context.loadDashboard();
+  const attention = plural.document.getElementById('dash-exceptions').innerHTML;
+  assert.ok(attention.includes('15 leases are missing Tenant Rent amounts.'));
+  assert.equal(attention.includes('needs a Tenant Rent amount'), false,
+    'the ungrammatical message is removed');
+  assert.ok(attention.includes('Review leases'));
+
+  assert.equal(plural.context.dashboardAttentionText('OTHER', 1, ''),
+    '1 item needs review.');
+  assert.equal(plural.context.dashboardAttentionText('OTHER', 2, ''),
+    '2 items need review.');
 });
 
 test('INC-05: the dashboard total is the accountant snapshot, independent of charges', () => {
@@ -1005,7 +1292,7 @@ test('INC-05: needs attention shows only actionable simplified issues', () => {
   const { context, document, calls } = loadUi({ responses: { getDashboard: fixture } });
 
   const attention = document.getElementById('dash-exceptions').innerHTML;
-  assert.ok(attention.includes('1 lease expiring within 60 days.'));
+  assert.ok(attention.includes('1 lease expiring within 3 months.'));
   assert.equal(attention.includes('scheduled reminder date without a recorded preview'), false,
     'NOTIFICATION_MISSED diagnostics stay out of the simplified dashboard (FR-08)');
   assert.equal(attention.includes('not reconciled'), false,
@@ -1938,7 +2225,7 @@ test('INC-09: a period with no recorded balances is never a confirmed zero', () 
 
   const kpis = document.getElementById('dash-kpis').innerHTML;
   assert.ok(kpis.includes(
-    'summary-label">Total outstanding rent</div><div class="summary-value">—</div>'),
+    'summary-label">Recorded outstanding rent</div><div class="summary-value">—</div>'),
     'an unrecorded total is shown as a dash, not $0.00');
   assert.ok(kpis.includes(
     'summary-label">Tenants with outstanding rent</div><div class="summary-value">—</div>'),

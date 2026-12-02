@@ -581,17 +581,38 @@ test('countVacantUnits_ collapses duplicate unit rows and follows the latest row
   ]), 1);
 });
 
-test('countExpiringLeasesWithinMonths_ counts unrenewed active leases only', () => {
+test('the dashboard expiration predicate excludes closed, superseded and out-of-window leases', () => {
+  const today = '2026-12-06';
+  const upper = PURE.dashboardExpiringWindowUpper_(today);
+  assert.equal(upper, '2027-03-06', 'three calendar months ahead, inclusive');
+
+  const base = {
+    status: 'ACTIVE', renewal_status: 'PENDING', superseded_by_lease_id: '',
+  };
   const leases = [
-    { lease_id: 'L-1', status: 'ACTIVE', end_date: '2027-01-20', renewal_status: 'PENDING', superseded_by_lease_id: '' },
-    { lease_id: 'L-2', status: 'ACTIVE', end_date: '2027-02-01', renewal_status: 'RENEWED', superseded_by_lease_id: '' },
-    { lease_id: 'L-3', status: 'ACTIVE', end_date: '2027-02-01', renewal_status: 'DECLINED', superseded_by_lease_id: '' },
-    { lease_id: 'L-4', status: 'ACTIVE', end_date: '2027-05-01', renewal_status: 'PENDING', superseded_by_lease_id: '' },
-    { lease_id: 'L-5', status: 'EXPIRED', end_date: '2027-01-01', renewal_status: 'PENDING', superseded_by_lease_id: '' },
+    { lease_id: 'L-1', ...base, end_date: '2027-01-20' }, // in window
+    { lease_id: 'L-2', ...base, end_date: '2027-02-01', renewal_status: 'RENEWED' },
+    { lease_id: 'L-3', ...base, end_date: '2027-02-01', renewal_status: 'DECLINED' },
+    { lease_id: 'L-4', ...base, end_date: '2027-05-01' }, // beyond the window
+    { lease_id: 'L-5', ...base, end_date: '2027-01-01', status: 'EXPIRED' },
+    { lease_id: 'L-6', ...base, end_date: '2027-02-01', renewal_status: 'SIGNED' },
+    { lease_id: 'L-7', ...base, end_date: '2027-02-01', renewal_status: 'TERMINATED' },
+    { lease_id: 'L-8', ...base, end_date: '2027-02-01', superseded_by_lease_id: 'L-9' },
+    { lease_id: 'L-9', ...base, end_date: '2027-03-06' }, // exactly the inclusive upper bound
+    { lease_id: 'L-10', ...base, end_date: today },      // expired on the reference date
+    { lease_id: 'L-11', ...base, end_date: '2027-03-07' }, // first day beyond the window
   ];
-  // L-1 expires soon; L-2 is renewed; L-3 declined but still unrenewed; L-4 is
-  // beyond two months; L-5 is not active.
-  assert.equal(PURE.countExpiringLeasesWithinMonths_(leases, [], '2026-12-06', 2), 2);
+
+  const included = leases
+    .filter(lease => PURE.isLeaseInDashboardExpirationWindow_(lease, today, upper))
+    .map(lease => lease.lease_id);
+  assert.deepEqual(included, ['L-1', 'L-9']);
+
+  const built = PURE.buildDashboardExpiringLeases_(leases, [], today);
+  assert.equal(built.within_window_count, 2);
+  assert.equal(built.leases.length, 2);
+  assert.equal(built.leases.every(lease => lease.renewal_action_needed), true,
+    'every lease in the window needs a renewal decision, so the counts agree');
 });
 
 test('getDashboard_ exposes the landlord-facing primary metrics', () => {

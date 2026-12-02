@@ -131,7 +131,7 @@ Every public server action must check the user is the configured administrator a
 
 - Install **one daily time-driven trigger** (`dailyDispatcher`), running in a configured local hour window. A second weekly backup trigger is acceptable.
 - At each run: acquire job lock; determine local date; identify due workflow(s); create a `RunLog`; refresh derived status; enforce month readiness and holds; select recipients; reserve sends; send through channel adapters; persist results; alert on exceptions.
-- **Date calculations:** month-end minus five days; current-month sixth; lease-end minus two calendar months with target-month-day clamp. Unit-test leap years and month boundaries.
+- **Date calculations:** month-end minus five days; current-month sixth; lease-end minus three calendar months with target-month-day clamp. Unit-test leap years and month boundaries.
 - Produce next-due views for landlord. If a job is missed, mark `MISSED`, alert, and require owner review to authorize a late send; do not silently backdate communications.
 
 ### 6.2 Delivery selection and idempotency
