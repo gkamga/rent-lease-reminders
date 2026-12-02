@@ -281,6 +281,27 @@ function ledgerEntryForAudit_(row, tenantMap, propertyMap, timeZone) {
   var propertyId = ledgerSnapshotPropertyId_(entityType, entityId, before, after);
   var tenant = tenantId ? tenantMap[tenantId] : null;
   var property = propertyId ? propertyMap[propertyId] : null;
+  // Prefer a value recorded in the event snapshot. A current property label is
+  // explicitly labeled as current so a later rename or reassignment is never
+  // presented as the historical state.
+  var propertyLabel = '';
+  var propertyBasis = 'UNAVAILABLE';
+  if (entityType === 'PROPERTY') {
+    var snapshot = after || before || {};
+    if (reportTrim_(snapshot.property_label)) {
+      propertyLabel = reportTrim_(snapshot.property_label);
+      propertyBasis = 'RECORDED';
+    } else if (property) {
+      propertyLabel = reportTrim_(property.property_label) || reportTrim_(property.address_1);
+      propertyBasis = 'CURRENT';
+    }
+  } else if (property) {
+    propertyLabel = reportTrim_(property.property_label) || reportTrim_(property.address_1);
+    propertyBasis = 'CURRENT';
+  } else if (propertyId) {
+    propertyLabel = propertyId;
+    propertyBasis = 'ID_ONLY';
+  }
   var at = normalizeTimestampValue_(row.at);
   return {
     audit_id: reportTrim_(row.audit_id),
@@ -294,8 +315,10 @@ function ledgerEntryForAudit_(row, tenantMap, propertyMap, timeZone) {
     entity_id: entityId,
     tenant_id: tenantId,
     tenant_name: tenant ? reportTrim_(tenant.name) : (tenantId || ''),
+    tenant_name_basis: tenant ? 'CURRENT' : (tenantId ? 'ID_ONLY' : 'UNAVAILABLE'),
     property_id: propertyId,
-    property_label: property ? reportTrim_(property.property_label) || reportTrim_(property.address_1) : propertyId,
+    property_label: propertyLabel,
+    property_basis: propertyBasis,
     actor: reportTrim_(row.actor) || 'unknown',
     description: ledgerEntryDescription_(label, entityType, diff, row.reason),
     previous: diff.previous,
@@ -404,7 +427,8 @@ function ledgerCsvRows_(entries) {
   for (var i = 0; i < entries.length; i++) {
     var e = entries[i];
     rows.push([
-      e.at_display, e.operation_label, e.category, e.property_label, e.tenant_name,
+      e.at_display, e.operation_label, e.category,
+      e.property_label, e.property_basis, e.tenant_name, e.tenant_name_basis,
       e.description, e.actor, e.entity_type, e.entity_id,
       ledgerJoinValues_(e.previous), ledgerJoinValues_(e.next),
       e.reason, e.operation_id,
@@ -434,7 +458,8 @@ function getLedgerCsv_(filters) {
   var truncated = entries.length > REPORT_CSV_MAX_ROWS_;
   if (truncated) {entries = entries.slice(0, REPORT_CSV_MAX_ROWS_);}
   var csv = reportBuildCsv_([
-    'Date & Time', 'Operation', 'Category', 'Property', 'Tenant', 'Details',
+    'Date & Time', 'Operation', 'Category', 'Property', 'Property basis',
+    'Tenant', 'Tenant name basis', 'Details',
     'Performed By', 'Entity type', 'Entity ID', 'Previous values', 'New values',
     'Reason', 'Operation ID',
   ], ledgerCsvRows_(entries));
@@ -503,45 +528,112 @@ function notificationModeLabel_(mode) {
 }
 
 /**
- * Evidence-based status. Provider acceptance is never labeled Delivered; an
- * ambiguous outcome is never labeled Failed or Delivered.
+ * Evidence-based status. A confirmed submission and the latest delivery
+ * outcome are separate facts:
+ *
+ *   ACCEPTED     provider/email service accepted the message; delivery not established
+ *   DELIVERED    genuine delivery receipt (also proves acceptance)
+ *   UNDELIVERED  accepted earlier, then the provider reported non-delivery; the
+ *                submission is not erased. Without recorded provider evidence
+ *                (a provider reference) the submission is not counted.
+ *   FAILED       the attempt ended without confirmed acceptance
+ *   UNKNOWN_*    the logs cannot establish whether the provider accepted
+ *
+ * Provider acceptance is never labeled Delivered; an ambiguous outcome is never
+ * labeled Failed or Delivered.
  */
-function notificationStatusEvidence_(channel, status) {
+function notificationStatusEvidence_(channel, status, providerId) {
   var ch = reportTrim_(channel).toUpperCase();
   var code = reportTrim_(status).toUpperCase();
+  var acceptedEvidence = reportTrim_(providerId) !== '';
   if (code === 'DELIVERED') {
-    return { label: 'Delivered', submitted: true, delivered: true, failed: false, unknown: false };
+    return {
+      label: 'Delivered', submitted: true, delivered: true, undelivered: false,
+      failed: false, unknown: false,
+      submission: 'CONFIRMED', delivery: 'DELIVERED',
+    };
   }
   if (code === 'UNDELIVERED') {
-    // Reached the provider but did not deliver; never counted as a successful
-    // submission, and never shown as Delivered.
-    return { label: 'Undelivered', submitted: false, delivered: false, failed: true, unknown: false };
+    if (!acceptedEvidence) {
+      // The terminal status alone does not prove the provider ever accepted the
+      // message (for example a legacy row without a provider reference).
+      return {
+        label: 'Undelivered — submission not established',
+        submitted: false, delivered: false, undelivered: false,
+        failed: false, unknown: true,
+        submission: 'UNKNOWN', delivery: 'UNDELIVERED',
+      };
+    }
+    return {
+      label: 'Accepted, then undelivered',
+      submitted: true, delivered: false, undelivered: true,
+      failed: false, unknown: false,
+      submission: 'CONFIRMED', delivery: 'UNDELIVERED',
+    };
   }
   if (code === 'ACCEPTED') {
     return {
       label: ch === 'SMS' ? 'Submitted to provider' : 'Submitted to email service',
-      submitted: true, delivered: false, failed: false, unknown: false,
+      submitted: true, delivered: false, undelivered: false,
+      failed: false, unknown: false,
+      submission: 'CONFIRMED', delivery: 'NOT_ESTABLISHED',
     };
   }
   if (code === 'SUBMITTING' || code === 'RESERVED') {
-    return { label: 'Submission in progress', submitted: false, delivered: false, failed: false, unknown: false };
+    return {
+      label: 'Submission in progress', submitted: false, delivered: false,
+      undelivered: false, failed: false, unknown: false,
+      submission: 'PENDING', delivery: 'NOT_ESTABLISHED',
+    };
   }
   if (code === 'FAILED') {
-    return { label: 'Failed', submitted: false, delivered: false, failed: true, unknown: false };
+    return {
+      label: 'Failed', submitted: false, delivered: false, undelivered: false,
+      failed: true, unknown: false,
+      submission: 'NOT_CONFIRMED', delivery: 'NOT_ESTABLISHED',
+    };
   }
   if (code === 'UNKNOWN_REVIEW') {
-    return { label: 'Outcome unknown — needs review', submitted: false, delivered: false, failed: false, unknown: true };
+    return {
+      label: 'Outcome unknown — needs review', submitted: false, delivered: false,
+      undelivered: false, failed: false, unknown: true,
+      submission: 'UNKNOWN', delivery: 'UNKNOWN',
+    };
   }
   if (code === 'SUPPRESSED' || code === 'HELD') {
-    return { label: 'Not sent', submitted: false, delivered: false, failed: false, unknown: false };
+    return {
+      label: 'Not sent', submitted: false, delivered: false, undelivered: false,
+      failed: false, unknown: false,
+      submission: 'NOT_SENT', delivery: 'NOT_ESTABLISHED',
+    };
   }
   if (code === 'BLOCKED') {
-    return { label: 'Blocked', submitted: false, delivered: false, failed: false, unknown: false };
+    return {
+      label: 'Blocked', submitted: false, delivered: false, undelivered: false,
+      failed: false, unknown: false,
+      submission: 'NOT_SENT', delivery: 'NOT_ESTABLISHED',
+    };
   }
   return {
     label: code ? 'Unknown (' + code.replace(/_/g, ' ').toLowerCase() + ')' : 'Unknown',
-    submitted: false, delivered: false, failed: false, unknown: true,
+    submitted: false, delivered: false, undelivered: false, failed: false, unknown: true,
+    submission: 'UNKNOWN', delivery: 'UNKNOWN',
   };
+}
+
+function notificationSubmissionLabel_(status) {
+  if (status === 'CONFIRMED') {return 'Confirmed';}
+  if (status === 'PENDING') {return 'In progress';}
+  if (status === 'NOT_SENT') {return 'Not sent';}
+  if (status === 'NOT_CONFIRMED') {return 'Not accepted';}
+  return 'Not established';
+}
+
+function notificationDeliveryLabel_(status) {
+  if (status === 'DELIVERED') {return 'Delivered';}
+  if (status === 'UNDELIVERED') {return 'Undelivered';}
+  if (status === 'UNKNOWN') {return 'Unknown';}
+  return 'Not established';
 }
 
 /** Never recompute a historical amount from current settings. */
@@ -563,7 +655,7 @@ function notificationRecordForRow_(row, tenantMap, propertyMap, timeZone) {
   var tenant = tenantId ? tenantMap[tenantId] : null;
   var propertyId = tenant ? reportTrim_(tenant.property_id) : '';
   var property = propertyId ? propertyMap[propertyId] : null;
-  var evidence = notificationStatusEvidence_(channel, row.status);
+  var evidence = notificationStatusEvidence_(channel, row.status, row.provider_id);
   var amount = notificationAmountLabel_(noticeType, row.amount_snapshot_cents);
   var mode = notificationExecutionMode_(row.run_id);
   var reference = reportTrim_(row.rent_period);
@@ -575,8 +667,13 @@ function notificationRecordForRow_(row, tenantMap, propertyMap, timeZone) {
     channel: channel === 'SMS' ? 'SMS' : (channel === 'EMAIL' ? 'Email' : 'Unknown'),
     tenant_id: tenantId,
     tenant_name: tenant ? reportTrim_(tenant.name) : tenantId,
+    // The name and property assignment are current lookups; the SendLog does
+    // not record a historical name or property. They are labeled as current
+    // rather than presented as the state at submission time.
+    tenant_name_basis: tenant ? 'CURRENT' : 'ID_ONLY',
     property_id: propertyId,
     property_label: property ? reportTrim_(property.property_label) || reportTrim_(property.address_1) : '',
+    property_basis: property ? 'CURRENT' : 'UNAVAILABLE',
     unit: tenant ? reportTrim_(tenant.unit) : '',
     rent_period: reference,
     reference_label: noticeType === 'LEASE_RENEWAL' ? 'Expires ' + reference : reference,
@@ -586,8 +683,13 @@ function notificationRecordForRow_(row, tenantMap, propertyMap, timeZone) {
     status_label: evidence.label,
     submitted: evidence.submitted,
     delivered: evidence.delivered,
+    undelivered: evidence.undelivered,
     failed: evidence.failed,
     unknown: evidence.unknown,
+    submission_status: evidence.submission,
+    submission_label: notificationSubmissionLabel_(evidence.submission),
+    delivery_status: evidence.delivery,
+    delivery_label: notificationDeliveryLabel_(evidence.delivery),
     mode: mode,
     mode_label: notificationModeLabel_(mode),
     recipient_masked: reportTrim_(row.recipient_masked),
@@ -653,31 +755,48 @@ function notificationSortRecords_(records) {
  * status change or duplicate log row from inflating submission counts. Only a
  * confirmed submission (ACCEPTED/DELIVERED) counts as a message sent.
  */
+/**
+ * Evidence strength for duplicate collapsing. A confirmed submission outranks
+ * an unsubstantiated terminal status so a duplicate row that lost its provider
+ * reference cannot erase an otherwise confirmed submission.
+ */
+function notificationEvidenceRank_(record) {
+  if (record.delivered) {return 6;}
+  if (record.undelivered) {return 5;}
+  if (record.submitted) {return 4;}
+  if (record.failed) {return 3;}
+  if (record.unknown) {return 2;}
+  if (record.submission_status === 'PENDING') {return 1;}
+  return 0;
+}
+
 function buildNotificationSummary_(records) {
   var uniqueKeyCount = 0;
   var submitted = 0;
   var liveSubmitted = 0;
   var emailSubmitted = 0;
   var smsSubmitted = 0;
+  var delivered = 0;
+  var undelivered = 0;
+  var awaiting = 0;
   var failed = 0;
   var unknown = 0;
   var tenants = {};
   var livePresent = false;
   var duplicateRows = 0;
 
-  // Collapse duplicate rows per event key, keeping the most advanced status.
+  // Collapse duplicate rows per event key, keeping the strongest evidence.
   var byKey = {};
   var order = [];
-  var rank = { DELIVERED: 6, UNDELIVERED: 5, ACCEPTED: 4, FAILED: 3, UNKNOWN_REVIEW: 2, SUBMITTING: 1, RESERVED: 0 };
   for (var i = 0; i < records.length; i++) {
     var r = records[i];
     var key = r.event_key || ('__row_' + i);
     if (byKey[key] === undefined) {byKey[key] = r; order.push(key);}
     else {
       duplicateRows++;
-      var oldRank = rank[byKey[key].status] === undefined ? -1 : rank[byKey[key].status];
-      var newRank = rank[r.status] === undefined ? -1 : rank[r.status];
-      if (newRank >= oldRank) {byKey[key] = r;}
+      if (notificationEvidenceRank_(r) >= notificationEvidenceRank_(byKey[key])) {
+        byKey[key] = r;
+      }
     }
   }
   for (var o = 0; o < order.length; o++) {
@@ -686,12 +805,15 @@ function buildNotificationSummary_(records) {
     if (row.mode === 'LIVE') {livePresent = true;}
     if (row.failed) {failed++;}
     if (row.unknown) {unknown++;}
+    if (row.delivered) {delivered++;}
+    if (row.undelivered) {undelivered++;}
     if (row.submitted) {
       submitted++;
       if (row.mode === 'LIVE') {liveSubmitted++;}
       if (row.channel === 'SMS') {smsSubmitted++;}
       else if (row.channel === 'Email') {emailSubmitted++;}
       tenants[row.tenant_id] = true;
+      if (!row.delivered && !row.undelivered) {awaiting++;}
     }
   }
   return {
@@ -700,6 +822,11 @@ function buildNotificationSummary_(records) {
     duplicate_log_rows: duplicateRows,
     submitted_count: submitted,
     live_submitted_count: liveSubmitted,
+    // A confirmed submission is counted once; the latest delivery outcome is
+    // reported separately and never reduces the submission count.
+    delivered_count: delivered,
+    undelivered_count: undelivered,
+    awaiting_delivery_count: awaiting,
     unique_tenants: Object.keys(tenants).length,
     email_submitted: emailSubmitted,
     sms_submitted: smsSubmitted,
@@ -757,7 +884,20 @@ function buildNotificationReport_(data, filters) {
   }
   runs.sort(function (a, b) {return a.scheduled_for < b.scheduled_for ? 1 : -1;});
 
-  return { records: filtered, summary: summary, runs: runs };
+  return {
+    records: filtered,
+    summary: summary,
+    runs: runs,
+    // The SendLog records the masked recipient at submission time but not a
+    // historical tenant name or property. Those two columns are current
+    // lookups and are labeled as such; missing lookups are not fabricated.
+    basis: {
+      tenant_name: 'CURRENT',
+      property: 'CURRENT',
+      recipient: 'RECORDED_AT_SUBMISSION',
+      amount: 'RECORDED_AT_SUBMISSION',
+    },
+  };
 }
 
 /** Owner-gated Notifications report. Read-only; never sends or re-evaluates. */
@@ -782,6 +922,7 @@ function getNotificationReport_(filters) {
     page_size: bounds.pageSize,
     page_count: bounds.pageCount,
     mode_scope: built.summary.mode_scope,
+    basis: built.basis,
     time_zone: getConfiguredTimeZone_(),
     errors: [],
   };
@@ -793,8 +934,8 @@ function notificationCsvRows_(records) {
     var r = records[i];
     rows.push([
       r.at_display, r.tenant_name, r.property_label, r.unit, r.notice_label,
-      r.channel, r.amount_label, r.status_label, r.mode_label, r.reference_label,
-      r.recipient_masked, r.event_key, r.error_code,
+      r.channel, r.amount_label, r.status_label, r.submission_label, r.delivery_label,
+      r.mode_label, r.reference_label, r.recipient_masked, r.event_key, r.error_code,
     ]);
   }
   return rows;
@@ -815,9 +956,10 @@ function getNotificationCsv_(filters) {
   var truncated = records.length > REPORT_CSV_MAX_ROWS_;
   if (truncated) {records = records.slice(0, REPORT_CSV_MAX_ROWS_);}
   var csv = reportBuildCsv_([
-    'Date & Time', 'Tenant', 'Property', 'Unit', 'Notification', 'Channel',
-    'Amount', 'Status', 'Execution mode', 'Rent period / Expiration',
-    'Recipient (masked)', 'Event ID', 'Failure reason',
+    'Date & Time', 'Tenant (current name)', 'Property (current)', 'Unit', 'Notification',
+    'Channel', 'Amount', 'Status', 'Submission', 'Delivery outcome',
+    'Execution mode', 'Rent period / Expiration',
+    'Recipient at submission (masked)', 'Event ID', 'Failure reason',
   ], notificationCsvRows_(records));
   return {
     success: true,

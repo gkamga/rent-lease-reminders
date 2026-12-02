@@ -178,15 +178,19 @@ function saveFeePolicy_(data) {
     row.notes = notes;
 
     if (index === -1) {policies.push(row);} else {policies[index] = row;}
-    setRows_('FeePolicies', policies);
+    applyRowWritesUnderLock_('FeePolicies', [{
+      kind: index === -1 ? 'create' : 'update', key: policyId, row: row,
+    }]);
 
     // Apply only by linking leases to the policy. Verification remains the
     // single authority that decides whether a fee is shown in a reminder.
     // When an existing policy's scope is narrowed, a lease still linked to it
     // but no longer inside the new scope is unlinked so the policy's stated
-    // scope and the leases that actually authorize it cannot diverge.
+    // scope and the leases that actually authorize it cannot diverge. Each
+    // affected lease is updated in place; unrelated rows are never touched.
     var applied = [];
     var unlinked = [];
+    var leaseChanges = [];
     for (var l = 0; l < leases.length; l++) {
       var lease = leases[l];
       var linked = String(lease.late_fee_policy_id || '') === policyId;
@@ -197,13 +201,15 @@ function saveFeePolicy_(data) {
         lease.late_fee_policy_id = policyId;
         lease.updated_at = now;
         applied.push(lease.lease_id);
+        leaseChanges.push({ kind: 'update', key: lease.lease_id, row: lease });
       } else if (existing && !inScope && linked) {
         lease.late_fee_policy_id = '';
         lease.updated_at = now;
         unlinked.push(lease.lease_id);
+        leaseChanges.push({ kind: 'update', key: lease.lease_id, row: lease });
       }
     }
-    if (applied.length > 0 || unlinked.length > 0) {setRows_('Leases', leases);}
+    if (leaseChanges.length > 0) {applyRowWritesUnderLock_('Leases', leaseChanges);}
 
     recordAuditUnderLock_(
       existing ? 'FEE_POLICY_UPDATED' : 'FEE_POLICY_CREATED',
@@ -711,7 +717,9 @@ function approveLateFee_(chargeId) {
     }
 
     try {
-      updateRowByKey_('Charges', 'charge_id', chargeId, charge);
+      if (!updateRowByKey_('Charges', 'charge_id', chargeId, charge)) {
+        throw new Error('Charge ' + chargeId + ' was not found during the write.');
+      }
       var invalidation = invalidateReconciliationUnderLock_(
         [charge.rent_period], 'Late fee ' + chargeId + ' approved'
       );
@@ -787,7 +795,9 @@ function waiveLateFee_(chargeId, reason) {
     }
 
     try {
-      updateRowByKey_('Charges', 'charge_id', chargeId, charge);
+      if (!updateRowByKey_('Charges', 'charge_id', chargeId, charge)) {
+        throw new Error('Charge ' + chargeId + ' was not found during the write.');
+      }
       var invalidation = invalidateReconciliationUnderLock_(
         [charge.rent_period], 'Late fee ' + chargeId + ' waived'
       );
@@ -864,7 +874,9 @@ function adjustLateFee_(chargeId, amountCents, reason) {
     }
 
     try {
-      updateRowByKey_('Charges', 'charge_id', chargeId, charge);
+      if (!updateRowByKey_('Charges', 'charge_id', chargeId, charge)) {
+        throw new Error('Charge ' + chargeId + ' was not found during the write.');
+      }
       var invalidation = invalidateReconciliationUnderLock_(
         [charge.rent_period], 'Late fee ' + chargeId + ' adjusted'
       );

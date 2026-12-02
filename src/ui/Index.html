@@ -847,7 +847,7 @@
           <div class="card-header">
             <div>
               <h2>Ledger</h2>
-              <div class="scope-note">A read-only record of business changes: what changed, when, and who made the change.</div>
+              <div class="scope-note">A read-only record of business changes: what changed, when, and who made the change. Identifiers and previous/new values are historical; a tenant or property name shown is the current record.</div>
             </div>
             <button class="btn" onclick="exportLedger()">Export CSV</button>
           </div>
@@ -908,7 +908,7 @@
           <div class="card-header">
             <div>
               <h2>Notifications</h2>
-              <div class="scope-note">Recorded reminder deliveries and their outcomes. This page never sends anything.</div>
+              <div class="scope-note">Recorded reminder submissions and their latest delivery outcomes. This page never sends anything. Tenant and property names are current records; the masked recipient is the address recorded at submission.</div>
             </div>
             <button class="btn" onclick="exportNotifications()">Export CSV</button>
           </div>
@@ -946,7 +946,7 @@
               <option value="DRY">Preview (dry run)</option>
               <option value="UNKNOWN">Unknown mode</option>
             </select>
-            <select id="notif-property" onchange="loadNotificationHistory(1)" aria-label="Property"><option value="">All properties</option></select>
+            <select id="notif-property" onchange="loadNotificationHistory(1)" aria-label="Current property"><option value="">All current properties</option></select>
             <select id="notif-tenant" onchange="loadNotificationHistory(1)" aria-label="Tenant"><option value="">All tenants</option></select>
             <input type="text" id="notif-search" placeholder="Search notifications…" aria-label="Search notifications" oninput="debounceNotifSearch()">
             <button class="btn" onclick="clearNotificationFilters()">Clear filters</button>
@@ -962,7 +962,7 @@
                 <tr>
                   <th>Date &amp; Time</th>
                   <th>Tenant</th>
-                  <th>Property</th>
+                  <th>Property (current)</th>
                   <th>Notification</th>
                   <th>Channel</th>
                   <th>Amount</th>
@@ -4779,8 +4779,18 @@
         var html = detailItemHtml_('Date & time', e.at_display || '—') +
           detailItemHtml_('Performed by', e.actor || '—') +
           detailItemHtml_('Record', (e.entity_type || '') + ' ' + (e.entity_id || ''));
-        if (e.tenant_id) html += detailItemHtml_('Tenant', e.tenant_name || e.tenant_id);
-        if (e.property_label) html += detailItemHtml_('Property', e.property_label);
+        if (e.tenant_id) {
+          html += detailItemHtml_(
+            e.tenant_name_basis === 'CURRENT' ? 'Tenant (current name)' : 'Tenant',
+            e.tenant_name || e.tenant_id
+          );
+        }
+        if (e.property_label) {
+          var propertyDetailLabel = e.property_basis === 'RECORDED'
+            ? 'Property (as recorded)'
+            : (e.property_basis === 'CURRENT' ? 'Property (current assignment)' : 'Property');
+          html += detailItemHtml_(propertyDetailLabel, e.property_label);
+        }
         if (e.operation_id) html += detailItemHtml_('Operation ID', e.operation_id);
         if (e.reason) html += detailItemHtml_('Reason', e.reason);
         html += renderValueList_('Previous values', e.previous);
@@ -4800,8 +4810,15 @@
               result.unresolved_count + ' operation' +
               (result.unresolved_count === 1 ? '' : 's') + ' need review.</strong>';
             (result.operations || []).forEach(function (op) {
+              var stateLabels = {
+                PRESENT: 'saved', NOT_APPLIED: 'not changed', CONFLICT: 'needs review',
+              };
+              var affected = (op.writes || []).map(function (w) {
+                return w.tab + ': ' + (stateLabels[w.state] || w.state);
+              }).join('; ');
               html += '<div style="margin-top:.5rem">' + escapeHtml(op.action || 'Operation') +
                 ' — ' + escapeHtml(op.status) + '. ' + escapeHtml(op.message || '') +
+                (affected ? ' Affected: ' + escapeHtml(affected) + '.' : '') +
                 ' <button class="btn btn-sm" data-recovery-id="' + escapeHtml(op.operation_id) +
                 '">Reconcile</button></div>';
             });
@@ -4924,11 +4941,15 @@
         var submittedNote = summary.mode_scope === 'LIVE'
           ? 'Confirmed live submissions' : 'Confirmed submissions in scope';
         tiles += dashboardTile('Notifications submitted', String(summary.submitted_count || 0), '', submittedNote);
-        tiles += dashboardTile('Unique tenants', String(summary.unique_tenants || 0), '', 'In the selected scope');
+        tiles += dashboardTile('Tenants with submitted notifications',
+          String(summary.unique_tenants || 0), '', 'Confirmed submissions only');
         tiles += dashboardTile('Email / SMS', String(summary.email_submitted || 0) + ' / ' +
           String(summary.sms_submitted || 0), '', 'Submissions by channel');
+        tiles += dashboardTile('Delivered / undelivered',
+          String(summary.delivered_count || 0) + ' / ' + String(summary.undelivered_count || 0),
+          '', 'Latest outcome; awaiting ' + String(summary.awaiting_delivery_count || 0));
         tiles += dashboardTile('Failed / unknown', String(summary.failed_attempts || 0) + ' / ' +
-          String(summary.unknown_outcomes || 0), '', 'Not counted as sent');
+          String(summary.unknown_outcomes || 0), '', 'No confirmed submission');
         document.getElementById('notif-summary').innerHTML = tiles;
 
         if (records.length === 0) {
@@ -4945,7 +4966,7 @@
             tr.innerHTML =
               '<td data-label="Date &amp; Time">' + escapeHtml(r.at_display || '—') + '</td>' +
               '<td data-label="Tenant">' + escapeHtml(r.tenant_name || '—') + '</td>' +
-              '<td data-label="Property">' + escapeHtml(r.property_label || '—') + '</td>' +
+              '<td data-label="Property (current)">' + escapeHtml(r.property_label || '—') + '</td>' +
               '<td data-label="Notification">' + escapeHtml(r.notice_label || '') + '</td>' +
               '<td data-label="Channel">' + escapeHtml(r.channel || '') + '</td>' +
               '<td data-label="Amount">' + escapeHtml(r.amount_label || '') + '</td>' +
@@ -5007,13 +5028,16 @@
         if (!r) return;
         document.getElementById('notification-detail-title').textContent = r.notice_label || 'Notification';
         var html = detailItemHtml_('Date & time', r.at_display || '—') +
-          detailItemHtml_('Tenant', r.tenant_name || '—') +
+          detailItemHtml_('Tenant (current name)', r.tenant_name || '—') +
+          detailItemHtml_('Current property assignment', r.property_label || '—') +
           detailItemHtml_('Channel', r.channel || '') +
           detailItemHtml_('Status', r.status_label || '') +
+          detailItemHtml_('Submission', r.submission_label || 'Not established') +
+          detailItemHtml_('Delivery outcome', r.delivery_label || 'Not established') +
           detailItemHtml_('Amount', r.amount_label || '') +
           detailItemHtml_('Execution mode', r.mode_label || '') +
           detailItemHtml_('Rent period / expiration', r.reference_label || '—');
-        if (r.recipient_masked) html += detailItemHtml_('Recipient (masked)', r.recipient_masked);
+        if (r.recipient_masked) html += detailItemHtml_('Recipient at submission (masked)', r.recipient_masked);
         if (r.run_id) html += detailItemHtml_('Run identifier', r.run_id);
         if (r.event_key) html += detailItemHtml_('Event ID', r.event_key);
         if (r.error_code) html += detailItemHtml_('Failure reason', r.error_code);

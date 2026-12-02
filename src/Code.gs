@@ -152,6 +152,9 @@ function importData(importRows, execute) {
     warnings: preview.warnings,
     reconciliation: reconciliation,
     imported: importResult.imported,
+    operation_id: importResult.operation_id || '',
+    partial: importResult.partial === true,
+    recovery_required: importResult.recovery_required === true,
     safeToProceed: importResult.errors.length === 0 && preview.errors.length === 0,
   };
 }

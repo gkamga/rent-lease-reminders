@@ -393,7 +393,10 @@ function saveOutstandingRent_(data) {
     }
 
     try {
-      setRows_('OutstandingRent', rows);
+      applyRowWritesUnderLock_('OutstandingRent', [{
+        kind: existingIndex === -1 ? 'create' : 'update',
+        key: existing.outstanding_id, row: existing,
+      }]);
       commitTrackedOperationUnderLock_(operation.operation_id, [buildAuditEntry_(
         'OUTSTANDING_RENT_SAVED', 'OUTSTANDING_RENT', existing.outstanding_id,
         before, after, auditReason, operation.actor

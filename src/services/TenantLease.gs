@@ -439,7 +439,9 @@ function saveProperty_(data) {
     }
 
     try {
-      setRows_('Properties', properties);
+      applyRowWritesUnderLock_('Properties', [{
+        kind: isNew ? 'create' : 'update', key: propertyId, row: after,
+      }]);
       commitTrackedOperationUnderLock_(operation.operation_id, [buildAuditEntry_(
         plannedAudit.action, plannedAudit.entity_type, plannedAudit.entity_id,
         plannedAudit.before, plannedAudit.after, plannedAudit.reason, operation.actor
@@ -541,7 +543,9 @@ function deactivateProperty_(propertyId, reason) {
     }
 
     try {
-      setRows_('Properties', properties);
+      applyRowWritesUnderLock_('Properties', [{
+        kind: 'update', key: propertyId, row: property,
+      }]);
       commitTrackedOperationUnderLock_(operation.operation_id, [buildAuditEntry_(
         'PROPERTY_DEACTIVATED', 'PROPERTY', propertyId, before, after,
         reason || 'Property deactivated', operation.actor
@@ -1019,10 +1023,7 @@ function saveTenant_(data) {
         after_digest: operationRowDigest_('Tenants', after),
       });
     }
-    var leaseRows = null;
     if (rentChanged) {
-      leaseRows = (allData.Leases || []).slice();
-      leaseRows[leaseUpdate.index] = leaseUpdate.row;
       var leaseAuditReason = 'Lease rent updated from tenant ' + tenantId;
       var moneySummary = leaseMoneyChangeSummary_(leaseUpdate.lease, leaseUpdate.row);
       if (moneySummary) {leaseAuditReason += ' — ' + moneySummary;}
@@ -1059,8 +1060,16 @@ function saveTenant_(data) {
     }
 
     try {
-      if (!tenantUnchanged) {setRows_('Tenants', tenants);}
-      if (rentChanged) {setRows_('Leases', leaseRows);}
+      if (!tenantUnchanged) {
+        applyRowWritesUnderLock_('Tenants', [{
+          kind: isNew ? 'create' : 'update', key: tenantId, row: after,
+        }]);
+      }
+      if (rentChanged) {
+        applyRowWritesUnderLock_('Leases', [{
+          kind: 'update', key: leaseUpdate.lease.lease_id, row: leaseUpdate.row,
+        }]);
+      }
       var businessEntries = [];
       for (var pa = 0; pa < plannedAudit.length; pa++) {
         businessEntries.push(buildAuditEntry_(
@@ -1187,7 +1196,9 @@ function authorizeTenantSms_(request) {
       };
     }
     try {
-      setRows_('Tenants', tenants);
+      applyRowWritesUnderLock_('Tenants', [{
+        kind: 'update', key: tenantId, row: tenant,
+      }]);
       commitTrackedOperationUnderLock_(operation.operation_id, [buildAuditEntry_(
         'TENANT_SMS_AUTHORIZED', 'TENANT', tenantId,
         JSON.stringify(before), JSON.stringify(after), reason, operation.actor
@@ -1301,6 +1312,7 @@ function authorizeTenantsSms_(request) {
     var auditEntries = [];
     var auditPayloads = [];
     var writeIntent = [];
+    var writeChanges = [];
     var now = new Date().toISOString();
     for (var t = 0; t < targets.length; t++) {
       var target = targets[t];
@@ -1319,6 +1331,7 @@ function authorizeTenantsSms_(request) {
         target.check.initials + ') on lease ' + target.check.lease_id +
         (consentFlagIsTrue_(tenant.sms_opt_out) ? '; tenant opt-out remains active' : '');
       changed.push(target.tenant_id);
+      writeChanges.push({ kind: 'update', key: target.tenant_id, row: tenant });
       writeIntent.push({
         tab: 'Tenants', key: 'tenant_id', id: target.tenant_id, kind: 'update',
         before_digest: beforeDigest,
@@ -1377,7 +1390,7 @@ function authorizeTenantsSms_(request) {
       };
     }
     try {
-      setRows_('Tenants', tenants);
+      applyRowWritesUnderLock_('Tenants', writeChanges);
       commitTrackedOperationUnderLock_(operation.operation_id, auditEntries, operation.actor);
     } catch (writeError) {
       return trackedMutationFailureResult_(operation.operation_id, writeError, {
@@ -1473,7 +1486,9 @@ function disableTenantSms_(tenantId, reason) {
       };
     }
     try {
-      setRows_('Tenants', tenants);
+      applyRowWritesUnderLock_('Tenants', [{
+        kind: 'update', key: tenantId, row: tenant,
+      }]);
       commitTrackedOperationUnderLock_(operation.operation_id, [buildAuditEntry_(
         'TENANT_SMS_AUTHORIZATION_DISABLED', 'TENANT', tenantId,
         JSON.stringify(before), JSON.stringify(after), auditReason, operation.actor
@@ -1569,7 +1584,9 @@ function reconcileSmsStop_(request) {
       };
     }
     try {
-      setRows_('Tenants', tenants);
+      applyRowWritesUnderLock_('Tenants', [{
+        kind: 'update', key: tenantId, row: tenant,
+      }]);
       commitTrackedOperationUnderLock_(operation.operation_id, [buildAuditEntry_(
         'TENANT_SMS_OPT_OUT_OWNER_RECONCILED', 'TENANT', tenantId,
         JSON.stringify(before), JSON.stringify(after), auditReason, operation.actor
@@ -1642,7 +1659,9 @@ function deactivateTenant_(tenantId, reason) {
     }
 
     try {
-      setRows_('Tenants', tenants);
+      applyRowWritesUnderLock_('Tenants', [{
+        kind: 'update', key: tenantId, row: tenant,
+      }]);
       commitTrackedOperationUnderLock_(operation.operation_id, [buildAuditEntry_(
         'TENANT_DEACTIVATED', 'TENANT', tenantId, before, after,
         reason || 'Tenant deactivated', operation.actor
@@ -1951,7 +1970,9 @@ function saveLease_(data) {
     }
 
     try {
-      setRows_('Leases', leases);
+      applyRowWritesUnderLock_('Leases', [{
+        kind: isNew ? 'create' : 'update', key: leaseId, row: after,
+      }]);
       commitTrackedOperationUnderLock_(operation.operation_id, [buildAuditEntry_(
         plannedAudit.action, plannedAudit.entity_type, plannedAudit.entity_id,
         plannedAudit.before, plannedAudit.after, plannedAudit.reason, operation.actor

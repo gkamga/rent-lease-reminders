@@ -5,7 +5,7 @@
 **Scope:** One landlord, approximately 50 tenants, existing Google Sheets workbook  
 **Inputs:** [`01-PRD.md`](01-PRD.md) and [`02-ARCHITECTURE.md`](02-ARCHITECTURE.md)
 
-> **Delivery status (2026-12-01).** INC-00 through INC-11 are merged to `main`; INC-09, INC-10 and INC-11 are formally accepted (INC-11: owner acceptance 2026-12-01, PR #29, merge `b3419dc`). INC-12 (FR-05 Ledger, FR-07 Notifications reporting, audit integrity/recovery and the late-fee explanation correction) is implemented on branch `inc-12-ledger-notifications`; evidence is in [`INC-12-REPORT.md`](INC-12-REPORT.md). INC-13 remains unauthorized. Production delivery stays disabled.
+> **Delivery status (2026-12-02).** INC-00 through INC-11 are merged to `main`; INC-09, INC-10 and INC-11 are formally accepted (INC-11: owner acceptance 2026-12-01, PR #29, merge `b3419dc`). INC-12 (FR-05 Ledger, FR-07 Notifications reporting, audit integrity/recovery, import batch tracking, targeted record writes, historical-basis labels and the late-fee explanation correction) is implemented on branch `inc-12-ledger-notifications` with its 2026-12-02 focused acceptance corrections; the authorized PR #30 merge is pending. Evidence is in [`INC-12-REPORT.md`](INC-12-REPORT.md). INC-13 remains unauthorized. Production delivery stays disabled.
 
 ## 1. Delivery approach
 

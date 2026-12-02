@@ -157,7 +157,11 @@ test('buildImportPreview passes on complete canonical synthetic data', () => {
   const preview = context.buildImportPreview_(input);
   assert.equal(preview.errors.length, 0, JSON.stringify(preview.errors));
   assert.equal(preview.warnings.length, 0, JSON.stringify(preview.warnings));
-  assert.ok(preview.readyTabs >= Object.keys(input).length);
+  // AuditLog is now an append-only protected journal; every other canonical
+  // tab is ready. Import must never erase the evidence it relies on.
+  assert.equal(preview.summary.AuditLog.status, 'SKIPPED');
+  assert.ok(/audit history/i.test(preview.summary.AuditLog.reason));
+  assert.equal(preview.readyTabs, Object.keys(input).length - 1);
   assert.ok(preview.reconciliation.discrepancyFree);
 });
 

@@ -500,7 +500,10 @@ test('import preview validates synthetic data successfully', () => {
 
   const preview = context.buildImportPreview_(canonicalData);
   assert.equal(preview.errors.length, 0, JSON.stringify(preview.errors.slice(0, 5)));
-  assert.equal(preview.readyTabs, Object.keys(canonicalData).length);
+  // AuditLog is an append-only protected journal; every other canonical tab is
+  // ready for import.
+  assert.equal(preview.summary.AuditLog.status, 'SKIPPED');
+  assert.equal(preview.readyTabs, Object.keys(canonicalData).length - 1);
   assert.ok(preview.reconciliation !== null);
 });
 

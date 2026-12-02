@@ -15,6 +15,7 @@ class MockSheet {
     this.lastRow_ = 1;
     this.lastCol_ = 0;
     this.writeCount = 0;
+    this.bulkReads = 0;
     this.failAt = 0;
   }
   getName() { return this.name; }
@@ -27,10 +28,19 @@ class MockSheet {
   getDataRange() { return new MockRange(this, 1, 1, Math.max(this.lastRow_, 1), Math.max(this.lastCol_, 1)); }
   clearContent() { this.rows = []; this.lastRow_ = 1; this.lastCol_ = 0; }
   appendRowValues(values) { this.setValuesAt(this.lastRow_ + 1, 1, [values]); }
-  setValuesAt(row, col, data) {
-    this.writeCount++;
+  shouldFailWrite_() {
+    if (Array.isArray(this.failAt)) {
+      return this.failAt.indexOf(this.writeCount) !== -1;
+    }
     if (this.failAt && this.writeCount === this.failAt) {
       this.failAt = 0;
+      return true;
+    }
+    return false;
+  }
+  setValuesAt(row, col, data) {
+    this.writeCount++;
+    if (this.shouldFailWrite_()) {
       throw new Error('INJECTED_WRITE_FAILURE:' + this.name);
     }
     for (let r = 0; r < data.length; r++) {
@@ -45,8 +55,7 @@ class MockSheet {
   }
   clearRangeValues(row, col, numRows, numCols) {
     this.writeCount++;
-    if (this.failAt && this.writeCount === this.failAt) {
-      this.failAt = 0;
+    if (this.shouldFailWrite_()) {
       throw new Error('INJECTED_WRITE_FAILURE:' + this.name);
     }
     for (let r = 0; r < numRows; r++) {
@@ -68,6 +77,7 @@ class MockRange {
     this.numCols = numCols;
   }
   getValues() {
+    if (this.numRows > 1) { this.sheet.bulkReads++; }
     const out = [];
     for (let r = 0; r < this.numRows; r++) {
       const rowIndex = this.row + r - 1;
@@ -349,6 +359,9 @@ test('Ledger handles unparseable history without showing raw JSON', () => {
 
 test('Ledger CSV escapes formulas, quotes, commas and line breaks', () => {
   const { context } = createRuntime(new MockSpreadsheet('Ledger'));
+  const exportResult = context.getLedgerCsv_({});
+  assert.ok(exportResult.csv.includes('Property basis'));
+  assert.ok(exportResult.csv.includes('Tenant name basis'));
   const csv = context.reportBuildCsv_(
     ['A', 'B'],
     [['=SUM(1,1)', 'a,b'], ['say "hi"', 'line\nbreak'], ['@cmd', '-5']]
@@ -514,6 +527,7 @@ test('notification CSV neutralizes formulas and excludes message bodies', () => 
   const csv = context.getNotificationCsv_({ mode: 'ALL' });
   assert.equal(csv.success, true);
   assert.ok(/Date & Time/.test(csv.csv));
+  assert.ok(/Submission,Delivery outcome/.test(csv.csv));
   assert.equal(/message body|subject/i.test(csv.csv), false);
 });
 
@@ -698,6 +712,195 @@ test('independent timestamps survive a partial cross-tab failure and its retry',
   assert.notEqual(context.getRows_('Leases').find(l => l.lease_id === 'L-001').updated_at, 'lease-old');
 });
 
+// =====================================================================
+// Import batch operation integrity (focused acceptance correction)
+// =====================================================================
+
+const IMPORT_PROPERTY = {
+  property_id: 'PROP-WR-02', property_label: 'Imported Property', address_1: '2 Synthetic Way',
+  city: 'Warner Robins', state: 'GA', zip: '31088', time_zone: 'America/New_York',
+  owner_id: 'OWN-001', location_is_fictional: 'True', unit: '', active: 'True', updated_at: 'now',
+};
+
+const IMPORT_TENANT = {
+  tenant_id: 'T-900', name: 'Imported Tenant', first_name: 'Imported', last_name: 'Tenant',
+  property: 'Imported Property', property_id: 'PROP-WR-02', unit: 'Unit-1',
+  email: 'imported.tenant@rent-fixture.test', phone_e164: '+14785550199', city: '', state: '', zip: '',
+  active: 'True', email_allowed: 'True', sms_consent: 'False', sms_opt_out: 'False',
+  preferred_channel: 'BOTH', occupancy: 'OCCUPIED', updated_at: 'now',
+};
+
+function importSetup() {
+  const ss = new MockSpreadsheet('INC-12-import');
+  const rt = createRuntime(ss);
+  populateSheet(rt.context, ss, 'Properties', [PROPERTY]);
+  populateSheet(rt.context, ss, 'Tenants', [TENANT]);
+  populateSheet(rt.context, ss, 'Leases', [LEASE]);
+  populateSheet(rt.context, ss, 'AuditLog', []);
+  return { ss, context: rt.context };
+}
+
+test('import writes durable intent before business tabs and records a truthful partial result', () => {
+  const { ss, context } = importSetup();
+  failWrite(ss, 'Tenants', 1); // the second tab fails
+
+  const result = context.executeImport_({
+    Properties: [IMPORT_PROPERTY],
+    Tenants: [IMPORT_TENANT],
+  });
+
+  assert.equal(result.partial, true);
+  assert.equal(result.recovery_required, true);
+  assert.deepEqual(Array.from(result.imported), ['Properties']);
+  assert.equal(context.getRows_('Properties').some(p => p.property_id === 'PROP-WR-02'), true,
+    'the completed tab is persisted');
+  assert.equal(context.getRows_('Tenants').find(t => t.tenant_id === 'T-001').name, 'Tenant One',
+    'the failed tab is unchanged');
+
+  const controls = controlAudit(context);
+  assert.equal(controls.filter(r => r.action === 'OPERATION_STARTED').length, 1,
+    'a STARTED marker exists before any business write');
+  assert.equal(controls.filter(r => r.action === 'OPERATION_COMMITTED').length, 0);
+  const business = businessAudit(context);
+  assert.equal(business.filter(r => r.action === 'IMPORT_PARTIAL').length, 1);
+  assert.equal(business.filter(r => r.action === 'IMPORT_APPLIED').length, 0,
+    'an incomplete import is never recorded as fully applied');
+
+  const recovery = context.getOperationRecoveryReport_();
+  assert.equal(recovery.unresolved_count, 1);
+  assert.equal(recovery.operations[0].status, 'PARTIAL');
+  const opId = recovery.operations[0].operation_id;
+  assert.equal(context.reconcileOperation_(opId, {}).success, false,
+    'a partial import needs explicit review');
+  assert.equal(context.reconcileOperation_(opId, {
+    acknowledge: true, reason: 'Verified the applied tab',
+  }).success, true);
+  assert.equal(context.getOperationRecoveryReport_().unresolved_count, 0);
+});
+
+test('import records no business change when its first write fails', () => {
+  const { ss, context } = importSetup();
+  failWrite(ss, 'Properties', 1);
+
+  const result = context.executeImport_({ Properties: [IMPORT_PROPERTY] });
+  assert.equal(result.partial, false);
+  assert.equal(result.recovery_required, true);
+  assert.deepEqual(Array.from(result.imported), []);
+  assert.equal(context.getRows_('Properties').some(p => p.property_id === 'PROP-WR-02'), false);
+  assert.equal(context.getRows_('Properties').length, 1,
+    'a failed replacement does not clear the existing rows first');
+  assert.equal(context.getRows_('Properties')[0].property_id, PROPERTY.property_id);
+  const business = businessAudit(context);
+  assert.equal(business.filter(r => r.action === 'IMPORT_FAILED').length, 1);
+  assert.equal(business.filter(r => r.action === 'IMPORT_APPLIED').length, 0);
+
+  const recovery = context.getOperationRecoveryReport_();
+  assert.equal(recovery.operations[0].status, 'FAILED_NOT_APPLIED');
+  const closed = context.reconcileOperation_(recovery.operations[0].operation_id, {});
+  assert.equal(closed.success, true);
+  assert.equal(closed.outcome, 'MARKED_NOT_APPLIED');
+  assert.equal(businessAudit(context).filter(
+    r => r.action === 'IMPORT_APPLIED' || r.action === 'PROPERTY_CREATED'
+  ).length, 0, 'no business success audit is fabricated for a no-op failure');
+});
+
+test('a replacement keeps the new content when removing surplus rows fails', () => {
+  const { ss, context } = importSetup();
+  const second = { ...PROPERTY, property_id: 'PROP-WR-03', property_label: 'Third Property' };
+  const third = { ...PROPERTY, property_id: 'PROP-WR-04', property_label: 'Fourth Property' };
+  populateSheet(context, ss, 'Properties', [PROPERTY, second, third]);
+  failWrite(ss, 'Properties', 2); // 1 = write the new rows, 2 = remove the surplus rows
+
+  const result = context.executeImport_({ Properties: [IMPORT_PROPERTY] });
+  assert.equal(result.partial, true);
+  const rows = context.getRows_('Properties');
+  assert.ok(rows.some(p => p.property_id === 'PROP-WR-02'),
+    'the replacement is written before any destructive step');
+  assert.ok(rows.some(p => p.property_id === second.property_id),
+    'a failed surplus-row removal leaves the old surplus rows rather than erasing the tab');
+
+  const recovery = context.getOperationRecoveryReport_();
+  assert.equal(recovery.operations[0].status, 'CONFLICT',
+    'an incompletely replaced tab is a conflict, not a clean success');
+  assert.equal(context.reconcileOperation_(recovery.operations[0].operation_id, {}).success, false);
+});
+
+test('an import whose business writes completed but audit append failed is recoverable', () => {
+  const { ss, context } = importSetup();
+  failWrite(ss, 'AuditLog', 2); // 1 = STARTED, 2 = commit batch
+
+  const result = context.executeImport_({ Properties: [IMPORT_PROPERTY] });
+  assert.equal(result.partial, true);
+  assert.equal(result.recovery_required, true);
+  assert.equal(context.getRows_('Properties').some(p => p.property_id === 'PROP-WR-02'), true);
+  assert.equal(businessAudit(context).filter(r => r.action === 'IMPORT_APPLIED').length, 0);
+
+  const recovery = context.getOperationRecoveryReport_();
+  const op = recovery.operations[0];
+  assert.equal(op.status, 'COMPLETE_AUDIT_PENDING');
+  const reconciled = context.reconcileOperation_(op.operation_id, {});
+  assert.equal(reconciled.success, true);
+  assert.equal(reconciled.outcome, 'AUDIT_COMPLETED');
+  assert.equal(businessAudit(context).filter(r => r.action === 'IMPORT_APPLIED').length, 1);
+  assert.equal(context.getOperationRecoveryReport_().unresolved_count, 0);
+  assert.equal(context.reconcileOperation_(op.operation_id, {}).already_resolved, true);
+  assert.equal(businessAudit(context).filter(r => r.action === 'IMPORT_APPLIED').length, 1,
+    'a duplicate recovery request never adds a second success audit');
+});
+
+test('recovery does not depend on the failure marker being appended', () => {
+  const { ss, context } = importSetup();
+  failWrite(ss, 'Tenants', 1);
+  failWrite(ss, 'AuditLog', [2, 3]); // STARTED succeeds; PARTIAL and FAILED markers fail
+
+  const result = context.executeImport_({
+    Properties: [IMPORT_PROPERTY],
+    Tenants: [IMPORT_TENANT],
+  });
+  assert.equal(result.partial, true);
+
+  const controls = controlAudit(context);
+  assert.equal(controls.filter(r => r.action === 'OPERATION_STARTED').length, 1);
+  assert.equal(controls.filter(r => r.action === 'OPERATION_FAILED').length, 0,
+    'the process died before the failure marker could be recorded');
+
+  const recovery = context.getOperationRecoveryReport_();
+  assert.equal(recovery.unresolved_count, 1);
+  assert.equal(recovery.operations[0].status, 'PARTIAL',
+    'the persisted rows remain sufficient to identify the unresolved operation');
+});
+
+test('a converged retry resolves the new import without fabricating the old one', () => {
+  const { ss, context } = importSetup();
+  failWrite(ss, 'Tenants', 1);
+  assert.equal(context.executeImport_({
+    Properties: [IMPORT_PROPERTY],
+    Tenants: [IMPORT_TENANT],
+  }).partial, true);
+  const oldOp = context.getOperationRecoveryReport_().operations[0].operation_id;
+
+  const retry = context.executeImport_({
+    Properties: [IMPORT_PROPERTY],
+    Tenants: [IMPORT_TENANT],
+  });
+  assert.equal(retry.partial, false);
+  assert.deepEqual(Array.from(retry.imported), ['Properties', 'Tenants']);
+  assert.equal(businessAudit(context).filter(r => r.action === 'IMPORT_APPLIED').length, 1,
+    'the retry records one successful import');
+  assert.equal(context.getRows_('Properties').filter(p => p.property_id === 'PROP-WR-02').length, 1,
+    'the replacement is idempotent');
+  assert.equal(context.getRows_('Tenants').filter(t => t.tenant_id === 'T-900').length, 1);
+
+  const oldRecovery = context.getOperationRecoveryReport_();
+  assert.equal(oldRecovery.unresolved_count, 1);
+  assert.equal(oldRecovery.operations[0].operation_id, oldOp);
+  assert.equal(context.reconcileOperation_(oldOp, {}).success, false,
+    'a later retry does not fabricate the failed operation audit');
+  assert.equal(context.reconcileOperation_(oldOp, {
+    acknowledge: true, reason: 'Retry completed the import',
+  }).success, true);
+});
+
 test('late-fee approval is idempotent and audited once', () => {
   const ss = new MockSpreadsheet('INC-12-fee');
   const rt = createRuntime(ss);
@@ -840,16 +1043,67 @@ test('reconcileOperation_ rejects a malformed operation id', () => {
   assert.equal(result.success, false);
 });
 
-test('an undelivered message is failed, never counted as a submission', () => {
+test('confirmed submission and latest delivery outcome are counted separately', () => {
+  const { context } = createRuntime(new MockSpreadsheet('N'));
+  const smsSid = 'SM' + 'a'.repeat(32);
+  const rows = [
+    // MailApp returned successfully: submission confirmed, delivery not established.
+    { ...SEND_BASE, event_key: 'EMAIL_ACCEPTED', channel: 'EMAIL', status: 'ACCEPTED' },
+    // SMS provider accepted the message.
+    { ...SEND_BASE, event_key: 'SMS_ACCEPTED', channel: 'SMS', status: 'ACCEPTED', provider_id: smsSid },
+    // Genuine delivery receipt.
+    { ...SEND_BASE, event_key: 'SMS_DELIVERED', channel: 'SMS', status: 'DELIVERED', provider_id: smsSid },
+    // Confirmed provider acceptance, then the provider reported non-delivery.
+    { ...SEND_BASE, event_key: 'SMS_UNDELIVERED', channel: 'SMS', status: 'UNDELIVERED', provider_id: smsSid },
+    // Immediate rejection with no acceptance.
+    { ...SEND_BASE, event_key: 'EMAIL_FAILED', channel: 'EMAIL', status: 'FAILED' },
+    // Ambiguous provider outcome.
+    { ...SEND_BASE, event_key: 'EMAIL_UNKNOWN', channel: 'EMAIL', status: 'UNKNOWN_REVIEW' },
+  ];
+  const report = plain(context.buildNotificationReport_(notificationData(rows), { mode: 'ALL' }));
+  const byKey = {};
+  for (const record of report.records) { byKey[record.event_key] = record; }
+
+  assert.equal(byKey.EMAIL_ACCEPTED.submitted, true);
+  assert.equal(byKey.EMAIL_ACCEPTED.delivery_status, 'NOT_ESTABLISHED');
+  assert.equal(byKey.SMS_ACCEPTED.submitted, true);
+  assert.equal(byKey.SMS_DELIVERED.submitted, true);
+  assert.equal(byKey.SMS_DELIVERED.delivered, true);
+  assert.equal(byKey.SMS_DELIVERED.delivery_status, 'DELIVERED');
+  assert.equal(byKey.SMS_UNDELIVERED.submitted, true,
+    'an accepted submission is not erased by a later undelivered status');
+  assert.equal(byKey.SMS_UNDELIVERED.delivered, false);
+  assert.equal(byKey.SMS_UNDELIVERED.undelivered, true);
+  assert.equal(byKey.SMS_UNDELIVERED.delivery_status, 'UNDELIVERED');
+  assert.equal(byKey.SMS_UNDELIVERED.submission_label, 'Confirmed');
+  assert.equal(byKey.SMS_UNDELIVERED.delivery_label, 'Undelivered');
+  assert.equal(byKey.EMAIL_ACCEPTED.submission_label, 'Confirmed');
+  assert.equal(byKey.EMAIL_ACCEPTED.delivery_label, 'Not established');
+  assert.equal(byKey.EMAIL_FAILED.submission_label, 'Not accepted');
+  assert.equal(byKey.EMAIL_FAILED.submitted, false);
+  assert.equal(byKey.EMAIL_FAILED.failed, true);
+  assert.equal(byKey.EMAIL_UNKNOWN.submitted, false);
+  assert.equal(byKey.EMAIL_UNKNOWN.unknown, true);
+
+  assert.equal(report.summary.submitted_count, 4, 'accepted, delivered and undelivered are confirmed submissions');
+  assert.equal(report.summary.delivered_count, 1);
+  assert.equal(report.summary.undelivered_count, 1);
+  assert.equal(report.summary.awaiting_delivery_count, 2);
+  assert.equal(report.summary.failed_attempts, 1, 'only the immediate rejection is a failed attempt');
+  assert.equal(report.summary.unknown_outcomes, 1);
+  assert.equal(report.summary.unique_tenants, 1);
+});
+
+test('an undelivered status without acceptance evidence is not counted', () => {
   const { context } = createRuntime(new MockSpreadsheet('N'));
   const report = plain(context.buildNotificationReport_(notificationData([
-    { ...SEND_BASE, channel: 'SMS', status: 'UNDELIVERED' },
+    { ...SEND_BASE, channel: 'SMS', status: 'UNDELIVERED', provider_id: '' },
   ]), { mode: 'ALL' }));
-  assert.equal(report.records[0].status_label, 'Undelivered');
+  assert.equal(report.records[0].status_label, 'Undelivered — submission not established');
   assert.equal(report.records[0].submitted, false);
-  assert.equal(report.records[0].failed, true);
+  assert.equal(report.records[0].unknown, true);
   assert.equal(report.summary.submitted_count, 0);
-  assert.equal(report.summary.failed_attempts, 1);
+  assert.equal(report.summary.unknown_outcomes, 1);
 });
 
 // =====================================================================
@@ -951,4 +1205,452 @@ test('an unknown channel is labeled Unknown and is not counted as email', () => 
   assert.equal(report.summary.email_submitted, 0);
   assert.equal(report.summary.sms_submitted, 0);
   assert.equal(report.summary.submitted_count, 1);
+});
+
+// =====================================================================
+// Representative synthetic history scale (10,000 records)
+// =====================================================================
+
+test('10,000-record history stays bounded, filtered and internally consistent', (t) => {
+  const ss = new MockSpreadsheet('INC-12-scale');
+  const rt = createRuntime(ss);
+  const context = rt.context;
+  const recordCount = 10000;
+  const tenantCount = 50;
+  const propertyCount = 10;
+  const tenantId = i => 'T-' + String((i % tenantCount) + 1).padStart(3, '0');
+  const propertyId = i => 'PROP-WR-' + String((i % propertyCount) + 1).padStart(2, '0');
+
+  const tenants = [];
+  for (let i = 0; i < tenantCount; i++) {
+    tenants.push({ ...TENANT, tenant_id: tenantId(i), name: 'Tenant ' + (i + 1), property_id: propertyId(i) });
+  }
+  const properties = [];
+  for (let i = 0; i < propertyCount; i++) {
+    properties.push({ ...PROPERTY, property_id: propertyId(i), property_label: 'Property ' + (i + 1) });
+  }
+
+  const actions = ['TENANT_UPDATED', 'LEASE_UPDATED', 'PROPERTY_UPDATED', 'PAYMENT_RECONCILED', 'OUTSTANDING_RENT_SAVED'];
+  const statuses = ['ACCEPTED', 'DELIVERED', 'UNDELIVERED', 'FAILED', 'UNKNOWN_REVIEW', 'RESERVED'];
+  const types = ['UPCOMING_RENT', 'OVERDUE_RENT', 'LEASE_RENEWAL'];
+  const modes = ['-LIVE', '-TEST', '-DRY', '-UNKNOWN'];
+  const smsSid = 'SM' + 'b'.repeat(32);
+  const audits = [];
+  const sends = [];
+  let expectedTenantOne = 0;
+
+  for (let i = 0; i < recordCount; i++) {
+    const tid = tenantId(i);
+    const pid = propertyId(i);
+    const action = actions[i % actions.length];
+    const month = String((i % 12) + 1).padStart(2, '0');
+    const day = String((i % 28) + 1).padStart(2, '0');
+    const at = '2026-' + month + '-' + day + 'T09:00:00-05:00';
+    let entityType = 'TENANT';
+    let entityId = tid;
+    let before = '';
+    let after = '';
+    if (action === 'TENANT_UPDATED') {
+      before = JSON.stringify({ tenant_id: tid, property_id: pid, unit: 'U1' });
+      after = JSON.stringify({ tenant_id: tid, property_id: pid, unit: 'U2' });
+    } else if (action === 'LEASE_UPDATED') {
+      entityType = 'LEASE';
+      entityId = 'L-' + String((i % 500) + 1).padStart(3, '0');
+      before = JSON.stringify({ tenant_id: tid, rent_cents: '100000', tenant_rent_cents: '50000' });
+      after = JSON.stringify({ tenant_id: tid, rent_cents: '110000', tenant_rent_cents: '55000' });
+    } else if (action === 'PROPERTY_UPDATED') {
+      entityType = 'PROPERTY';
+      entityId = pid;
+      before = JSON.stringify({ property_id: pid, property_label: 'Old ' + pid });
+      after = JSON.stringify({ property_id: pid, property_label: 'Property ' + pid });
+    } else if (action === 'PAYMENT_RECONCILED') {
+      entityType = 'PAYMENT';
+      entityId = 'PMT-' + String((i % 900) + 1).padStart(5, '0');
+      before = JSON.stringify({ tenant_id: tid, amount_cents: '1000', status: 'UNRECONCILED' });
+      after = JSON.stringify({ tenant_id: tid, amount_cents: '1000', status: 'RECONCILED' });
+    } else {
+      entityType = 'OUTSTANDING_RENT';
+      entityId = 'OST-' + String((i % 900) + 1).padStart(5, '0');
+      // Some historical rows have no parseable snapshot.
+      if (i % 7 === 0) { after = '[legacy]'; } else {
+        after = JSON.stringify({ tenant_id: tid, amount_cents: '2500', as_of_date: '2026-' + month + '-05', rent_period: '2026-' + month });
+      }
+    }
+    if (tid === 'T-001' && action !== 'PROPERTY_UPDATED' &&
+        !(action === 'OUTSTANDING_RENT_SAVED' && i % 7 === 0)) { expectedTenantOne++; }
+    audits.push({
+      audit_id: 'AUD-' + String(i + 1).padStart(5, '0'), at,
+      actor: i % 2 === 0 ? 'owner@foundation.test' : 'helper@foundation.test',
+      action, entity_type: entityType, entity_id: entityId,
+      reason: action.replace(/_/g, ' ').toLowerCase() + ' ' + i,
+      before_redacted: before, after_redacted: after,
+    });
+
+    const status = statuses[i % statuses.length];
+    const channel = i % 2 === 0 ? 'EMAIL' : 'SMS';
+    const mode = modes[i % modes.length];
+    const runId = 'RUN-2026' + month + day + '-UPCOMING_RENT' + mode;
+    const noticeType = types[i % types.length];
+    const providerId = (status === 'DELIVERED' || (status === 'UNDELIVERED' && channel === 'SMS'))
+      ? smsSid : '';
+    sends.push({
+      event_key: noticeType + '|' + tid + '|2026-' + month + '|' + channel,
+      run_id: runId, notice_type: noticeType, tenant_id: tid,
+      lease_id: 'L-' + String((i % 500) + 1).padStart(3, '0'),
+      rent_period: noticeType === 'LEASE_RENEWAL' ? '2026-' + month + '-20' : '2026-' + month,
+      channel,
+      recipient_masked: channel === 'SMS' ? '***0101' : 'te***@rent-fixture.test',
+      amount_snapshot_cents: noticeType === 'LEASE_RENEWAL' ? '' : (i % 11 === 0 ? '' : String(45000 + i)),
+      template_version: '1.0', status, provider_id: providerId,
+      error_code: '', attempted_at: at, updated_at: at,
+    });
+  }
+
+  // Independent expected summary: collapse duplicate event keys by evidence
+  // strength exactly once, then count confirmed submissions.
+  const evidenceRank = row => {
+    if (row.status === 'DELIVERED') { return 6; }
+    if (row.status === 'UNDELIVERED' && row.provider_id !== '') { return 5; }
+    if (row.status === 'ACCEPTED') { return 4; }
+    if (row.status === 'FAILED') { return 3; }
+    if (row.status === 'UNKNOWN_REVIEW') { return 2; }
+    if (row.status === 'RESERVED' || row.status === 'SUBMITTING') { return 1; }
+    return 0;
+  };
+  const confirmed = row => row.status === 'ACCEPTED' || row.status === 'DELIVERED' ||
+    (row.status === 'UNDELIVERED' && row.provider_id !== '');
+  const keptByKey = new Map();
+  for (const row of sends) {
+    const current = keptByKey.get(row.event_key);
+    if (!current || evidenceRank(row) >= evidenceRank(current)) { keptByKey.set(row.event_key, row); }
+  }
+  let expectedSubmitted = 0;
+  let expectedLiveSubmitted = 0;
+  let expectedDelivered = 0;
+  let expectedUndelivered = 0;
+  const expectedTenants = new Set();
+  for (const row of keptByKey.values()) {
+    if (!confirmed(row)) { continue; }
+    expectedSubmitted++;
+    if (/-LIVE$/.test(row.run_id)) { expectedLiveSubmitted++; }
+    if (row.status === 'DELIVERED') { expectedDelivered++; }
+    if (row.status === 'UNDELIVERED') { expectedUndelivered++; }
+    expectedTenants.add(row.tenant_id);
+  }
+
+  const runs = [];
+  for (let i = 0; i < 30; i++) {
+    runs.push({
+      run_id: 'RUN-2026' + String((i % 12) + 1).padStart(2, '0') + '01-UPCOMING_RENT-LIVE',
+      job_name: types[i % types.length], scheduled_for: '2026-' + String((i % 12) + 1).padStart(2, '0') + '-01',
+      started_at: '2026-' + String((i % 12) + 1).padStart(2, '0') + '-01T09:00:00-05:00',
+      ended_at: '2026-' + String((i % 12) + 1).padStart(2, '0') + '-01T09:01:00-05:00',
+      status: 'COMPLETED_LIVE', eligible_count: '10', sent_count: '8', held_count: '1',
+      failed_count: '1', error_summary: '',
+    });
+  }
+
+  populateSheet(context, ss, 'Tenants', tenants);
+  populateSheet(context, ss, 'Properties', properties);
+  populateSheet(context, ss, 'AuditLog', audits);
+  populateSheet(context, ss, 'SendLog', sends);
+  populateSheet(context, ss, 'RunLog', runs);
+
+  const resetReads = () => { ss.getSheets().forEach(sheet => { sheet.bulkReads = 0; }); };
+  const bulkReads = () => ss.getSheets().reduce((total, sheet) => total + sheet.bulkReads, 0);
+
+  resetReads();
+  const ledgerStart = Date.now();
+  const ledgerPage = plain(context.getLedgerEntries_({ pageSize: 200, page: 1 }));
+  const ledgerMs = Date.now() - ledgerStart;
+  assert.equal(ledgerPage.total_matches, recordCount);
+  assert.equal(ledgerPage.entries.length, 200, 'the browser receives one bounded page');
+  assert.equal(ledgerPage.page_count, 50);
+  assert.ok(ledgerPage.entries[0].at_epoch >= ledgerPage.entries[1].at_epoch, 'newest first');
+  assert.ok(bulkReads() <= 6, 'one bulk read per referenced tab, not per row');
+
+  const ledgerFiltered = plain(context.getLedgerEntries_({ tenantId: 'T-001', pageSize: 200 }));
+  assert.equal(ledgerFiltered.total_matches, expectedTenantOne);
+  assert.equal(plain(context.getLedgerEntries_({ tenantId: 'T-999' })).total_matches, 0);
+  const ledgerCsv = context.getLedgerCsv_({ tenantId: 'T-001' });
+  assert.equal(ledgerCsv.row_count, expectedTenantOne);
+  assert.equal(ledgerCsv.truncated, false);
+
+  resetReads();
+  const notifStart = Date.now();
+  const notifPage = plain(context.getNotificationReport_({ mode: 'ALL', pageSize: 200, page: 1 }));
+  const notifMs = Date.now() - notifStart;
+  assert.equal(notifPage.total_matches, recordCount);
+  assert.equal(notifPage.records.length, 200, 'the browser receives one bounded page');
+  assert.equal(notifPage.page_count, 50);
+  assert.equal(notifPage.summary.total_records, recordCount);
+  assert.equal(notifPage.summary.submitted_count, expectedSubmitted,
+    'the summary spans every matching record, not only the visible page');
+  assert.equal(notifPage.summary.unique_tenants, expectedTenants.size);
+  assert.equal(notifPage.summary.delivered_count, expectedDelivered);
+  assert.equal(notifPage.summary.undelivered_count, expectedUndelivered);
+  assert.ok(bulkReads() <= 8, 'one bulk read per referenced tab, not per row');
+
+  const live = plain(context.getNotificationReport_({ mode: 'LIVE', pageSize: 200, page: 1 }));
+  assert.equal(live.summary.submitted_count, expectedLiveSubmitted);
+  assert.equal(plain(context.getNotificationReport_({ search: 'no-such-tenant' })).total_matches, 0);
+  const notifCsv = context.getNotificationCsv_({ mode: 'ALL', type: 'UPCOMING_RENT' });
+  assert.ok(notifCsv.row_count > 0);
+  assert.equal(notifCsv.truncated, false);
+
+  t.diagnostic('10k ledger page: ' + ledgerMs + ' ms; 10k notification page: ' + notifMs + ' ms (local Node, synthetic)');
+  assert.ok(ledgerMs < 20000, 'local ledger build stays within a generous bound');
+  assert.ok(notifMs < 20000, 'local notification build stays within a generous bound');
+});
+
+// =====================================================================
+// Historical reporting identity and privacy basis
+// =====================================================================
+
+test('Ledger labels a property snapshot as recorded and a current lookup as current', () => {
+  const data = {
+    AuditLog: [
+      { audit_id: 'AUD-00001', at: '2026-11-01T09:00:00-05:00', actor: 'owner@foundation.test', action: 'PROPERTY_UPDATED', entity_type: 'PROPERTY', entity_id: 'PROP-WR-01', reason: 'Property renamed', before_redacted: JSON.stringify({ property_id: 'PROP-WR-01', property_label: 'Old Name' }), after_redacted: JSON.stringify({ property_id: 'PROP-WR-01', property_label: 'New Name' }) },
+      { audit_id: 'AUD-00002', at: '2026-11-02T09:00:00-05:00', actor: 'owner@foundation.test', action: 'TENANT_UPDATED', entity_type: 'TENANT', entity_id: 'T-001', reason: 'Tenant moved', before_redacted: JSON.stringify({ tenant_id: 'T-001', property_id: 'PROP-WR-01', unit: 'U1' }), after_redacted: JSON.stringify({ tenant_id: 'T-001', property_id: 'PROP-WR-02', unit: 'U1' }) },
+    ],
+    Tenants: [{ ...TENANT, name: 'Renamed Tenant', property_id: 'PROP-WR-02' }],
+    Properties: [
+      { ...PROPERTY, property_id: 'PROP-WR-01', property_label: 'Renamed Later' },
+      { ...PROPERTY, property_id: 'PROP-WR-02', property_label: 'Current Property' },
+    ],
+    Leases: [],
+  };
+  const { context } = createRuntime(new MockSpreadsheet('Ledger'));
+  const entries = plain(context.buildLedgerEntries_(data, {}));
+  const propertyEvent = entries.find(e => e.action === 'PROPERTY_UPDATED');
+  assert.equal(propertyEvent.property_label, 'New Name', 'the recorded snapshot label is used');
+  assert.equal(propertyEvent.property_basis, 'RECORDED');
+  const tenantEvent = entries.find(e => e.action === 'TENANT_UPDATED');
+  assert.equal(tenantEvent.tenant_name, 'Renamed Tenant');
+  assert.equal(tenantEvent.tenant_name_basis, 'CURRENT');
+  assert.equal(tenantEvent.property_label, 'Current Property');
+  assert.equal(tenantEvent.property_basis, 'CURRENT', 'a current assignment is labeled current');
+  assert.ok(tenantEvent.previous.some(v => v.label === 'Property' && v.value === 'PROP-WR-01'),
+    'the previous assignment remains the historical snapshot value');
+  assert.ok(tenantEvent.next.some(v => v.label === 'Property' && v.value === 'PROP-WR-02'));
+});
+
+test('Notifications label current tenant/property lookups and keep the recorded recipient', () => {
+  const { context } = createRuntime(new MockSpreadsheet('N'));
+  const report = plain(context.buildNotificationReport_(notificationData([
+    { ...SEND_BASE, tenant_id: 'T-001', recipient_masked: 'ol***@rent-fixture.test' },
+  ]), { mode: 'ALL' }));
+  const record = report.records[0];
+  assert.equal(record.tenant_name_basis, 'CURRENT');
+  assert.equal(record.property_basis, 'CURRENT');
+  assert.equal(record.recipient_masked, 'ol***@rent-fixture.test',
+    'the masked recipient is the value recorded at submission');
+  assert.equal(report.basis.recipient, 'RECORDED_AT_SUBMISSION');
+  assert.equal(report.basis.property, 'CURRENT');
+
+  const missingTenant = plain(context.buildNotificationReport_({
+    SendLog: [{ ...SEND_BASE, tenant_id: 'T-999' }],
+    RunLog: [], Tenants: [TENANT], Properties: [PROPERTY],
+  }, { mode: 'ALL' })).records[0];
+  assert.equal(missingTenant.tenant_name, 'T-999');
+  assert.equal(missingTenant.tenant_name_basis, 'ID_ONLY');
+  assert.equal(missingTenant.property_basis, 'UNAVAILABLE');
+  assert.equal(missingTenant.property_label, '', 'a missing historical property is not fabricated');
+});
+
+// =====================================================================
+// Abrupt interruption and acknowledgement semantics (focused verification)
+// =====================================================================
+
+test('an abrupt interruption with no failure marker remains recoverable from STARTED', () => {
+  const { ss, context } = setup();
+  failWrite(ss, 'Leases', 1);      // the second business write fails
+  failWrite(ss, 'AuditLog', [2, 3]); // the failure marker cannot be appended
+
+  const result = context.saveTenant_(savePayload());
+  assert.equal(result.success, false);
+  assert.equal(result.partial, true);
+  const controls = controlAudit(context);
+  assert.equal(controls.filter(r => r.action === 'OPERATION_STARTED').length, 1);
+  assert.equal(controls.filter(r => r.action === 'OPERATION_FAILED').length, 0,
+    'recovery does not depend on a catch block successfully recording a failure');
+
+  const recovery = context.getOperationRecoveryReport_();
+  assert.equal(recovery.unresolved_count, 1);
+  assert.equal(recovery.operations[0].status, 'PARTIAL',
+    'the persisted rows identify the unresolved operation');
+});
+
+test('acknowledging a partial operation never claims reconciliation or changes data', () => {
+  const { ss, context } = setup();
+  failWrite(ss, 'Leases', 1);
+  assert.equal(context.saveTenant_(savePayload()).partial, true);
+  const op = context.getOperationRecoveryReport_().operations[0];
+  const businessBefore = businessAudit(context).length;
+
+  const acknowledged = context.reconcileOperation_(op.operation_id, {
+    acknowledge: true, reason: 'Owner reviewed the partial save',
+  });
+  assert.equal(acknowledged.success, true);
+  assert.equal(acknowledged.outcome, 'ACKNOWLEDGED_PARTIAL');
+  assert.notEqual(acknowledged.outcome, 'AUDIT_COMPLETED',
+    'acknowledgement is not successful reconciliation');
+  assert.equal(businessAudit(context).length, businessBefore,
+    'no business audit or financial correction is fabricated');
+  assert.equal(context.getRows_('Tenants').find(t => t.tenant_id === 'T-001').unit, 'Unit-2');
+  assert.equal(context.getRows_('Leases').find(l => l.lease_id === 'L-001').rent_cents, '150000');
+  assert.equal(context.getOperationRecoveryReport_().unresolved_count, 0);
+  assert.equal(context.getRows_('AuditLog').filter(r => r.action === 'OPERATION_RECOVERED').length, 1);
+});
+
+test('inactive tenants and deactivated properties remain historically accessible', () => {
+  const data = {
+    AuditLog: [
+      { audit_id: 'AUD-00001', at: '2026-09-01T09:00:00-05:00', actor: 'owner@foundation.test', action: 'TENANT_DEACTIVATED', entity_type: 'TENANT', entity_id: 'T-001', reason: 'Tenant deactivated', before_redacted: JSON.stringify({ tenant_id: 'T-001', property_id: 'PROP-WR-01', active: 'True' }), after_redacted: JSON.stringify({ tenant_id: 'T-001', property_id: 'PROP-WR-01', active: 'False' }) },
+    ],
+    Tenants: [{ ...TENANT, active: 'False', name: 'Inactive Tenant' }],
+    Properties: [{ ...PROPERTY, active: 'False', property_label: 'Deactivated Property' }],
+    Leases: [],
+  };
+  const { context } = createRuntime(new MockSpreadsheet('Ledger'));
+  const entry = plain(context.buildLedgerEntries_(data, {})).find(e => e.action === 'TENANT_DEACTIVATED');
+  assert.equal(entry.tenant_name, 'Inactive Tenant');
+  assert.equal(entry.tenant_name_basis, 'CURRENT');
+  assert.equal(entry.property_label, 'Deactivated Property',
+    'an inactive record is still identified by its stable snapshot id');
+
+  const report = plain(context.buildNotificationReport_(notificationData([
+    { ...SEND_BASE, tenant_id: 'T-001' },
+  ]), { mode: 'ALL' }));
+  assert.equal(report.records[0].tenant_name, 'Tenant One');
+  assert.equal(report.summary.submitted_count, 1);
+});
+
+test('the owner-facing import result carries the operation id and recovery flag', () => {
+  const { ss, context } = importSetup();
+  failWrite(ss, 'Properties', 1);
+  const result = plain(context.importData({ Properties: [IMPORT_PROPERTY] }, true));
+  assert.equal(result.outcome, 'PARTIAL');
+  assert.equal(result.recovery_required, true);
+  assert.match(result.operation_id, /^OP-\d{5}$/);
+  assert.equal(result.imported.length, 0);
+  assert.ok(result.errors.join(' ').includes('Failed to import Properties'));
+});
+
+test('an import cannot replace the append-only audit history', () => {
+  const { ss, context } = importSetup();
+  const historical = {
+    audit_id: 'AUD-00001', at: '2026-11-01T09:00:00-05:00', actor: 'owner@foundation.test',
+    action: 'TENANT_UPDATED', entity_type: 'TENANT', entity_id: 'T-001',
+    reason: 'Historical entry', before_redacted: '', after_redacted: '',
+  };
+  populateSheet(context, ss, 'AuditLog', [historical]);
+
+  const result = context.executeImport_({
+    AuditLog: [{
+      audit_id: 'AUD-99999', at: '2026-12-01T09:00:00-05:00', actor: 'owner@foundation.test',
+      action: 'TENANT_UPDATED', entity_type: 'TENANT', entity_id: 'T-999',
+      reason: 'Imported entry', before_redacted: '', after_redacted: '',
+    }],
+    Properties: [IMPORT_PROPERTY],
+  });
+
+  assert.equal(result.partial, false);
+  assert.deepEqual(Array.from(result.imported), ['Properties']);
+  const auditRows = context.getRows_('AuditLog');
+  assert.ok(auditRows.some(r => r.audit_id === 'AUD-00001'),
+    'existing audit history is preserved');
+  assert.equal(auditRows.some(r => r.audit_id === 'AUD-99999'), false,
+    'the protected AuditLog tab is not replaced by the import');
+  assert.ok(auditRows.some(r => r.action === 'OPERATION_STARTED'));
+  assert.ok(auditRows.some(r => r.action === 'OPERATION_COMMITTED'));
+  assert.ok(auditRows.some(r => r.action === 'IMPORT_APPLIED'));
+
+  const preview = plain(context.buildImportPreview_({ AuditLog: [{}] }));
+  assert.equal(preview.summary.AuditLog.status, 'SKIPPED');
+  assert.ok(/audit history/i.test(preview.summary.AuditLog.reason));
+});
+
+test('a silent interruption followed by a retry never fabricates a duplicate audit', () => {
+  const { ss, context } = setup();
+  failWrite(ss, 'Leases', 1); // Tenants lands, Leases does not
+  assert.equal(context.saveTenant_(savePayload()).partial, true);
+
+  // Simulate the process dying before OPERATION_FAILED could be recorded: the
+  // STARTED row is the only evidence that survives.
+  const auditWithoutFailure = context.getRows_('AuditLog')
+    .filter(row => row.action !== 'OPERATION_FAILED');
+  context.setRows_('AuditLog', auditWithoutFailure);
+  assert.equal(context.getOperationRecoveryReport_().operations[0].status, 'PARTIAL');
+
+  // A separate retry completes the lease write and records its own audit.
+  const retry = context.saveTenant_(savePayload());
+  assert.equal(retry.success, true);
+  assert.equal(retry.rent_updated, true);
+
+  const recovery = context.getOperationRecoveryReport_();
+  assert.equal(recovery.operations.length, 1);
+  const oldOp = recovery.operations[0];
+  assert.equal(oldOp.status, 'COMPLETE_AUDIT_PENDING');
+
+  const reconciled = context.reconcileOperation_(oldOp.operation_id, {});
+  assert.equal(reconciled.success, true);
+  assert.equal(reconciled.audits_added, 1, 'only the missing tenant audit is added');
+  const business = businessAudit(context);
+  assert.equal(business.filter(a => a.action === 'LEASE_UPDATED').length, 1,
+    'the retry lease audit is not duplicated for the dead operation');
+  assert.equal(business.filter(a => a.action === 'TENANT_UPDATED').length, 1,
+    'the missing tenant audit is completed once');
+  assert.equal(context.getOperationRecoveryReport_().unresolved_count, 0);
+});
+
+test('a late-fee write refuses to commit when the charge row cannot be updated', () => {
+  const ss = new MockSpreadsheet('INC-12-fee-miss');
+  const rt = createRuntime(ss);
+  populateSheet(rt.context, ss, 'Properties', [PROPERTY]);
+  populateSheet(rt.context, ss, 'Tenants', [TENANT]);
+  populateSheet(rt.context, ss, 'Leases', [{ ...LEASE, late_fee_cents: '5000' }]);
+  populateSheet(rt.context, ss, 'AuditLog', []);
+  populateSheet(rt.context, ss, 'Charges', [{
+    charge_id: 'C-00500', lease_id: 'L-001', tenant_id: 'T-001', rent_period: '2026-12',
+    category: 'LATE_FEE', amount_cents: '5000', due_date: '2026-12-06', policy_id: '',
+    status: 'PROPOSED', created_at: '2026-12-06T07:00:00-05:00', created_by: 'owner@foundation.test',
+    unique_key: 'L-001|2026-12||LATE_FEE', note: 'Proposed late fee',
+  }]);
+  const context = rt.context;
+  const originalUpdate = context.updateRowByKey_;
+  context.updateRowByKey_ = () => false;
+  let result;
+  try {
+    result = context.approveLateFee_('C-00500');
+  } finally {
+    context.updateRowByKey_ = originalUpdate;
+  }
+  assert.equal(result.success, false);
+  assert.equal(context.getRows_('Charges')[0].status, 'PROPOSED');
+  assert.equal(businessAudit(context).filter(a => a.action === 'LATE_FEE_APPROVED').length, 0,
+    'no success audit is written when the row update did not happen');
+  assert.equal(context.getOperationRecoveryReport_().unresolved_count, 1);
+});
+
+test('an interrupted SMS consent write is never recovered as a saved authorization', () => {
+  const { ss, context } = setup();
+  failWrite(ss, 'Tenants', 1); // the consent row update fails
+
+  const result = context.authorizeTenantSms_({
+    tenant_id: 'T-001', lease_id: 'L-001', initials: 'AB', confirmed: true,
+  });
+  assert.equal(result.success, false);
+  assert.equal(context.getRows_('Tenants')[0].sms_consent, 'False',
+    'the authorization did not persist');
+
+  const recovery = context.getOperationRecoveryReport_();
+  assert.equal(recovery.unresolved_count, 1);
+  assert.equal(recovery.operations[0].status, 'FAILED_NOT_APPLIED',
+    'consent is part of the record-scoped digest, so the intended state is not PRESENT');
+  const closed = context.reconcileOperation_(recovery.operations[0].operation_id, {});
+  assert.equal(closed.success, true);
+  assert.equal(closed.outcome, 'MARKED_NOT_APPLIED');
+  assert.equal(businessAudit(context).filter(a => a.action === 'TENANT_SMS_AUTHORIZED').length, 0,
+    'no false consent audit is fabricated');
 });

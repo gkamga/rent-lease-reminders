@@ -21,7 +21,12 @@ function buildImportPreview_(importRows) {
     }
 
     if (PROTECTED_TABS_.indexOf(tabName) !== -1) {
-      summary[tabName] = { status: 'SKIPPED', reason: 'Protected tab; not overwritten' };
+      summary[tabName] = {
+        status: 'SKIPPED',
+        reason: tabName === 'AuditLog'
+          ? 'Append-only audit history; not replaced by import'
+          : 'Protected tab; not overwritten',
+      };
       continue;
     }
 
@@ -438,23 +443,53 @@ function mergeImportedTenantRows_(existingRows, importedRows) {
 
 /**
  * Import rows into workbook tabs under lock.
- * Returns { imported: number, errors: string[] }.
+ *
+ * Every write is a whole-tab replacement, so the import is treated as a
+ * correlated batch operation rather than a per-record mutation:
+ *
+ *   1. Validate completely (the same preview used before execution).
+ *   2. Build every target row set, including the Tenants merge and lease
+ *      backfill, before any persistent write.
+ *   3. Record a durable, privacy-safe operation intent (tab names, row counts,
+ *      row digests) before the first business-tab write.
+ *   4. Replace one tab at a time, stopping at the first failure.
+ *   5. Append the truthful IMPORT_* business audit and the COMMITTED marker in
+ *      one append. A failure records IMPORT_PARTIAL/IMPORT_FAILED and keeps the
+ *      STARTED marker so recovery can classify the actual persisted tabs.
+ *
+ * `AuditLog` is protected and is never replaced by an import: it is the
+ * append-only journal and audit history, and destroying it would erase the
+ * evidence used to detect and reconcile an interrupted import. A baseline
+ * reset must exclude `AuditLog`; existing audit history is preserved.
+ *
+ * Returns { imported: string[], errors: string[], operation_id, ... }.
  */
 function executeImport_(importRows) {
   return withLock_(function () {
-    var imported = [];
-    var importCounts = {};
-    var errors = [];
-
-    for (var tabName in importRows) {
-      if (PROTECTED_TABS_.indexOf(tabName) !== -1) {
-        continue;
+    var preview = buildImportPreview_(importRows);
+    if (preview.errors.length > 0) {
+      var validationErrors = [];
+      for (var ve = 0; ve < preview.errors.length; ve++) {
+        var detail = preview.errors[ve].details;
+        validationErrors.push('Import validation failed for ' + preview.errors[ve].tab +
+          ': ' + (Array.isArray(detail) ? detail.join('; ') : String(detail || preview.errors[ve].type)));
       }
-      if (!isValidTabName_(tabName)) {
-        continue;
-      }
+      return {
+        imported: [], errors: validationErrors, operation_id: '',
+        validation: preview, partial: false, recovery_required: false,
+      };
+    }
 
-      try {
+    var actor = currentActor_();
+
+    // Build every target row set before the first persistent write. A read or
+    // merge failure here aborts with nothing changed. `AuditLog` is a protected
+    // append-only journal and is skipped by the loop.
+    var planned = [];
+    try {
+      for (var tabName in importRows) {
+        if (PROTECTED_TABS_.indexOf(tabName) !== -1) {continue;}
+        if (!isValidTabName_(tabName)) {continue;}
         var rows = importRows[tabName];
         if (tabName === 'Tenants') {
           rows = mergeImportedTenantRows_(
@@ -467,31 +502,171 @@ function executeImport_(importRows) {
           // Rent.
           rows = backfillLeaseImportColumns_(rows);
         }
-        setRows_(tabName, rows);
-        imported.push(tabName);
-        importCounts[tabName] = (rows && rows.length) || 0;
-      } catch (e) {
-        errors.push('Failed to import ' + tabName + ': ' + e.message);
+        planned.push({ tab: tabName, rows: rows || [] });
+      }
+    } catch (buildError) {
+      return {
+        imported: [], errors: ['Failed to prepare the import: ' + buildError.message],
+        operation_id: '', partial: false, recovery_required: false,
+      };
+    }
+
+    // Record the exact batch the operation intends to persist. Digests are
+    // non-reversible and contain no contact values.
+    var writeIntent = [];
+    var beforeRows = {};
+    try {
+      for (var p = 0; p < planned.length; p++) {
+        var plan = planned[p];
+        beforeRows[plan.tab] = getSheetByName_(plan.tab) ? (getRows_(plan.tab) || []) : [];
+        writeIntent.push({
+          tab: plan.tab, kind: 'replace', count: plan.rows.length,
+          before_digest: operationTabDigest_(plan.tab, beforeRows[plan.tab]),
+          after_digest: operationTabWriteDigest_(plan.tab, plan.rows),
+        });
+      }
+    } catch (readError) {
+      return {
+        imported: [], errors: ['Failed to read the current workbook state: ' + readError.message],
+        operation_id: '', partial: false, recovery_required: false,
+      };
+    }
+
+    var counts = {};
+    for (var c = 0; c < planned.length; c++) {counts[planned[c].tab] = planned[c].rows.length;}
+    var importedTabs = [];
+    for (var t = 0; t < planned.length; t++) {importedTabs.push(planned[t].tab);}
+
+    var successAudit = {
+      action: 'IMPORT_APPLIED', entity_type: 'IMPORT', entity_id: 'IMPORT',
+      reason: 'Data import applied to ' + (importedTabs.length ? importedTabs.join(', ') : 'no tabs'),
+      before: null,
+      after: JSON.stringify({ imported: importedTabs, counts: counts }),
+    };
+    var intent = {
+      summary: 'Data import of ' + planned.length + ' tab(s)',
+      writes: writeIntent,
+      audit: [successAudit],
+    };
+
+    var operation;
+    try {
+      operation = beginTrackedOperationUnderLock_(
+        'IMPORT_EXECUTE', 'IMPORT', 'IMPORT', intent, actor
+      );
+    } catch (startError) {
+      return {
+        imported: [], errors: ['The import was not started because durable operation ' +
+          'evidence could not be recorded. No business tabs were changed: ' +
+          operationRedactError_(startError.message)],
+        operation_id: '', partial: false, recovery_required: false,
+      };
+    }
+
+    // Replace one tab at a time. Stop at the first failure so a partially
+    // applied import is a truthful prefix, never a set of orphaned later tabs.
+    var applied = [];
+    var importError = '';
+    for (var w = 0; w < planned.length; w++) {
+      try {
+        setRows_(planned[w].tab, planned[w].rows);
+        applied.push(planned[w].tab);
+      } catch (writeError) {
+        importError = 'Failed to import ' + planned[w].tab + ': ' +
+          operationRedactError_(writeError.message);
+        break;
       }
     }
+    var appliedCounts = {};
+    for (var ac = 0; ac < applied.length; ac++) {appliedCounts[applied[ac]] = counts[applied[ac]];}
 
-    // Truthful bulk evidence: record exactly which tabs were persisted. A
-    // partly failed import is recorded as partial, never as full success.
-    var action = errors.length === 0 ? 'IMPORT_APPLIED'
-      : (imported.length > 0 ? 'IMPORT_PARTIAL' : 'IMPORT_FAILED');
-    try {
-      appendAuditEntriesUnderLock_([buildAuditEntry_(
-        action, 'IMPORT', 'IMPORT', null,
-        JSON.stringify({ imported: imported, counts: importCounts, errors: errors }),
-        'Data import ' + (errors.length === 0 ? 'applied to ' : 'partially applied to ') +
-          (imported.length ? imported.join(', ') : 'no tabs')
-      )]);
-    } catch (auditError) {
-      errors.push('Changes were applied but the audit record could not be written: ' +
-        auditError.message);
+    if (!importError) {
+      try {
+        commitTrackedOperationUnderLock_(operation.operation_id, [buildAuditEntry_(
+          successAudit.action, successAudit.entity_type, successAudit.entity_id,
+          successAudit.before, successAudit.after, successAudit.reason, operation.actor
+        )], operation.actor);
+      } catch (commitError) {
+        // Both the business replacement and its audit may be incomplete. The
+        // STARTED marker remains authoritative for recovery.
+        var commitClassification = 'COMPLETE_AUDIT_PENDING';
+        try {
+          var startedRow = operationControlIndex_(operationSafeRows_('AuditLog'))[
+            operation.operation_id
+          ];
+          if (startedRow && startedRow.started) {
+            commitClassification = classifyTrackedOperation_(
+              startedRow.started,
+              operationRecoveryData_(operationIntentTabs_(intent))
+            ).status;
+          }
+        } catch (_classifyError) {
+          commitClassification = 'UNKNOWN';
+        }
+        markTrackedOperationFailureUnderLock_(operation.operation_id, {
+          classification: commitClassification,
+          message: commitError.message,
+        });
+        return {
+          imported: applied, errors: ['The import was applied but its audit record could ' +
+            'not be completed: ' + operationRedactError_(commitError.message)],
+          operation_id: operation.operation_id, partial: true, recovery_required: true,
+        };
+      }
+      return {
+        imported: applied, errors: [], operation_id: operation.operation_id,
+        partial: false, recovery_required: false,
+      };
     }
 
-    return { imported: imported, errors: errors };
+    // Classify the persisted state before choosing the audit label. A failure
+    // inside a tab replacement can leave new rows written but surplus rows
+    // uncleared; that is a CONFLICT and some changes were saved even though the
+    // tab is not in the `applied` list.
+    var failureClassification = 'UNKNOWN';
+    try {
+      var control = operationControlIndex_(operationSafeRows_('AuditLog'))[operation.operation_id];
+      if (control && control.started) {
+        failureClassification = classifyTrackedOperation_(
+          control.started, operationRecoveryData_(operationIntentTabs_(intent))
+        ).status;
+      }
+    } catch (_failureClassify) {
+      failureClassification = 'UNKNOWN';
+    }
+    var savedSomething = applied.length > 0 ||
+      ['PARTIAL', 'CONFLICT', 'COMPLETE_AUDIT_PENDING', 'UNKNOWN']
+        .indexOf(failureClassification) !== -1;
+
+    // Truthful failure evidence: never IMPORT_APPLIED for an incomplete import.
+    var failureAction = savedSomething ? 'IMPORT_PARTIAL' : 'IMPORT_FAILED';
+    var failurePayload = {
+      operation_id: operation.operation_id,
+      imported: applied, counts: appliedCounts, errors: [importError],
+      classification: failureClassification,
+    };
+    try {
+      appendAuditEntriesUnderLock_([buildAuditEntry_(
+        failureAction, 'IMPORT', 'IMPORT', null, JSON.stringify(failurePayload),
+        (savedSomething
+          ? 'Data import partially applied' +
+            (applied.length ? ' to ' + applied.join(', ') : ' (a tab needs review)')
+          : 'Data import not applied to any tab') +
+          ' [op ' + operation.operation_id + ']', operation.actor
+      )]);
+    } catch (_failureAuditError) {
+      // The STARTED marker remains the durable recovery evidence.
+    }
+    markTrackedOperationFailureUnderLock_(operation.operation_id, {
+      classification: failureClassification,
+      message: importError,
+    });
+
+    return {
+      imported: applied, errors: [importError], operation_id: operation.operation_id,
+      partial: savedSomething, recovery_required: true,
+      classification: failureClassification,
+    };
   });
 }
 
@@ -531,6 +706,9 @@ function fullImport_(importRows) {
     preview: preview,
     imported: result.imported,
     importErrors: result.errors,
+    operation_id: result.operation_id || '',
+    partial: result.partial === true,
+    recovery_required: result.recovery_required === true,
     reconciliation: reconciliation,
   };
 }
