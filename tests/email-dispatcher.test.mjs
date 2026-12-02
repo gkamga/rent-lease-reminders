@@ -340,7 +340,7 @@ test('a kill switch active at run start records BLOCKED_KILL_SWITCH and sends no
 
 test('scheduled LIVE email dispatch covers upcoming, overdue and renewal dates', () => {
   const cases = [
-    ['2026-11-20', 'LEASE_RENEWAL'],
+    ['2026-10-20', 'LEASE_RENEWAL'],
     ['2026-11-25', 'UPCOMING_RENT'],
     ['2026-12-06', 'OVERDUE_RENT'],
   ];

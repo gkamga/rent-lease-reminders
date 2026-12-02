@@ -25,7 +25,7 @@ Provide basic authorized access for landlord and accountant. The accountant shou
 |---|---|---|---|
 | **Upcoming rent** | **Five calendar days before the last day of every month** | All active tenants whose leases cover the next rent month, on each authorized channel | Next rent due date, monthly rent, property/unit, payment instructions |
 | **Overdue rent** | **6th of every month** | Tenants with a **positive, current, landlord-entered outstanding rent amount** for that month. A tenant with no entry receives no overdue reminder. | Unpaid rent, applicable approved late fee, total due, as-of date, payment/contact instructions |
-| **Lease renewal** | **Two calendar months before lease expiration** | Active tenants with leases not already renewed/ended | Lease end date and request to discuss renewal |
+| **Lease renewal** | **Three calendar months before lease expiration** | Active tenants with leases not already renewed/ended | Lease end date and request to discuss renewal |
 
 Dates use the property's time zone and calendar arithmetic. Examples: November 25 → December rent reminder; December 6 → December overdue notice; June 30 lease expiration → April 30 renewal reminder.
 
@@ -56,7 +56,7 @@ Safeguards: A missing entry produces no overdue reminder, no warning and no late
 | **Total outstanding rent** | Sum of the latest landlord-entered outstanding rent amounts for the month, **excluding late fees** (fees are added only when computing an overdue notice), with no duplicate amounts. Missing entries add nothing. |
 | **Late tenants** | Count of tenants with a **positive landlord-entered unpaid rent** for the month. Missing entries are **not** counted as late. |
 | **Vacant properties/units** | Count of individual rentable units marked **Vacant**. One unit per property record, including separate apartments at the same address. |
-| **Expiring leases** | Count of active, unrenewed leases ending within the **next two calendar months**. |
+| **Expiring leases** | Count of eligible active, unrenewed leases ending within the **next three calendar months** (the same population used by the dashboard Needs attention list). |
 
 Optionally display a short **Needs attention** notice for stale or invalid balance entries, upcoming renewals or delivery failures. It must **not** warn about tenants with no balance entry. Do **not** display financial ledgers, reconciliation metrics, payment histories, extensive technical logs, repeated navigation buttons or large tables on the dashboard.
 

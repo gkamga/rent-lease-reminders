@@ -141,7 +141,7 @@ for (const [runDate, noticeType] of SCHEDULES) {
 
 test('fixture anchors: amounts, holds and channel independence', () => {
   const overdue = preview(FIXTURE, '2026-12-06').workflows.OVERDUE_RENT;
-  const renewal = preview(FIXTURE, '2026-11-20').workflows.LEASE_RENEWAL;
+  const renewal = preview(FIXTURE, '2026-10-20').workflows.LEASE_RENEWAL;
   const upcoming = preview(FIXTURE, '2026-11-25').workflows.UPCOMING_RENT;
 
   assert.equal(decisionFor(overdue, 'EMAIL', 'T-001').amount_snapshot_cents, 45000);
@@ -673,7 +673,7 @@ test('RN-07: an invalid lease end date is explicit and fails closed', () => {
     Tenants: [tenantRow(), tenantRow({ tenant_id: 'T-002', name: 'Beta Tenant' })],
     Leases: [leaseRow(), leaseRow({ lease_id: 'L-002', tenant_id: 'T-002', end_date: '2027-02-30' })],
   });
-  const workflow = preview(data, '2026-11-20').workflows.LEASE_RENEWAL;
+  const workflow = preview(data, '2026-10-20').workflows.LEASE_RENEWAL;
   assert.equal(workflow.decisions.length, 4);
   assert.equal(decisionFor(workflow, 'EMAIL', 'T-002').reason_code, 'INVALID_LEASE_END_DATE');
 });
@@ -683,7 +683,7 @@ test('RN-08 / PD-01: a renewal reminder is not suppressed by a lease-scoped hold
     Holds: [{ hold_id: 'HLD-001', tenant_id: 'T-001', rent_period_or_lease_id: 'L-001',
       reason: 'Dispute', active: 'True', created_at: '2026-11-12T10:00:00-05:00', cleared_at: '' }],
   });
-  const email = decisionFor(preview(data, '2026-11-20').workflows.LEASE_RENEWAL, 'EMAIL');
+  const email = decisionFor(preview(data, '2026-10-20').workflows.LEASE_RENEWAL, 'EMAIL');
   assert.equal(email.reason_code, 'ELIGIBLE');
   assert.deepEqual(Array.from(email.hold_ids), ['HLD-001']);
   assert.equal(email.hold_applied, false);
@@ -697,7 +697,7 @@ test('RN-09 / PD-12: a corrected end date makes a new key but holds a repeat for
       status: 'ACCEPTED', attempted_at: '2026-11-20T09:00:00-05:00',
       updated_at: '2026-11-20T09:00:00-05:00' }],
   });
-  const workflow = preview(data, '2026-11-20').workflows.LEASE_RENEWAL;
+  const workflow = preview(data, '2026-10-20').workflows.LEASE_RENEWAL;
   const email = decisionFor(workflow, 'EMAIL');
   assert.equal(email.event_key, 'LEASE_RENEWAL|L-001|2027-01-20|EMAIL');
   assert.equal(email.reason_code, 'CORRECTED_END_DATE_OWNER_REVIEW');
@@ -714,9 +714,70 @@ test('PD-13: FUTURE leases are excluded from renewal candidates', () => {
         status: 'FUTURE', renewal_status: 'SIGNED' }),
     ],
   });
-  const workflow = preview(data, '2026-11-20').workflows.LEASE_RENEWAL;
+  const workflow = preview(data, '2026-10-20').workflows.LEASE_RENEWAL;
   assert.equal(workflow.decisions.length, 2, 'only the ACTIVE lease is considered');
   assert.ok(workflow.decisions.every(decision => decision.lease_id === 'L-001'));
+});
+
+test('RN-11: the three-calendar-month date is the only eligible run date', () => {
+  // End 31 May 2027 clamps to 28 February 2027, not 2 March.
+  const data = syntheticData({ Leases: [leaseRow({ end_date: '2027-05-31' })] });
+
+  const exact = preview(data, '2027-02-28');
+  assert.deepEqual(Array.from(exact.due_types), ['LEASE_RENEWAL']);
+  assert.equal(decisionFor(exact.workflows.LEASE_RENEWAL, 'EMAIL', 'T-001').reason_code,
+    'ELIGIBLE');
+
+  assert.equal(Array.from(preview(data, '2027-02-27').due_types).includes('LEASE_RENEWAL'),
+    false, 'not eligible before the reminder date');
+  assert.equal(Array.from(preview(data, '2027-03-01').due_types).includes('LEASE_RENEWAL'),
+    false, 'no retroactive reminder after the reminder date');
+});
+
+test('RN-12: declined, terminated, superseded and already-ended leases are not reminded', () => {
+  const tenants = [
+    tenantRow(),
+    tenantRow({ tenant_id: 'T-002' }),
+    tenantRow({ tenant_id: 'T-003' }),
+    tenantRow({ tenant_id: 'T-004' }),
+    tenantRow({ tenant_id: 'T-005' }),
+  ];
+  const end = '2027-05-31';
+  const data = syntheticData({
+    Tenants: tenants,
+    Leases: [
+      leaseRow({ end_date: end, renewal_status: 'PENDING' }),
+      leaseRow({ lease_id: 'L-002', tenant_id: 'T-002', end_date: end, renewal_status: 'DECLINED' }),
+      leaseRow({ lease_id: 'L-003', tenant_id: 'T-003', end_date: end, renewal_status: 'TERMINATED' }),
+      leaseRow({ lease_id: 'L-004', tenant_id: 'T-004', end_date: end,
+        renewal_status: 'PENDING', superseded_by_lease_id: 'L-005' }),
+      leaseRow({ lease_id: 'L-005', tenant_id: 'T-005', end_date: '2026-01-31',
+        renewal_status: 'PENDING' }),
+    ],
+  });
+  const workflow = preview(data, '2027-02-28').workflows.LEASE_RENEWAL;
+
+  assert.equal(decisionFor(workflow, 'EMAIL', 'T-001').reason_code, 'ELIGIBLE');
+  assert.equal(decisionFor(workflow, 'EMAIL', 'T-002').reason_code, 'RENEWAL_CLOSED');
+  assert.equal(decisionFor(workflow, 'EMAIL', 'T-003').reason_code, 'RENEWAL_CLOSED');
+  assert.equal(decisionFor(workflow, 'EMAIL', 'T-004').reason_code, 'RENEWAL_CLOSED');
+  assert.equal(decisionFor(workflow, 'EMAIL', 'T-005').reason_code, 'INVALID_LEASE_END_DATE');
+});
+
+test('RN-13: a previously recorded renewal send is never repeated', () => {
+  const data = syntheticData({
+    Leases: [leaseRow({ end_date: '2027-05-31' })],
+    SendLog: [{
+      event_key: 'LEASE_RENEWAL|L-001|2027-05-31|EMAIL', notice_type: 'LEASE_RENEWAL',
+      tenant_id: 'T-001', lease_id: 'L-001', rent_period: '2027-05-31', channel: 'EMAIL',
+      status: 'ACCEPTED', attempted_at: '2026-12-01T09:00:00-05:00',
+      updated_at: '2026-12-01T09:00:00-05:00',
+    }],
+  });
+  const workflow = preview(data, '2027-02-28').workflows.LEASE_RENEWAL;
+  assert.equal(decisionFor(workflow, 'EMAIL', 'T-001').reason_code, 'ALREADY_SUBMITTED');
+  assert.equal(decisionFor(workflow, 'SMS', 'T-001').reason_code, 'ELIGIBLE',
+    'the channels keep independent event keys');
 });
 
 // ---------------------------------------------------------------------------

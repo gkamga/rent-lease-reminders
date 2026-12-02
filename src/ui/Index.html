@@ -260,7 +260,15 @@
         font-size: .78rem;
         color: var(--text-muted);
       }
-      .dashboard-summary { grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); }
+      /* Eight business metrics: four columns on desktop, two at medium width
+         and one on narrow phones. Explicit tracks prevent a five/three split. */
+      .dashboard-summary { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+      @media (max-width: 60rem) {
+        .dashboard-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      }
+      @media (max-width: 34rem) {
+        .dashboard-summary { grid-template-columns: minmax(0, 1fr); }
+      }
       .summary-tile.credit .summary-value { color: var(--success); }
       .summary-tile.pending .summary-value { color: var(--warning); }
       .summary-tile.alert .summary-value { color: var(--danger); }
@@ -728,7 +736,7 @@
             </button>
             <button type="button" class="reminder-card" id="nt-card-renewal" data-type="LEASE_RENEWAL" onclick="previewReminder('LEASE_RENEWAL')">
               <span class="reminder-card-name">Lease Renewal</span>
-              <span class="reminder-card-schedule">2 calendar months before expiration</span>
+              <span class="reminder-card-schedule">3 calendar months before expiration</span>
               <span class="reminder-card-status" id="nt-card-status-renewal">Checking schedule…</span>
               <span class="reminder-card-action">Preview Reminder</span>
             </button>
@@ -1537,11 +1545,13 @@
       function dashboardAttentionText(key, count, fallback) {
         var plural = count === 1 ? '' : 's';
         if (key === 'LEASE_EXPIRING') {
-          return count + ' lease' + plural + ' expiring within 60 days.';
+          return count + ' lease' + plural + ' expiring within 3 months.';
+        }
+        if (count === 1) {
+          return '1 item needs review' + (fallback ? ': ' + fallback : '.');
         }
         if (count > 1) {
-          return count + ' item' + plural + ' need review' +
-            (fallback ? ': ' + fallback : '.');
+          return count + ' items need review' + (fallback ? ': ' + fallback : '.');
         }
         return fallback || 'Some records need review.';
       }
@@ -1616,6 +1626,13 @@
         var rentAmbiguous = parseInt(m.ambiguous_lease_count, 10) || 0;
         var status = data.outstanding_rent_status || {};
         var noBalances = status.status === 'NO_BALANCES';
+        // An unrecorded period and an all-unreadable period are both "unknown":
+        // neither may be presented as a confirmed $0.00.
+        var recordedCount = parseInt(status.recorded_count, 10) || 0;
+        var readableCount = (parseInt(status.current_count, 10) || 0) +
+          (parseInt(status.paid_count, 10) || 0) + (parseInt(status.stale_count, 10) || 0);
+        var invalidOnly = recordedCount > 0 && readableCount === 0;
+        var unknownOutstanding = noBalances || invalidOnly;
 
         // Cards show a business label and its value only. Freshness or a
         // missing balance is communicated once under Needs attention, never as
@@ -1625,21 +1642,24 @@
         var html = '';
         html += dashboardTile('Active properties', String(properties));
         html += dashboardTile('Active tenants', String(activeTenants));
-        html += dashboardTile('Total monthly rent',
+        html += dashboardTile('Expected monthly rent',
           (rentAmbiguous > 0 || totalRentMissing > 0) ? '—' : formatDashboardMoney(totalMonthlyRent),
           (rentAmbiguous > 0 || totalRentMissing > 0) ? '' : 'good');
-        html += dashboardTile('Monthly tenant rent',
+        html += dashboardTile('Expected tenant rent',
           (tenantRentMissing > 0 || rentAmbiguous > 0) ? '—' : formatDashboardMoney(monthlyTenantRent),
           (tenantRentMissing > 0 || rentAmbiguous > 0) ? '' : 'good');
-        html += dashboardTile('Total outstanding rent',
-          noBalances ? '—' : formatDashboardMoney(total),
-          noBalances ? '' : (total > 0 ? 'alert' : 'good'));
+        // Recorded outstanding rent is a landlord-recorded figure, not a
+        // confirmed collection total. Zero is shown neutrally: a green zero
+        // would wrongly imply that every tenant has paid.
+        html += dashboardTile('Recorded outstanding rent',
+          unknownOutstanding ? '—' : formatDashboardMoney(total),
+          unknownOutstanding ? '' : (total > 0 ? 'alert' : ''));
         html += dashboardTile('Tenants with outstanding rent',
-          noBalances ? '—' : String(late),
-          noBalances ? '' : (late > 0 ? 'alert' : 'good'));
+          unknownOutstanding ? '—' : String(late),
+          unknownOutstanding ? '' : (late > 0 ? 'alert' : ''));
         html += dashboardTile('Vacant units', String(vacant),
           vacant > 0 ? 'pending' : 'good');
-        html += dashboardTile('Leases expiring within 2 months', String(expiring),
+        html += dashboardTile('Leases expiring within 3 months', String(expiring),
           expiring > 0 ? 'pending' : 'good');
 
         // Freshness and incomplete-rent messages are actionable warnings, so
@@ -1671,8 +1691,9 @@
         if (tenantRentMissing > 0) {
           notices.push({
             severity: 'INFO',
-            text: tenantRentMissing + ' lease' + (tenantRentMissing === 1 ? '' : 's') +
-              ' needs a Tenant Rent amount before the monthly tenant total is complete.',
+            text: tenantRentMissing === 1
+              ? '1 lease is missing a Tenant Rent amount.'
+              : tenantRentMissing + ' leases are missing Tenant Rent amounts.',
             page: 'leases',
             label: 'Review leases',
           });
@@ -1680,8 +1701,9 @@
         if (totalRentMissing > 0) {
           notices.push({
             severity: 'INFO',
-            text: totalRentMissing + ' lease' + (totalRentMissing === 1 ? '' : 's') +
-              ' has an unreadable Total Rent, so the monthly rent total is incomplete.',
+            text: totalRentMissing === 1
+              ? '1 lease has an unreadable Total Rent, so the monthly rent total is incomplete.'
+              : totalRentMissing + ' leases have unreadable Total Rent amounts, so the monthly rent total is incomplete.',
             page: 'leases',
             label: 'Review leases',
           });
@@ -1689,8 +1711,9 @@
         if (rentAmbiguous > 0) {
           notices.push({
             severity: 'MEDIUM',
-            text: rentAmbiguous + ' tenant' + (rentAmbiguous === 1 ? '' : 's') +
-              ' has more than one applicable lease for this period, so the monthly rent total is unknown until the overlap is resolved.',
+            text: rentAmbiguous === 1
+              ? '1 tenant has more than one applicable lease for this period, so the monthly rent total is unknown until the overlap is resolved.'
+              : rentAmbiguous + ' tenants have more than one applicable lease for this period, so the monthly rent total is unknown until the overlap is resolved.',
             page: 'leases',
             label: 'Resolve leases',
           });
@@ -1737,6 +1760,12 @@
       function navigateDashboard(actionPage, period) {
         var targetPeriod = period || state.dashboardPeriod;
         if (actionPage === 'leases') {
+          // Land on the eligible (active) lease population, not an unfiltered
+          // list, using the existing status filter rather than a new control.
+          var leaseStatus = document.getElementById('lease-status-filter');
+          var leaseTenant = document.getElementById('lease-tenant-filter');
+          if (leaseStatus) leaseStatus.value = 'ACTIVE';
+          if (leaseTenant) leaseTenant.value = '';
           showPage('tenants');
           showPropertiesView('leases');
         } else if (actionPage === 'tenants') {
