@@ -28,7 +28,7 @@
 |---|---|
 | Branch | INC-11 feature branch (`inc-11`), based on `main` @ `fc59151` |
 | INC-10 acceptance docs commit | `e8c1f84` |
-| INC-11 implementation commit | recorded in the repository history for this branch |
+| INC-11 implementation commit | `8f4ff3f` |
 | Protected-fixture commit | **not created** (awaiting D4 authorization) |
 | PR | **not opened** (mandatory fixture gate not satisfied) |
 
