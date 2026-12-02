@@ -1,6 +1,6 @@
 # INC-11 Report — Three-Calendar-Month Lease Expiration and Dashboard Refinements (FR-06)
 
-**Status:** IMPLEMENTED, validated and merged (see §15 for the merge record). The owner authorized the protected-fixture baseline on 2026-12-01; it is applied in commit `adee813`, the three previously red fixture-oracle tests pass, and the full local gate (`npm run check`) is green. The focused View leases correction is included. On 2026-12-01 the owner additionally authorized retaining the three generated metadata artifacts (`manifest.json`, `VALIDATION-RESULTS.json`, `TestScenarios.json`) and their corresponding `fixture-integrity.json` re-pins; see §8.1. No deployment, trigger, provider call, Script Property change, email or SMS occurred.
+**Status: MERGED — DEV MANUAL ACCEPTANCE PENDING.** The owner authorized the protected-fixture baseline on 2026-12-01; it is applied in commit `adee813`, the three previously red fixture-oracle tests pass, and the full local gate (`npm run check`) is green. The focused View leases correction is included. On 2026-12-01 the owner additionally authorized retaining the three generated metadata artifacts (`manifest.json`, `VALIDATION-RESULTS.json`, `TestScenarios.json`) and their corresponding `fixture-integrity.json` re-pins; see §8.1. No deployment, trigger, provider call, Script Property change, email or SMS occurred.
 
 **Prerequisite:** INC-10 was formally ACCEPTED on 2026-12-01 (all nine manual checks; PR #28, merge `2dda6f4`; 810 Node + 15 Python = 825 tests). Recorded in `docs/INC-10-REPORT.md` §23 and committed before this increment.
 
@@ -168,3 +168,35 @@ The earlier comprehensive calendar and financial reviews (recorded at `67b0135`)
 
 - **Deploy:** only after separate owner authorization for a DEV deployment. Push the approved merge commit, create a deployment owned by the owner, execute as owner, access only myself; re-run `getHealth()` and confirm email/SMS `DISABLED` and no trigger.
 - **Rollback:** redeploy the version currently accepted as INC-10 in DEV (read it from `clasp list-versions`; do not hardcode it). INC-11 introduces **no schema migration and no Script Property change** — it is code-only — so the INC-10 workbook and stored data are rollback-compatible. Confirm this against the actual deployed INC-10 version before rolling back; the fixture regeneration affects local tests only.
+
+## 15. Merge record and final validation (2026-12-02)
+
+| Item | Value |
+|---|---|
+| Pull request | #29, INC-11 feature branch → `main` |
+| Merge method | Normal merge commit (not squashed, rebased or force-pushed) |
+| Base before merge | `fc59151` |
+| Pre-merge branch HEAD | `31553b6` (documentation-only protected-metadata authorization record) |
+| **Merge SHA** | **`b3419dc`** (2026-12-02 UTC) |
+| Local `main` | Fast-forwarded to `b3419dc`; working tree clean; identical to `origin/main` |
+
+**Post-merge gates (actual results):**
+
+| Gate | Result |
+|---|---|
+| `npm run check` | PASS |
+| Node tests | 835 pass, 0 fail |
+| Python tests | 15/15 pass |
+| Combined | 850 passing |
+| Notification oracle | 300/300 |
+| Aggregate run oracle | 3/3 |
+| Financial balance oracle | 194/194 |
+| `npm run validate:data` | PASS |
+| `npm run security:scan` | PASS (157 files; protected fixtures unchanged) |
+| `npm audit --audit-level=high` | 0 vulnerabilities |
+| Remote CI on merge commit (`validate`) | success |
+| Protected fixture integrity | 24/24 pinned artifacts match |
+
+Approved hashes preserved: `ExpectedNotifications.csv` `dae9a15a…6c6762f4`; `ExpectedRuns.csv` `747c255a…ff6fd3f3`. Only the five authorized generated artifacts were re-pinned (§8.1).
+
+**Status:** INC-11 is **MERGED — DEV MANUAL ACCEPTANCE PENDING**. It is not deployed, and no live delivery or provider call occurred. INC-12 is **NOT YET AUTHORIZED**; INC-13 remains unauthorized. The frozen INC-12/INC-13 requirements are preserved in `docs/PRE-PRODUCTION-ENHANCEMENTS-PLAN.md`.
