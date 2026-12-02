@@ -1,6 +1,6 @@
 # INC-12 Report — Dedicated Ledger, Notifications Reporting, Audit Integrity and Late-Fee Explanation
 
-**Status: FOCUSED ACCEPTANCE CORRECTIONS IMPLEMENTED ON `inc-12-ledger-notifications` — MERGE PENDING, NOT DEPLOYED.** Owner authorization: INC-11 formally accepted 2026-12-01; INC-12 authorized the same day; the focused final acceptance corrections were authorized 2026-12-02. This report is synthetic/local evidence only. No DEV or PROD deployment, Script Property change, trigger installation, provider call, email, SMS or automatic fee posting occurred. All local gates pass: **892 Node + 15 Python = 907 tests, 0 failures**, with protected fixtures unchanged. The final merge SHA, post-merge validation and remote CI are recorded in §20 after the authorized merge.
+**Status: MERGED TO `main` AS `542dbd9` (PR #30) — DEV MANUAL ACCEPTANCE PENDING; NOT DEPLOYED.** Owner authorization: INC-11 formally accepted 2026-12-01; INC-12 authorized the same day; the focused final acceptance corrections were authorized 2026-12-02; PR #30 was merged with a normal merge commit on 2026-12-02. This report is synthetic/local evidence plus the recorded remote CI result; no DEV or PROD deployment, Script Property change, trigger installation, provider call, email, SMS or automatic fee posting occurred. All local and remote gates pass: **896 Node + 15 Python = 911 tests, 0 failures**, with protected fixtures unchanged. Final PR HEAD `ba9d4f6`; post-merge CI run 46997440369 succeeded. See §20.
 
 ---
 
@@ -22,8 +22,10 @@
 | Feature branch | `inc-12-ledger-notifications` |
 | INC-11 acceptance docs | Commit `8d34b0f` |
 | INC-12 implementation | Commit `a7e6130` |
-| Report/docs | This commit |
+| Report/docs | Commit `134cf3b` |
+| Focused acceptance corrections | Commit `ba9d4f6` (final PR HEAD) |
 | Pull request | **#30** — https://github.com/gkamga/rent-lease-reminders/pull/30 → `main` |
+| Merge | Normal merge commit `542dbd9` on 2026-12-02 |
 
 ## 2.1 Focused final acceptance corrections (owner authorization 2026-12-02)
 
@@ -403,21 +405,22 @@ Then reopen the web app and confirm the INC-11 UI and disabled delivery. INC-12 
 
 ## 19. Authorization confirmation
 
-No deployment, `clasp` push/deploy/run, trigger installation, Script Property change, production workbook access, provider call, email, SMS, scope change, or automatic fee posting occurred during implementation. The authorized PR #30 merge is recorded in §20. Delivery is disabled end-to-end. INC-13 was not started.
+No deployment, `clasp` push/deploy/run, trigger installation, Script Property change, production workbook access, provider call, email, SMS, scope change, or automatic fee posting occurred during implementation or the authorized merge. The PR #30 merge is recorded in §20. Delivery is disabled end-to-end. INC-13 was not started.
 
 ## 20. Merge and post-merge record
 
-*Filled after the authorized merge.*
-
 | Item | Value |
 |---|---|
-| PR | #30 → `main` |
-| Merge method | Normal merge commit (no squash/rebase/force-push) |
-| Final PR HEAD | *recorded after the correction commit* |
-| Merge SHA | *recorded after merge* |
-| Post-merge `npm run check` | *recorded after merge* |
-| Post-merge oracles | *recorded after merge* |
-| Post-merge dependency audit | *recorded after merge* |
-| Post-merge remote CI | *recorded after merge* |
-| INC-12 status | MERGED — DEV MANUAL ACCEPTANCE PENDING (after merge) |
-| INC-13 status | NOT YET AUTHORIZED |
+| PR | #30 → `main` (repository `gkamga/rent-lease-reminders`) |
+| Merge method | Normal merge commit (no squash, rebase or force-push) |
+| PR CI on final HEAD | Both `validate` jobs passed on `ba9d4f6` |
+| Final PR HEAD | `ba9d4f6` |
+| Merge SHA | `542dbd9` (2026-12-02T23:45:10Z) |
+| Post-merge `npm run check` | **PASS** — 896 Node + 15 Python = 911 tests, 0 failures; lint, data validation and security scan pass; 161 files scanned; protected fixtures unchanged |
+| Post-merge oracles | Notification 300/300; aggregate runs 3/3; financial balances 194/194 |
+| Post-merge dependency audit | 0 vulnerabilities (`npm audit --audit-level=high`) |
+| Post-merge remote CI | Run 46997440369 — **success** |
+| INC-12 status | **MERGED — DEV MANUAL ACCEPTANCE PENDING** |
+| INC-13 status | **NOT YET AUTHORIZED** |
+
+The merge did not deploy, install a trigger, change Script Properties, enable delivery or access a production workbook. The DEV deployment and manual acceptance remain for the owner using §17–§18.
