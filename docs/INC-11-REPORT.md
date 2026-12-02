@@ -1,6 +1,6 @@
 # INC-11 Report — Three-Calendar-Month Lease Expiration and Dashboard Refinements (FR-06)
 
-**Status:** IMPLEMENTED on the INC-11 feature branch; local validation complete except the **protected-fixture baseline**, which is **not applied**. The three fixture-oracle tests remain red only because `ExpectedNotifications.csv` / `ExpectedRuns.csv` are still pinned to the old two-month run date. Applying that baseline requires the separate owner authorization described in `docs/INC-11-FIXTURE-IMPACT.md`. No deployment, trigger, provider call, Script Property change, email or SMS occurred.
+**Status:** IMPLEMENTED and locally validated on the INC-11 feature branch. The owner authorized the protected-fixture baseline on 2026-12-01; it is applied in commit `adee813`, the three previously red fixture-oracle tests pass, and the full local gate (`npm run check`) is green. The focused View leases correction is included. No deployment, trigger, provider call, Script Property change, email or SMS occurred.
 
 **Prerequisite:** INC-10 was formally ACCEPTED on 2026-12-01 (all nine manual checks; PR #28, merge `2dda6f4`; 810 Node + 15 Python = 825 tests). Recorded in `docs/INC-10-REPORT.md` §23 and committed before this increment.
 
@@ -26,11 +26,12 @@
 
 | Item | Value |
 |---|---|
-| Branch | INC-11 feature branch (`inc-11`), based on `main` @ `fc59151` |
+| Branch | INC-11 feature branch, based on `main` @ `fc59151` |
 | INC-10 acceptance docs commit | `e8c1f84` |
 | INC-11 implementation commit | `8f4ff3f` |
-| Protected-fixture commit | **not created** (awaiting D4 authorization) |
-| PR | **not opened** (mandatory fixture gate not satisfied) |
+| Report and reviewer-verdict commit | `67b0135` |
+| Protected fixtures + View leases correction | `adee813` |
+| PR | opened against `main`; see the completion report |
 
 ## 3. Dashboard metric / Needs attention equality
 
@@ -38,7 +39,7 @@
 - `getDashboard_` builds the Needs attention list from the same `expiring` object; every returned lease has `renewal_action_needed: true`, so one `LEASE_EXPIRING` exception exists per lease and the grouped count equals the metric.
 - Direct regression assertions: `tests/dashboard.test.mjs` asserts `leaseExceptions.length === primaryMetrics.expiring_leases`; `tests/ui.test.mjs` asserts the card shows 3 and Needs attention shows "3 leases expiring within 3 months."
 - The window uses `today`, not the selected rent period: a dedicated test changes the period from 2026-12 to 2026-11 and asserts the count is unchanged.
-- The **View leases** action now applies the existing `ACTIVE` status filter (and clears the tenant filter) before opening the lease list; a UI test asserts the `listLeases` call receives `{ status: 'ACTIVE', tenantId: '' }`.
+- The **View leases** action now opens the population the metric counted: it sets the existing `ACTIVE` status filter, clears the tenant filter, and narrows the lease list to the lease ids returned by the shared server predicate in `state.dashboard.expiring_leases.leases`. A manual status or tenant change, or the Leases tab itself, clears the narrowing. No new endpoint, predicate or management page was added. Three focused UI tests assert that only the in-window lease is listed among active leases outside the window, that clearing or changing a filter restores the full active list, and that saving a lease drops the stale narrowing.
 - No zero-count attention item is created when no eligible lease is in the window (UI test).
 
 ## 4. Three-calendar-month evidence
@@ -78,50 +79,49 @@ Also covered: ordinary dates, 30-day target months, year boundaries, leap Februa
 
 No catch-up subsystem, automatic backfill or new notification store was added.
 
+Independent recomputation from `test-data/csv/Leases.csv` (end date minus three calendar months, month-end clamped) confirms exactly `L-001, L-002, L-003, L-004, L-007` now have a reminder date of `2026-10-20` (the same set that previously fell on `2026-11-20`); the open, unexpired leases whose new reminder date has already passed are exactly `L-001, L-002, L-005, L-007, L-008, L-011, L-012, L-013`, and all eight also fall inside the dashboard's three-calendar-month window. No new reminder date collides with the upcoming-rent (`2026-11-25`) or overdue-rent (`2026-12-06`) run dates, and renewed/declined/superseded leases remain excluded.
+
 ## 7. Duplicate prevention and identity
 
 Event keys remain `LEASE_RENEWAL|<lease_id>|<end_date>|<channel>`; the reference is the lease end date, not the reminder date. The fixture `SendLog` history and the L-007 `ALREADY_SUBMITTED` outcome are preserved. Preview and dispatch use the same accepted decision engine.
 
-## 8. Protected fixtures — impact assessment (not applied)
+## 8. Protected fixtures — applied
 
-See `docs/INC-11-FIXTURE-IMPACT.md` for the full independent derivation. Summary:
+Applied under the owner's 2026-12-01 D4 authorization in commit `adee813`. `docs/INC-11-FIXTURE-IMPACT.md` §6 records the full applied evidence.
 
-- `ExpectedNotifications.csv`: 100 `LEASE_RENEWAL` rows move from `run_date 2026-11-20` to `2026-10-20`; all other columns identical; reason-code distribution unchanged (84 `NOT_RENEWAL_DATE`, 6 `INACTIVE`, 5 `ELIGIBLE`, 4 `RENEWAL_CLOSED`, 1 `ALREADY_SUBMITTED`); event keys unchanged.
-- `ExpectedRuns.csv`: one row moves from `2026-11-20` to `2026-10-20`; counts unchanged (3 eligible tenants, 3 email, 2 SMS, 5 total, 95 suppressed).
-- `manifest.json`, `VALIDATION-RESULTS.json`, `TestScenarios.json` (AT-09/AT-10) and `fixture-integrity.json` carry the same date shift. The legacy `Rent_Lease_Synthetic_Data.xlsx` is intentionally **not** regenerated: it is a non-canonical export that the generator does not rebuild and no test reads.
-- The 200 upcoming/overdue decisions and the 194 financial balances are unaffected.
-
-No protected file was modified. The three currently failing tests are exactly the protected-oracle tests named in the impact document.
+- `ExpectedNotifications.csv`: exactly 100 `LEASE_RENEWAL` rows move from `run_date 2026-11-20` to `2026-10-20`; the only changed column is `run_date`. Reason-code distribution (84 `NOT_RENEWAL_DATE`, 6 `INACTIVE`, 5 `ELIGIBLE`, 4 `RENEWAL_CLOSED`, 1 `ALREADY_SUBMITTED`), send decisions (3 EMAIL, 2 SMS), amounts, event keys and tenant/lease ids are unchanged. Final SHA-256 `dae9a15a…6c6762f4` matches the approved value.
+- `ExpectedRuns.csv`: exactly one aggregate row moves to `2026-10-20`; counts unchanged. Final SHA-256 `747c255a…ff6fd3f3` matches the approved value.
+- `manifest.json`, `VALIDATION-RESULTS.json`, `TestScenarios.json` and the generator/validator were updated to the three-calendar-month rule; `fixture-integrity.json` re-pins only those five generated artifacts. The legacy `Rent_Lease_Synthetic_Data.xlsx` is intentionally unchanged.
+- The other 200 notification rows and all 194 financial balances are unchanged. The protected fixture baseline is preserved in Git history at `67b0135`.
 
 ## 9. Automated test results
 
 | Gate | Result |
 |---|---|
 | `npm run lint` | PASS (ESLint + Python syntax) |
-| Node tests (`node --test tests/*.test.mjs`) | **832 tests, 829 pass, 3 fail** — the 3 failures are the protected-fixture oracle tests |
+| Node tests (`node --test tests/*.test.mjs`) | **835 tests, 835 pass, 0 fail** (832 baseline + 3 focused View leases tests) |
 | Python tests | 15/15 PASS |
+| Calendar tests (`notification-calendar.test.mjs`) | 37/37 PASS |
+| Notification oracle | 300/300 PASS (all three runs on `2026-10-20`, `2026-11-25`, `2026-12-06`) |
+| Aggregate run oracle | 3/3 PASS |
+| Financial balance oracle | 194/194 PASS |
 | `npm run validate:data` | PASS |
-| `npm run security:scan` | PASS (156 files; protected fixtures unchanged) |
+| `npm run security:scan` | PASS (157 files; protected fixtures consistent) |
 | `npm audit --audit-level=high` | 0 vulnerabilities |
-| `npm run check` | **Non-zero**: stops at the 3 protected-oracle Node failures |
+| `npm run check` | **PASS** |
 
-The 3 failures:
-
-1. `tests/notifications.test.mjs` — fixture oracle LEASE_RENEWAL on 2026-11-20.
-2. `tests/email-overdue.test.mjs` — 300-decision oracle.
-3. `tests/sms-planner.test.mjs` — fixture decision oracle / 300-300.
-
-Each fails at `due_types` for the pinned `2026-11-20` renewal run, which is no longer a reminder date under the approved three-month rule. They require the protected baseline replacement in §8; no assertion was weakened.
+The three previously red oracle tests now pass on the approved `2026-10-20` schedule with no assertion changed beyond the schedule date. Focused View leases regressions in `tests/ui.test.mjs`: "View leases identifies the leases inside the expiration window", "a manual lease filter change drops the expiration narrowing", and "saving a lease drops the stale expiration narrowing".
 
 ## 10. Independent review
 
-**Financial-integrity review (`financial-integrity-reviewer`): PASS.** No blocker or major finding. It confirmed `sumApplicableLeaseRent_` and the outstanding-rent aggregation are unchanged in substance, the accepted INC-10 preservation suite (`tests/inc10.test.mjs`) is untouched, no zero-state path presents an incomplete total as confirmed or green, the expiration metric and Needs attention share one predicate/reference date, and the fixture-impact arithmetic is correct. Minor, non-blocking observations:
+**Financial-integrity review (`financial-integrity-reviewer`): PASS.** No blocker or major finding. For commit `adee813` it confirmed no `src/services`/`src/notifications` change, `ExpectedBalances.csv` still holds 194 balances and `tests/inc10.test.mjs` is untouched, the `ExpectedNotifications` diff is `run_date`-only on 100 `LEASE_RENEWAL` rows (reason codes, send decisions, amounts and event keys unchanged), the `ExpectedRuns` diff is one `run_date`, the metadata re-pin is consistent, and the View leases narrowing cannot alter rent, fee, balance or audit data. Two minor, non-financial observations, both now addressed:
 
-- A mixed valid+invalid period whose readable subtotal is zero shows a neutral `$0.00` with the "known recorded subtotal is not confirmed" warning rather than a dash. This is an accepted accurate-subtotal presentation; a regression test was added (`tests/ui.test.mjs` mixed-zero case).
-- The dashboard expiration predicate is lease-driven and does not additionally test `tenant.active`; a lease on an inactive tenant (none in the fixture) would be reported in the dashboard population while remaining notification-ineligible. The approved shared predicate is applied exactly; no fixture count is affected.
-- The legacy workbook export is not rebuilt and is intentionally left unchanged (see §8).
+- The expiration narrowing could survive an in-place lease edit because `loadLeases` retained the stale id set. Fixed: a successful lease save now clears `state.leaseExpiringFilter` before reloading, and a focused UI test covers the edit-then-reload case.
+- The fixture-impact document retained "proposed"/"currently failing" wording after application. Fixed: §3/§5 now describe the applied state.
 
-**Calendar / eligibility / dashboard consistency review: PASS.** It recomputed all eight acceptance examples and the extra month-end/leap/DST matrix, verified exact-date eligibility with no retroactive send, closed/expired/superseded exclusions, consent and duplicate prevention, the shared dashboard predicate and reference date, unchanged upcoming/overdue timing (no lease's new reminder date collides with 2026-11-25 or 2026-12-06), and the transition document. It independently reproduced the proposed fixture hashes exactly.
+**Focused fixture / UI / transition review (independent read-only reviewer): PASS.** It mechanically confirmed the exact 100-row and one-row diffs, the approved hashes, all 24 integrity pins, the three oracle tests (81/81 in the affected files), the transition sets `{L-001,L-002,L-003,L-004,L-007}` (reminder `2026-10-20`) and `{L-001,L-002,L-005,L-007,L-008,L-011,L-012,L-013}` (new reminder already passed), no collision with the upcoming/overdue run dates, the View leases narrowing via the shared server payload with no new endpoint, and no schema or Script Property change.
+
+The earlier comprehensive calendar and financial reviews (recorded at `67b0135`) already passed; these focused passes verify the applied fixture baseline and the View leases correction rather than repeating that cycle.
 
 ## 11. Security and delivery boundaries
 
@@ -129,11 +129,11 @@ Each fails at `due_types` for the pinned `2026-11-20` renewal run, which is no l
 - Email and SMS modes remain `DISABLED`; no OAuth scope change; `FEE_AUTO_POST_ENABLED` remains false.
 - No real tenant data, credential or non-synthetic contact value was added.
 
-## 12. Remaining risks / blockers
+## 12. Remaining risks / limitations
 
-1. **Protected fixture baseline (blocker for a green `npm run check` and for PR creation).** Requires separate owner authorization per D4.
-2. **Manual DEV verification is not performed.** Dashboard layout, labels, zero-state and reminder dates still need owner confirmation in DEV after the fixture gate and a separately authorized deployment.
-3. **Historical reports** (`INC-05`, `INC-06`, `INC-09`, `INC-10`) still describe the behavior accepted at their time (two months / 60–90 days). They are evidence of prior increments and were intentionally not rewritten.
+1. **Manual DEV verification is not performed.** Dashboard layout, labels, zero-state, the expiration-aware View leases narrowing and reminder dates still need owner confirmation in DEV after a separately authorized deployment.
+2. **Historical reports** (`INC-05`, `INC-06`, `INC-09`, `INC-10`) still describe the behavior accepted at their time (two months / 60–90 days). They are evidence of prior increments and were intentionally not rewritten.
+3. **Legacy workbook export.** `test-data/Rent_Lease_Synthetic_Data.xlsx` remains a non-canonical, outdated export (it predates Simplified MVP 1.1); the CSVs are canonical and the generator does not rebuild the workbook.
 
 ## 13. Manual DEV acceptance checklist (proposed, not executed)
 
@@ -150,5 +150,5 @@ Each fails at `due_types` for the pinned `2026-11-20` renewal run, which is no l
 
 ## 14. Proposed deployment and rollback (not executed)
 
-- **Deploy:** only after the fixture baseline is authorized, patched and green, and after separate owner authorization for a DEV deployment. Push the approved commit, create a deployment owned by the owner, execute as owner, access only myself; re-run `getHealth()` and confirm email/SMS `DISABLED` and no trigger.
-- **Rollback:** redeploy the previous accepted DEV version; the change is code-only (no schema or Script Property change) except the pending fixture regeneration, which affects local tests only. No workbook migration is required.
+- **Deploy:** only after separate owner authorization for a DEV deployment. Push the approved merge commit, create a deployment owned by the owner, execute as owner, access only myself; re-run `getHealth()` and confirm email/SMS `DISABLED` and no trigger.
+- **Rollback:** redeploy the version currently accepted as INC-10 in DEV (read it from `clasp list-versions`; do not hardcode it). INC-11 introduces **no schema migration and no Script Property change** — it is code-only — so the INC-10 workbook and stored data are rollback-compatible. Confirm this against the actual deployed INC-10 version before rolling back; the fixture regeneration affects local tests only.

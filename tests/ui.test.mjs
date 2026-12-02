@@ -958,6 +958,31 @@ test('INC-11: a manual lease filter change drops the expiration narrowing', () =
   assert.equal(document.getElementById('lease-table-body').children.length, 2);
 });
 
+test('INC-11: saving a lease drops the stale expiration narrowing', () => {
+  const rows = [leaseRow(), leaseRow({ lease_id: 'L-100', end_date: '2027-06-30' })];
+  const { context, document } = loadUi({
+    responses: {
+      getDashboard: dashboardFixture(),
+      listLeases: rows,
+      getLease: leaseRow(),
+      saveLease: { success: true, lease_id: 'L-002', isNew: false },
+    },
+  });
+  context.loadDashboard();
+  context.navigateDashboard('leases', '2026-12', 'LEASE_EXPIRING');
+  assert.equal(document.getElementById('lease-table-body').children.length, 1);
+
+  // Edit the in-window lease so it may leave the window, then save.
+  context.openLeaseForm('L-002');
+  document.getElementById('lf-end').value = '2027-08-01';
+  context.saveLeaseForm();
+
+  assert.equal(document.getElementById('lease-expiring-note').style.display, 'none',
+    'the dashboard id set is not authoritative after a lease edit');
+  assert.equal(document.getElementById('lease-table-body').children.length, 2,
+    'the full active list is shown after the population may have changed');
+});
+
 test('INC-11: the expiring-lease metric and Needs attention show the same count', () => {
   const base = dashboardFixture();
   const leaseExceptions = [1, 2, 3].map(n => ({

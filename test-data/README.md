@@ -38,11 +38,11 @@
 
 | Simulated run date | Workflow | Tenant recipients with ≥1 eligible channel | Eligible email sends | Eligible SMS sends | Total unique sends |
 |---|---|---:|---:|---:|---:|
-| **2026-11-20** | Lease renewal (lease ends January 20, 2027) | 3 | 3 | 2 | 5 |
+| **2026-10-20** | Lease renewal (lease ends January 20, 2027) | 3 | 3 | 2 | 5 |
 | **2026-11-25** | Upcoming rent for December 2026 | 47 | 43 | 42 | 85 |
 | **2026-12-06** | Confirmed outstanding-rent overdue (snapshot + authorized fee) | 32 | 28 | 29 | 57 |
 
-These are **test oracle counts**, not promises of actual delivery. Duplicate/suppressed channels are intentionally excluded. Provider status samples in `SendLog.csv` are synthetic. This table describes the currently pinned two-month baseline; the INC-11 three-calendar-month regeneration is not applied until separately authorized (see `docs/INC-11-FIXTURE-IMPACT.md`).
+These are **test oracle counts**, not promises of actual delivery. Duplicate/suppressed channels are intentionally excluded. Provider status samples in `SendLog.csv` are synthetic. This table describes the applied INC-11 three-calendar-month baseline: a lease ending January 20, 2027 reminds on October 20, 2026 (`end_date - 3 calendar months`).
 
 ## Important data cases
 

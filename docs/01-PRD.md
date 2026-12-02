@@ -101,7 +101,7 @@ The landlord-facing UI must use familiar terms, not internal database fields. Th
 | Only the previous month has an entry | No current-month overdue reminder is produced. |
 | Tenant/contact lacks SMS consent | SMS excluded; authorized email may proceed. |
 | Reminder runs twice | No duplicate email, SMS or late fee for the same cycle. |
-| Lease expires in two months; another was renewed | Only the active unrenewed tenant receives a renewal reminder. |
+| Lease reaches its three-calendar-month renewal date; another was renewed | Only the active unrenewed tenant receives a renewal reminder. |
 | One apartment becomes vacant | Vacancy count increases by one; that unit's former tenant does not receive new rent reminders. |
 | Mixed synthetic test data | Dashboard shows exactly four correct primary metrics and counts only positive current-month entries as late. |
 | DEV mode | Preview does not send messages, post fees or install triggers. |
