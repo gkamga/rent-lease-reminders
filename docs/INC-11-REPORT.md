@@ -1,6 +1,6 @@
 # INC-11 Report — Three-Calendar-Month Lease Expiration and Dashboard Refinements (FR-06)
 
-**Status:** IMPLEMENTED and locally validated on the INC-11 feature branch. The owner authorized the protected-fixture baseline on 2026-12-01; it is applied in commit `adee813`, the three previously red fixture-oracle tests pass, and the full local gate (`npm run check`) is green. The focused View leases correction is included. No deployment, trigger, provider call, Script Property change, email or SMS occurred.
+**Status:** IMPLEMENTED, validated and merged (see §15 for the merge record). The owner authorized the protected-fixture baseline on 2026-12-01; it is applied in commit `adee813`, the three previously red fixture-oracle tests pass, and the full local gate (`npm run check`) is green. The focused View leases correction is included. On 2026-12-01 the owner additionally authorized retaining the three generated metadata artifacts (`manifest.json`, `VALIDATION-RESULTS.json`, `TestScenarios.json`) and their corresponding `fixture-integrity.json` re-pins; see §8.1. No deployment, trigger, provider call, Script Property change, email or SMS occurred.
 
 **Prerequisite:** INC-10 was formally ACCEPTED on 2026-12-01 (all nine manual checks; PR #28, merge `2dda6f4`; 810 Node + 15 Python = 825 tests). Recorded in `docs/INC-10-REPORT.md` §23 and committed before this increment.
 
@@ -31,7 +31,8 @@
 | INC-11 implementation commit | `8f4ff3f` |
 | Report and reviewer-verdict commit | `67b0135` |
 | Protected fixtures + View leases correction | `adee813` |
-| PR | opened against `main`; see the completion report |
+| Pull request | #29, INC-11 feature branch → `main` |
+| Pre-merge final HEAD | `06d2644` (this documentation-only authorization record adds one further docs commit) |
 
 ## 3. Dashboard metric / Needs attention equality
 
@@ -93,6 +94,21 @@ Applied under the owner's 2026-12-01 D4 authorization in commit `adee813`. `docs
 - `ExpectedRuns.csv`: exactly one aggregate row moves to `2026-10-20`; counts unchanged. Final SHA-256 `747c255a…ff6fd3f3` matches the approved value.
 - `manifest.json`, `VALIDATION-RESULTS.json`, `TestScenarios.json` and the generator/validator were updated to the three-calendar-month rule; `fixture-integrity.json` re-pins only those five generated artifacts. The legacy `Rent_Lease_Synthetic_Data.xlsx` is intentionally unchanged.
 - The other 200 notification rows and all 194 financial balances are unchanged. The protected fixture baseline is preserved in Git history at `67b0135`.
+
+### 8.1 Additional protected-metadata authorization and earlier scope discrepancy (2026-12-01)
+
+**Earlier authorization scope.** The first protected-fixture authorization enumerated three files: `test-data/csv/ExpectedNotifications.csv`, `test-data/csv/ExpectedRuns.csv` and `test-data/fixture-integrity.json`. That enumeration was narrower than the set of pinned artifacts the approved three-calendar-month rule necessarily changes. The generator derives `test-data/manifest.json`, `test-data/VALIDATION-RESULTS.json` and `test-data/TestScenarios.json` from the same run-date and renewal rule, and `fixture-integrity.json` pins all three. Applying the approved rule therefore changed those three generated metadata files and re-pinned their hashes in the same commit (`adee813`), even though they were not named in the first authorization. This was an authorization-scope gap in the approval, not an unrelated change: each diff carries only the approved run-date or AT-09/AT-10 scenario update.
+
+**Additional authorization.** On 2026-12-01 the owner authorized retaining those three artifacts and their corresponding `fixture-integrity.json` hash updates, strictly to reflect the approved `2026-11-20` → `2026-10-20` renewal run date, the three-calendar-month renewal rule, the AT-09/AT-10 scenario updates and directly resulting generated validation metadata. Verified diffs:
+
+| Artifact | Exact change |
+|---|---|
+| `test-data/manifest.json` | `workflow_run_examples[0].run_date`: `2026-11-20` → `2026-10-20`; counts unchanged. |
+| `test-data/VALIDATION-RESULTS.json` | `run_expectations[0].run_date`: `2026-11-20` → `2026-10-20`; totals unchanged. |
+| `test-data/TestScenarios.json` | AT-09 and AT-10 `base_run_date` → `2026-10-20`; AT-09 assertion dates → `Oct 20, Oct 31, May 31, Mar 30`. |
+| `test-data/fixture-integrity.json` | Re-pins exactly five generated artifacts: the two CSVs, `manifest.json`, `VALIDATION-RESULTS.json` and `TestScenarios.json`; all other pins unchanged. |
+
+No unrelated business-rule, financial, eligibility, consent, fixture-input or validation change is present in these diffs. Future protected-file changes must be identified and approved before modification.
 
 ## 9. Automated test results
 
