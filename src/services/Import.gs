@@ -443,6 +443,7 @@ function mergeImportedTenantRows_(existingRows, importedRows) {
 function executeImport_(importRows) {
   return withLock_(function () {
     var imported = [];
+    var importCounts = {};
     var errors = [];
 
     for (var tabName in importRows) {
@@ -468,9 +469,26 @@ function executeImport_(importRows) {
         }
         setRows_(tabName, rows);
         imported.push(tabName);
+        importCounts[tabName] = (rows && rows.length) || 0;
       } catch (e) {
         errors.push('Failed to import ' + tabName + ': ' + e.message);
       }
+    }
+
+    // Truthful bulk evidence: record exactly which tabs were persisted. A
+    // partly failed import is recorded as partial, never as full success.
+    var action = errors.length === 0 ? 'IMPORT_APPLIED'
+      : (imported.length > 0 ? 'IMPORT_PARTIAL' : 'IMPORT_FAILED');
+    try {
+      appendAuditEntriesUnderLock_([buildAuditEntry_(
+        action, 'IMPORT', 'IMPORT', null,
+        JSON.stringify({ imported: imported, counts: importCounts, errors: errors }),
+        'Data import ' + (errors.length === 0 ? 'applied to ' : 'partially applied to ') +
+          (imported.length ? imported.join(', ') : 'no tabs')
+      )]);
+    } catch (auditError) {
+      errors.push('Changes were applied but the audit record could not be written: ' +
+        auditError.message);
     }
 
     return { imported: imported, errors: errors };

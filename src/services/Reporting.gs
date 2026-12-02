@@ -1,0 +1,830 @@
+/**
+ * Read-only operational reporting (INC-12: FR-05 Ledger, FR-07 Notifications).
+ *
+ * The Ledger renders the existing AuditLog; the Notifications report renders
+ * the existing SendLog and RunLog. There is no competing history store. Every
+ * builder here is pure over an already-read snapshot so the owner-gated RPCs
+ * stay thin and Node tests can exercise filtering, counting, formatting and
+ * privacy/csv safeguards directly.
+ *
+ * Control rows written by Operations.gs (OPERATION_*) are excluded from the
+ * Ledger business view; unresolved operations are surfaced separately.
+ */
+
+var REPORT_DEFAULT_PAGE_SIZE_ = 50;
+var REPORT_MAX_PAGE_SIZE_ = 200;
+var REPORT_CSV_MAX_ROWS_ = 20000;
+
+/**
+ * Read a report tab. A missing optional tab is a legitimate empty history,
+ * but a genuine read error propagates so the report fails visibly instead of
+ * presenting a read failure as "no records".
+ */
+function reportSafeRows_(tabName) {
+  if (!getSheetByName_(tabName)) {return [];}
+  return getRows_(tabName) || [];
+}
+
+function reportText_(value) {
+  return String(value === undefined || value === null ? '' : value);
+}
+
+function reportTrim_(value) {
+  return reportText_(value).trim();
+}
+
+/** True for Operations.gs control rows, which are not business events. */
+function reportIsControlAudit_(row) {
+  return reportTrim_(row && row.entity_type) === OPERATION_ENTITY_TYPE_ ||
+    reportTrim_(row && row.action).indexOf('OPERATION_') === 0;
+}
+
+/** YYYY-MM-DD as recorded for a timestamp, for date-range filtering. */
+function reportDateOnly_(value) {
+  var normalized = normalizeTimestampValue_(value);
+  if (!normalized) {return '';}
+  var match = normalized.match(/^(\d{4}-\d{2}-\d{2})/);
+  return match ? match[1] : '';
+}
+
+function reportEpochMs_(value) {
+  var ms = Date.parse(normalizeTimestampValue_(value));
+  return isFinite(ms) ? ms : 0;
+}
+
+// ---------------------------------------------------------------------------
+// Ledger: plain-language rendering
+// ---------------------------------------------------------------------------
+
+var LEDGER_ACTION_LABELS_ = {
+  TENANT_CREATED: 'Tenant added',
+  TENANT_UPDATED: 'Tenant updated',
+  TENANT_DEACTIVATED: 'Tenant deactivated',
+  TENANT_SMS_AUTHORIZED: 'SMS reminders authorized',
+  TENANT_SMS_AUTHORIZED_BULK: 'SMS reminders authorized (bulk)',
+  TENANT_SMS_AUTHORIZATION_DISABLED: 'SMS reminders disabled',
+  TENANT_SMS_OPT_OUT_OWNER_RECONCILED: 'SMS opt-out recorded',
+  LEASE_CREATED: 'Lease added',
+  LEASE_UPDATED: 'Lease updated',
+  PROPERTY_CREATED: 'Property added',
+  PROPERTY_UPDATED: 'Property updated',
+  PROPERTY_DEACTIVATED: 'Property deactivated',
+  OUTSTANDING_RENT_SAVED: 'Outstanding rent recorded',
+  PAYMENT_RECONCILED: 'Payment reconciled',
+  PAYMENT_REVERSED: 'Payment reversed',
+  PAYMENT_REPLACED: 'Payment replaced',
+  RENT_CHARGES_GENERATED: 'Rent charges generated',
+  LATE_FEE_CANDIDATES_GENERATED: 'Late-fee candidates generated',
+  LATE_FEE_APPROVED: 'Late fee approved',
+  LATE_FEE_WAIVED: 'Late fee waived',
+  LATE_FEE_ADJUSTED: 'Late fee adjusted',
+  FEE_POLICY_CREATED: 'Late-fee policy created',
+  FEE_POLICY_UPDATED: 'Late-fee policy updated',
+  HOLD_PLACED: 'Dispute hold placed',
+  HOLD_CLEARED: 'Dispute hold cleared',
+  RECONCILIATION_MARKED_READY: 'Month marked ready',
+  IMPORT_APPLIED: 'Data import applied',
+  IMPORT_PARTIAL: 'Data import partially applied',
+  BACKUP_CREATED: 'Backup created',
+  NOTIFICATION_DRY_RUN: 'Reminder preview recorded',
+  NOTIFICATION_DRY_RUN_FAILED: 'Reminder preview failed',
+  NOTIFICATION_EVENT_RESERVED: 'Reminder delivery reserved',
+  NOTIFICATION_EVENT_SUBMITTING: 'Reminder submission begun',
+  NOTIFICATION_EVENT_FINALIZED: 'Reminder delivery finalized',
+  EMAIL_OWNER_TRANSITION: 'Email delivery status updated',
+  SMS_DELIVERY_STATUS_UPDATED: 'SMS delivery status updated',
+};
+
+/** Plain-language label for an action code. Never exposes the raw code alone. */
+function ledgerActionLabel_(action) {
+  var code = reportTrim_(action);
+  if (LEDGER_ACTION_LABELS_[code]) {return LEDGER_ACTION_LABELS_[code];}
+  var words = code.replace(/_/g, ' ').toLowerCase();
+  return words ? words.charAt(0).toUpperCase() + words.slice(1) : 'Recorded action';
+}
+
+function ledgerCategoryForAction_(action) {
+  var code = reportTrim_(action).toUpperCase();
+  if (code.indexOf('PROPERTY_') === 0) {return 'PROPERTY';}
+  if (code.indexOf('TENANT_') === 0) {return 'TENANT';}
+  if (code.indexOf('LEASE_') === 0) {return 'LEASE';}
+  if (/^(OUTSTANDING_RENT_|PAYMENT_|CHARGE_|RENT_CHARGES_|LATE_FEE_|FEE_POLICY_|HOLD_|RECONCILIATION_)/.test(code)) {
+    return 'FINANCIAL';
+  }
+  if (/^(NOTIFICATION_|EMAIL_|SMS_|SEND_)/.test(code)) {return 'NOTIFICATION';}
+  if (code.indexOf('IMPORT_') === 0) {return 'IMPORT';}
+  if (code.indexOf('BACKUP_') === 0) {return 'ADMIN';}
+  return 'OTHER';
+}
+
+function ledgerParseSnapshot_(value) {
+  var text = reportTrim_(value);
+  if (!text || text.charAt(0) !== '{') {return null;}
+  try {
+    var parsed = JSON.parse(text);
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch (_e) {
+    return null;
+  }
+}
+
+function ledgerCentsLabel_(value) {
+  var cents = parseInt(value, 10);
+  return isFinite(cents) ? formatCents_(cents) : '—';
+}
+
+var LEDGER_FIELD_LABELS_ = {
+  TENANT: [
+    { key: 'property_id', label: 'Property' },
+    { key: 'unit', label: 'Unit' },
+    { key: 'active', label: 'Active' },
+    { key: 'email_allowed', label: 'Email reminders' },
+    { key: 'sms_consent', label: 'SMS reminders' },
+    { key: 'sms_opt_out', label: 'SMS opt-out' },
+  ],
+  LEASE: [
+    { key: 'rent_cents', label: 'Total Rent', money: true },
+    { key: 'tenant_rent_cents', label: 'Tenant Rent', money: true },
+    { key: 'late_fee_cents', label: 'Late Fee Amount', money: true },
+    { key: 'start_date', label: 'Start date' },
+    { key: 'end_date', label: 'End date' },
+    { key: 'due_day', label: 'Due day' },
+    { key: 'status', label: 'Status' },
+    { key: 'renewal_status', label: 'Renewal status' },
+    { key: 'superseded_by_lease_id', label: 'Superseded by' },
+  ],
+  PROPERTY: [
+    { key: 'property_label', label: 'Name' },
+    { key: 'address_1', label: 'Address' },
+    { key: 'unit', label: 'Unit' },
+    { key: 'city', label: 'City' },
+    { key: 'state', label: 'State' },
+    { key: 'zip', label: 'ZIP' },
+    { key: 'active', label: 'Active' },
+  ],
+  OUTSTANDING_RENT: [
+    { key: 'amount_cents', label: 'Outstanding rent', money: true },
+    { key: 'as_of_date', label: 'As of' },
+    { key: 'rent_period', label: 'Rent period' },
+  ],
+  CHARGE: [
+    { key: 'amount_cents', label: 'Amount', money: true },
+    { key: 'status', label: 'Status' },
+    { key: 'rent_period', label: 'Rent period' },
+  ],
+  PAYMENT: [
+    { key: 'amount_cents', label: 'Amount', money: true },
+    { key: 'status', label: 'Status' },
+    { key: 'received_date', label: 'Received' },
+  ],
+};
+
+function ledgerFieldFormat_(field, value) {
+  var text = reportTrim_(value);
+  if (!text) {return '—';}
+  if (field.money) {return ledgerCentsLabel_(value);}
+  return text;
+}
+
+/** Previous vs new values for the fields a business event changed. */
+function ledgerValueDiff_(entityType, before, after) {
+  var fields = LEDGER_FIELD_LABELS_[reportTrim_(entityType).toUpperCase()] || [];
+  var previous = [];
+  var next = [];
+  for (var i = 0; i < fields.length; i++) {
+    var field = fields[i];
+    var b = before ? reportTrim_(before[field.key]) : '';
+    var a = after ? reportTrim_(after[field.key]) : '';
+    if (b === a) {continue;}
+    if (before) {previous.push({ label: field.label, value: ledgerFieldFormat_(field, b) });}
+    if (after) {next.push({ label: field.label, value: ledgerFieldFormat_(field, a) });}
+  }
+  // Contact values are stored masked; surface the change without the value.
+  if (reportTrim_(entityType).toUpperCase() === 'TENANT') {
+    if (before && after &&
+        reportTrim_(before.email_masked) !== reportTrim_(after.email_masked)) {
+      previous.push({ label: 'Email', value: reportTrim_(before.email_masked) || '—' });
+      next.push({ label: 'Email', value: reportTrim_(after.email_masked) || '—' });
+    }
+    if (before && after &&
+        reportTrim_(before.phone_masked) !== reportTrim_(after.phone_masked)) {
+      previous.push({ label: 'Phone', value: reportTrim_(before.phone_masked) || '—' });
+      next.push({ label: 'Phone', value: reportTrim_(after.phone_masked) || '—' });
+    }
+  }
+  return { previous: previous, next: next };
+}
+
+/**
+ * A readable one-line description. Monetary changes read as
+ * "Tenant Rent changed from $450.00 to $500.00." rather than raw JSON.
+ */
+function ledgerEntryDescription_(label, entityType, diff, reason) {
+  // A creation has no previous values; the recorded reason (for example
+  // "Tenant created") is the clearest description. Unparseable historical
+  // rows also fall back to the reason or the plain-language label.
+  if (diff.previous.length === 0) {return ledgerCleanReason_(reason) || label;}
+  var parts = [];
+  for (var i = 0; i < diff.next.length; i++) {
+    var field = diff.next[i];
+    var prev = '';
+    for (var p = 0; p < diff.previous.length; p++) {
+      if (diff.previous[p].label === field.label) {prev = diff.previous[p].value; break;}
+    }
+    if (prev && /^\$/.test(field.value) && /^\$/.test(prev)) {
+      parts.push(field.label + ' changed from ' + prev + ' to ' + field.value);
+    } else if (prev) {
+      parts.push(field.label + ' changed');
+    } else {
+      parts.push(field.label + ' set');
+    }
+  }
+  if (parts.length > 0) {return parts.join('; ') + '.';}
+  var cleanReason = ledgerCleanReason_(reason);
+  return cleanReason || label;
+}
+
+function ledgerCleanReason_(reason) {
+  return reportTrim_(reason)
+    .replace(/\s*\[op OP-\d{5}\]/g, '')
+    .trim();
+}
+
+function ledgerOperationId_(reason) {
+  var match = reportTrim_(reason).match(/\[op (OP-\d{5})\]/);
+  return match ? match[1] : '';
+}
+
+function ledgerSnapshotTenantId_(entityType, entityId, before, after) {
+  var type = reportTrim_(entityType).toUpperCase();
+  if (type === 'TENANT') {return reportTrim_(entityId);}
+  var source = after || before || {};
+  return reportTrim_(source.tenant_id);
+}
+
+function ledgerSnapshotPropertyId_(entityType, entityId, before, after) {
+  var type = reportTrim_(entityType).toUpperCase();
+  if (type === 'PROPERTY') {return reportTrim_(entityId);}
+  var source = after || before || {};
+  return reportTrim_(source.property_id);
+}
+
+function ledgerEntryForAudit_(row, tenantMap, propertyMap, timeZone) {
+  var action = reportTrim_(row.action);
+  var entityType = reportTrim_(row.entity_type).toUpperCase();
+  var entityId = reportTrim_(row.entity_id);
+  var before = ledgerParseSnapshot_(row.before_redacted);
+  var after = ledgerParseSnapshot_(row.after_redacted);
+  var diff = ledgerValueDiff_(entityType, before, after);
+  var label = ledgerActionLabel_(action);
+  var tenantId = ledgerSnapshotTenantId_(entityType, entityId, before, after);
+  var propertyId = ledgerSnapshotPropertyId_(entityType, entityId, before, after);
+  var tenant = tenantId ? tenantMap[tenantId] : null;
+  var property = propertyId ? propertyMap[propertyId] : null;
+  var at = normalizeTimestampValue_(row.at);
+  return {
+    audit_id: reportTrim_(row.audit_id),
+    at: at,
+    at_display: formatAuditTimestamp_(row.at, timeZone),
+    at_epoch: reportEpochMs_(row.at),
+    action: action,
+    operation_label: label,
+    category: ledgerCategoryForAction_(action),
+    entity_type: entityType,
+    entity_id: entityId,
+    tenant_id: tenantId,
+    tenant_name: tenant ? reportTrim_(tenant.name) : (tenantId || ''),
+    property_id: propertyId,
+    property_label: property ? reportTrim_(property.property_label) || reportTrim_(property.address_1) : propertyId,
+    actor: reportTrim_(row.actor) || 'unknown',
+    description: ledgerEntryDescription_(label, entityType, diff, row.reason),
+    previous: diff.previous,
+    next: diff.next,
+    reason: ledgerCleanReason_(row.reason),
+    operation_id: ledgerOperationId_(row.reason),
+    recovery: '',
+  };
+}
+
+/** Apply Ledger filters. Pure over the mapped entry list. */
+function ledgerFilterEntries_(entries, filters) {
+  filters = filters || {};
+  var from = reportTrim_(filters.from);
+  var to = reportTrim_(filters.to);
+  var category = reportTrim_(filters.category).toUpperCase();
+  var action = reportTrim_(filters.action).toUpperCase();
+  var propertyId = reportTrim_(filters.propertyId);
+  var tenantId = reportTrim_(filters.tenantId);
+  var actor = reportTrim_(filters.actor).toLowerCase();
+  var search = reportTrim_(filters.search).toLowerCase();
+  var out = [];
+  for (var i = 0; i < entries.length; i++) {
+    var e = entries[i];
+    var day = reportDateOnly_(e.at);
+    if (from && day && day < from) {continue;}
+    if (to && day && day > to) {continue;}
+    if (category && category !== 'ALL' && e.category !== category) {continue;}
+    if (action && e.action !== action) {continue;}
+    if (propertyId && e.property_id !== propertyId) {continue;}
+    if (tenantId && e.tenant_id !== tenantId) {continue;}
+    if (actor && e.actor.toLowerCase().indexOf(actor) === -1) {continue;}
+    if (search) {
+      var haystack = [
+        e.operation_label, e.description, e.reason, e.entity_id, e.entity_type,
+        e.tenant_name, e.property_label, e.actor, e.action, e.operation_id,
+      ].join(' ').toLowerCase();
+      if (haystack.indexOf(search) === -1) {continue;}
+    }
+    out.push(e);
+  }
+  return out;
+}
+
+function ledgerSortEntries_(entries, sort) {
+  var direction = reportTrim_(sort).toLowerCase() === 'oldest' ? 1 : -1;
+  return entries.slice().sort(function (a, b) {
+    if (a.at_epoch !== b.at_epoch) {return (a.at_epoch - b.at_epoch) * direction;}
+    return (a.audit_id < b.audit_id ? -1 : 1) * direction;
+  });
+}
+
+/**
+ * Build the filtered, sorted Ledger rows. Excludes Operations control rows.
+ */
+function buildLedgerEntries_(data, filters) {
+  var tenantMap = ledgerIndex_(data.Tenants || [], 'tenant_id');
+  var propertyMap = ledgerIndex_(data.Properties || [], 'property_id');
+  var timeZone = getConfiguredTimeZone_();
+  var entries = [];
+  var auditRows = data.AuditLog || [];
+  for (var i = 0; i < auditRows.length; i++) {
+    if (reportIsControlAudit_(auditRows[i])) {continue;}
+    entries.push(ledgerEntryForAudit_(auditRows[i], tenantMap, propertyMap, timeZone));
+  }
+  return ledgerSortEntries_(ledgerFilterEntries_(entries, filters), filters && filters.sort);
+}
+
+function reportPageBounds_(filters, total) {
+  var pageSize = parseInt(filters && filters.pageSize, 10);
+  if (!isFinite(pageSize) || pageSize <= 0) {pageSize = REPORT_DEFAULT_PAGE_SIZE_;}
+  if (pageSize > REPORT_MAX_PAGE_SIZE_) {pageSize = REPORT_MAX_PAGE_SIZE_;}
+  var page = parseInt(filters && filters.page, 10);
+  if (!isFinite(page) || page < 1) {page = 1;}
+  var pageCount = Math.max(1, Math.ceil(total / pageSize));
+  if (page > pageCount) {page = pageCount;}
+  var start = (page - 1) * pageSize;
+  return { page: page, pageSize: pageSize, pageCount: pageCount, start: start, end: start + pageSize };
+}
+
+/** Owner-gated Ledger read. Read-only; never changes a record. */
+function getLedgerEntries_(filters) {
+  requireOwner_();
+  filters = filters || {};
+  var data = {
+    AuditLog: reportSafeRows_('AuditLog'),
+    Tenants: reportSafeRows_('Tenants'),
+    Properties: reportSafeRows_('Properties'),
+  };
+  var entries = buildLedgerEntries_(data, filters);
+  var bounds = reportPageBounds_(filters, entries.length);
+  return {
+    success: true,
+    entries: entries.slice(bounds.start, bounds.end),
+    total_matches: entries.length,
+    page: bounds.page,
+    page_size: bounds.pageSize,
+    page_count: bounds.pageCount,
+    time_zone: getConfiguredTimeZone_(),
+    errors: [],
+  };
+}
+
+function ledgerCsvRows_(entries) {
+  var rows = [];
+  for (var i = 0; i < entries.length; i++) {
+    var e = entries[i];
+    rows.push([
+      e.at_display, e.operation_label, e.category, e.property_label, e.tenant_name,
+      e.description, e.actor, e.entity_type, e.entity_id,
+      ledgerJoinValues_(e.previous), ledgerJoinValues_(e.next),
+      e.reason, e.operation_id,
+    ]);
+  }
+  return rows;
+}
+
+function ledgerJoinValues_(values) {
+  var parts = [];
+  for (var i = 0; i < (values || []).length; i++) {
+    parts.push(values[i].label + ': ' + values[i].value);
+  }
+  return parts.join('; ');
+}
+
+/** Owner-gated Ledger CSV export of every matching row (not just one page). */
+function getLedgerCsv_(filters) {
+  requireOwner_();
+  filters = filters || {};
+  var data = {
+    AuditLog: reportSafeRows_('AuditLog'),
+    Tenants: reportSafeRows_('Tenants'),
+    Properties: reportSafeRows_('Properties'),
+  };
+  var entries = buildLedgerEntries_(data, filters);
+  var truncated = entries.length > REPORT_CSV_MAX_ROWS_;
+  if (truncated) {entries = entries.slice(0, REPORT_CSV_MAX_ROWS_);}
+  var csv = reportBuildCsv_([
+    'Date & Time', 'Operation', 'Category', 'Property', 'Tenant', 'Details',
+    'Performed By', 'Entity type', 'Entity ID', 'Previous values', 'New values',
+    'Reason', 'Operation ID',
+  ], ledgerCsvRows_(entries));
+  return {
+    success: true,
+    filename: 'ledger-' + localDateString_(new Date(), getConfiguredTimeZone_()) + '.csv',
+    csv: csv,
+    row_count: entries.length,
+    truncated: truncated,
+    errors: [],
+  };
+}
+
+// ---------------------------------------------------------------------------
+// CSV helpers (shared by Ledger and Notifications exports)
+// ---------------------------------------------------------------------------
+
+/**
+ * CSV-escape one value. Leading =, +, -, @, tab or CR is prefixed with an
+ * apostrophe so a spreadsheet cannot execute it as a formula.
+ */
+function reportCsvCell_(value) {
+  var text = value === undefined || value === null ? '' : String(value);
+  if (/^[=+\-@\t\r]/.test(text)) {text = "'" + text;}
+  if (/[",\r\n]/.test(text)) {text = '"' + text.replace(/"/g, '""') + '"';}
+  return text;
+}
+
+function reportBuildCsv_(headers, rows) {
+  var lines = [headers.map(reportCsvCell_).join(',')];
+  for (var i = 0; i < (rows || []).length; i++) {
+    lines.push(rows[i].map(reportCsvCell_).join(','));
+  }
+  return lines.join('\r\n');
+}
+
+// ---------------------------------------------------------------------------
+// Notifications reporting (FR-07)
+// ---------------------------------------------------------------------------
+
+var NOTIFICATION_TYPE_LABELS_ = {
+  UPCOMING_RENT: 'Upcoming rent',
+  OVERDUE_RENT: 'Late payment',
+  LEASE_RENEWAL: 'Lease expiration',
+};
+
+function notificationReportTypeLabel_(type) {
+  var code = reportTrim_(type).toUpperCase();
+  return NOTIFICATION_TYPE_LABELS_[code] || (code ? code.replace(/_/g, ' ').toLowerCase() : 'Unknown');
+}
+
+/** Execution mode derived from the run id the dispatcher already records. */
+function notificationExecutionMode_(runId) {
+  var id = reportTrim_(runId).toUpperCase();
+  if (/-SMSLIVE(?:-R\d+)?$/.test(id) || /-LIVE(?:-R\d+)?$/.test(id)) {return 'LIVE';}
+  if (/-SMSTEST(?:-R\d+)?$/.test(id) || /-TEST(?:-R\d+)?$/.test(id)) {return 'TEST';}
+  if (/-DRY(?:-R\d+)?$/.test(id)) {return 'DRY';}
+  return 'UNKNOWN';
+}
+
+function notificationModeLabel_(mode) {
+  if (mode === 'LIVE') {return 'Live';}
+  if (mode === 'TEST') {return 'Test';}
+  if (mode === 'DRY') {return 'Preview (dry run)';}
+  return 'Unknown';
+}
+
+/**
+ * Evidence-based status. Provider acceptance is never labeled Delivered; an
+ * ambiguous outcome is never labeled Failed or Delivered.
+ */
+function notificationStatusEvidence_(channel, status) {
+  var ch = reportTrim_(channel).toUpperCase();
+  var code = reportTrim_(status).toUpperCase();
+  if (code === 'DELIVERED') {
+    return { label: 'Delivered', submitted: true, delivered: true, failed: false, unknown: false };
+  }
+  if (code === 'UNDELIVERED') {
+    // Reached the provider but did not deliver; never counted as a successful
+    // submission, and never shown as Delivered.
+    return { label: 'Undelivered', submitted: false, delivered: false, failed: true, unknown: false };
+  }
+  if (code === 'ACCEPTED') {
+    return {
+      label: ch === 'SMS' ? 'Submitted to provider' : 'Submitted to email service',
+      submitted: true, delivered: false, failed: false, unknown: false,
+    };
+  }
+  if (code === 'SUBMITTING' || code === 'RESERVED') {
+    return { label: 'Submission in progress', submitted: false, delivered: false, failed: false, unknown: false };
+  }
+  if (code === 'FAILED') {
+    return { label: 'Failed', submitted: false, delivered: false, failed: true, unknown: false };
+  }
+  if (code === 'UNKNOWN_REVIEW') {
+    return { label: 'Outcome unknown — needs review', submitted: false, delivered: false, failed: false, unknown: true };
+  }
+  if (code === 'SUPPRESSED' || code === 'HELD') {
+    return { label: 'Not sent', submitted: false, delivered: false, failed: false, unknown: false };
+  }
+  if (code === 'BLOCKED') {
+    return { label: 'Blocked', submitted: false, delivered: false, failed: false, unknown: false };
+  }
+  return {
+    label: code ? 'Unknown (' + code.replace(/_/g, ' ').toLowerCase() + ')' : 'Unknown',
+    submitted: false, delivered: false, failed: false, unknown: true,
+  };
+}
+
+/** Never recompute a historical amount from current settings. */
+function notificationAmountLabel_(noticeType, snapshot) {
+  if (reportTrim_(noticeType).toUpperCase() === 'LEASE_RENEWAL') {
+    return { cents: null, label: 'Not applicable' };
+  }
+  var text = reportTrim_(snapshot);
+  if (!text) {return { cents: null, label: 'Unavailable' };}
+  var cents = parseInt(text, 10);
+  if (!isFinite(cents) || cents < 0) {return { cents: null, label: 'Unavailable' };}
+  return { cents: cents, label: formatCents_(cents) };
+}
+
+function notificationRecordForRow_(row, tenantMap, propertyMap, timeZone) {
+  var channel = reportTrim_(row.channel).toUpperCase();
+  var noticeType = reportTrim_(row.notice_type).toUpperCase();
+  var tenantId = reportTrim_(row.tenant_id);
+  var tenant = tenantId ? tenantMap[tenantId] : null;
+  var propertyId = tenant ? reportTrim_(tenant.property_id) : '';
+  var property = propertyId ? propertyMap[propertyId] : null;
+  var evidence = notificationStatusEvidence_(channel, row.status);
+  var amount = notificationAmountLabel_(noticeType, row.amount_snapshot_cents);
+  var mode = notificationExecutionMode_(row.run_id);
+  var reference = reportTrim_(row.rent_period);
+  return {
+    event_key: reportTrim_(row.event_key),
+    run_id: reportTrim_(row.run_id),
+    notice_type: noticeType,
+    notice_label: notificationReportTypeLabel_(noticeType),
+    channel: channel === 'SMS' ? 'SMS' : (channel === 'EMAIL' ? 'Email' : 'Unknown'),
+    tenant_id: tenantId,
+    tenant_name: tenant ? reportTrim_(tenant.name) : tenantId,
+    property_id: propertyId,
+    property_label: property ? reportTrim_(property.property_label) || reportTrim_(property.address_1) : '',
+    unit: tenant ? reportTrim_(tenant.unit) : '',
+    rent_period: reference,
+    reference_label: noticeType === 'LEASE_RENEWAL' ? 'Expires ' + reference : reference,
+    amount_cents: amount.cents,
+    amount_label: amount.label,
+    status: reportTrim_(row.status).toUpperCase(),
+    status_label: evidence.label,
+    submitted: evidence.submitted,
+    delivered: evidence.delivered,
+    failed: evidence.failed,
+    unknown: evidence.unknown,
+    mode: mode,
+    mode_label: notificationModeLabel_(mode),
+    recipient_masked: reportTrim_(row.recipient_masked),
+    error_code: reportTrim_(row.error_code),
+    at: normalizeTimestampValue_(row.updated_at || row.attempted_at),
+    at_display: formatAuditTimestamp_(row.updated_at || row.attempted_at, timeZone),
+    at_epoch: reportEpochMs_(row.updated_at || row.attempted_at),
+  };
+}
+
+/** Resolve the default mode scope: LIVE unless the caller asks otherwise. */
+function notificationModeScope_(filters) {
+  var mode = reportTrim_(filters && filters.mode).toUpperCase();
+  if (!mode) {return 'LIVE';}
+  if (mode === 'ALL') {return 'ALL';}
+  return mode;
+}
+
+function notificationFilterRecords_(records, filters) {
+  filters = filters || {};
+  var from = reportTrim_(filters.from);
+  var to = reportTrim_(filters.to);
+  var type = reportTrim_(filters.type).toUpperCase();
+  var channel = reportTrim_(filters.channel).toUpperCase();
+  var status = reportTrim_(filters.status).toUpperCase();
+  var tenantId = reportTrim_(filters.tenantId);
+  var propertyId = reportTrim_(filters.propertyId);
+  var modeScope = notificationModeScope_(filters);
+  var search = reportTrim_(filters.search).toLowerCase();
+  var out = [];
+  for (var i = 0; i < records.length; i++) {
+    var r = records[i];
+    var day = reportDateOnly_(r.at);
+    if (from && day && day < from) {continue;}
+    if (to && day && day > to) {continue;}
+    if (type && type !== 'ALL' && r.notice_type !== type) {continue;}
+    if (channel && channel !== 'ALL' && r.channel.toUpperCase() !== channel) {continue;}
+    if (status && status !== 'ALL' && r.status !== status) {continue;}
+    if (tenantId && r.tenant_id !== tenantId) {continue;}
+    if (propertyId && r.property_id !== propertyId) {continue;}
+    if (modeScope !== 'ALL' && r.mode !== modeScope) {continue;}
+    if (search) {
+      var haystack = [
+        r.notice_label, r.tenant_name, r.property_label, r.event_key,
+        r.recipient_masked, r.status, r.mode_label, r.amount_label,
+      ].join(' ').toLowerCase();
+      if (haystack.indexOf(search) === -1) {continue;}
+    }
+    out.push(r);
+  }
+  return out;
+}
+
+function notificationSortRecords_(records) {
+  return records.slice().sort(function (a, b) {
+    if (a.at_epoch !== b.at_epoch) {return b.at_epoch - a.at_epoch;}
+    return a.event_key < b.event_key ? -1 : 1;
+  });
+}
+
+/**
+ * Summary counts for exactly the filtered scope. Distinct event keys prevent a
+ * status change or duplicate log row from inflating submission counts. Only a
+ * confirmed submission (ACCEPTED/DELIVERED) counts as a message sent.
+ */
+function buildNotificationSummary_(records) {
+  var uniqueKeyCount = 0;
+  var submitted = 0;
+  var liveSubmitted = 0;
+  var emailSubmitted = 0;
+  var smsSubmitted = 0;
+  var failed = 0;
+  var unknown = 0;
+  var tenants = {};
+  var livePresent = false;
+  var duplicateRows = 0;
+
+  // Collapse duplicate rows per event key, keeping the most advanced status.
+  var byKey = {};
+  var order = [];
+  var rank = { DELIVERED: 6, UNDELIVERED: 5, ACCEPTED: 4, FAILED: 3, UNKNOWN_REVIEW: 2, SUBMITTING: 1, RESERVED: 0 };
+  for (var i = 0; i < records.length; i++) {
+    var r = records[i];
+    var key = r.event_key || ('__row_' + i);
+    if (byKey[key] === undefined) {byKey[key] = r; order.push(key);}
+    else {
+      duplicateRows++;
+      var oldRank = rank[byKey[key].status] === undefined ? -1 : rank[byKey[key].status];
+      var newRank = rank[r.status] === undefined ? -1 : rank[r.status];
+      if (newRank >= oldRank) {byKey[key] = r;}
+    }
+  }
+  for (var o = 0; o < order.length; o++) {
+    var row = byKey[order[o]];
+    uniqueKeyCount++;
+    if (row.mode === 'LIVE') {livePresent = true;}
+    if (row.failed) {failed++;}
+    if (row.unknown) {unknown++;}
+    if (row.submitted) {
+      submitted++;
+      if (row.mode === 'LIVE') {liveSubmitted++;}
+      if (row.channel === 'SMS') {smsSubmitted++;}
+      else if (row.channel === 'Email') {emailSubmitted++;}
+      tenants[row.tenant_id] = true;
+    }
+  }
+  return {
+    total_records: records.length,
+    unique_events: uniqueKeyCount,
+    duplicate_log_rows: duplicateRows,
+    submitted_count: submitted,
+    live_submitted_count: liveSubmitted,
+    unique_tenants: Object.keys(tenants).length,
+    email_submitted: emailSubmitted,
+    sms_submitted: smsSubmitted,
+    failed_attempts: failed,
+    unknown_outcomes: unknown,
+    live_mode_present: livePresent,
+  };
+}
+
+function notificationRunRecord_(row) {
+  var mode = notificationExecutionMode_(row.run_id);
+  return {
+    run_id: reportTrim_(row.run_id),
+    notice_type: reportTrim_(row.job_name).toUpperCase(),
+    notice_label: notificationReportTypeLabel_(row.job_name),
+    scheduled_for: normalizeDateOnlyValue_(row.scheduled_for),
+    status: reportTrim_(row.status),
+    mode: mode,
+    mode_label: notificationModeLabel_(mode),
+    eligible_count: parseInt(row.eligible_count, 10) || 0,
+    sent_count: parseInt(row.sent_count, 10) || 0,
+    held_count: parseInt(row.held_count, 10) || 0,
+    failed_count: parseInt(row.failed_count, 10) || 0,
+    started_at: normalizeTimestampValue_(row.started_at),
+  };
+}
+
+/**
+ * Build the notification report. Runs and previews are kept in a separate list
+ * so a workflow evaluation is never counted as a sent message.
+ */
+function buildNotificationReport_(data, filters) {
+  filters = filters || {};
+  var tenantMap = ledgerIndex_(data.Tenants || [], 'tenant_id');
+  var propertyMap = ledgerIndex_(data.Properties || [], 'property_id');
+  var timeZone = getConfiguredTimeZone_();
+  var records = [];
+  var sendRows = data.SendLog || [];
+  for (var i = 0; i < sendRows.length; i++) {
+    records.push(notificationRecordForRow_(sendRows[i], tenantMap, propertyMap, timeZone));
+  }
+  var filtered = notificationSortRecords_(notificationFilterRecords_(records, filters));
+  var summary = buildNotificationSummary_(filtered);
+  summary.mode_scope = notificationModeScope_(filters);
+
+  var from = reportTrim_(filters.from);
+  var to = reportTrim_(filters.to);
+  var runs = [];
+  var runRows = data.RunLog || [];
+  for (var r = 0; r < runRows.length; r++) {
+    var scheduled = normalizeDateOnlyValue_(runRows[r].scheduled_for);
+    if (from && scheduled && scheduled < from) {continue;}
+    if (to && scheduled && scheduled > to) {continue;}
+    runs.push(notificationRunRecord_(runRows[r]));
+  }
+  runs.sort(function (a, b) {return a.scheduled_for < b.scheduled_for ? 1 : -1;});
+
+  return { records: filtered, summary: summary, runs: runs };
+}
+
+/** Owner-gated Notifications report. Read-only; never sends or re-evaluates. */
+function getNotificationReport_(filters) {
+  requireOwner_();
+  filters = filters || {};
+  var data = {
+    SendLog: reportSafeRows_('SendLog'),
+    RunLog: reportSafeRows_('RunLog'),
+    Tenants: reportSafeRows_('Tenants'),
+    Properties: reportSafeRows_('Properties'),
+  };
+  var built = buildNotificationReport_(data, filters);
+  var bounds = reportPageBounds_(filters, built.records.length);
+  return {
+    success: true,
+    records: built.records.slice(bounds.start, bounds.end),
+    summary: built.summary,
+    runs: built.runs,
+    total_matches: built.records.length,
+    page: bounds.page,
+    page_size: bounds.pageSize,
+    page_count: bounds.pageCount,
+    mode_scope: built.summary.mode_scope,
+    time_zone: getConfiguredTimeZone_(),
+    errors: [],
+  };
+}
+
+function notificationCsvRows_(records) {
+  var rows = [];
+  for (var i = 0; i < records.length; i++) {
+    var r = records[i];
+    rows.push([
+      r.at_display, r.tenant_name, r.property_label, r.unit, r.notice_label,
+      r.channel, r.amount_label, r.status_label, r.mode_label, r.reference_label,
+      r.recipient_masked, r.event_key, r.error_code,
+    ]);
+  }
+  return rows;
+}
+
+/** Owner-gated notification CSV export of every matching row. */
+function getNotificationCsv_(filters) {
+  requireOwner_();
+  filters = filters || {};
+  var data = {
+    SendLog: reportSafeRows_('SendLog'),
+    RunLog: reportSafeRows_('RunLog'),
+    Tenants: reportSafeRows_('Tenants'),
+    Properties: reportSafeRows_('Properties'),
+  };
+  var built = buildNotificationReport_(data, filters);
+  var records = built.records;
+  var truncated = records.length > REPORT_CSV_MAX_ROWS_;
+  if (truncated) {records = records.slice(0, REPORT_CSV_MAX_ROWS_);}
+  var csv = reportBuildCsv_([
+    'Date & Time', 'Tenant', 'Property', 'Unit', 'Notification', 'Channel',
+    'Amount', 'Status', 'Execution mode', 'Rent period / Expiration',
+    'Recipient (masked)', 'Event ID', 'Failure reason',
+  ], notificationCsvRows_(records));
+  return {
+    success: true,
+    filename: 'notifications-' + localDateString_(new Date(), getConfiguredTimeZone_()) + '.csv',
+    csv: csv,
+    row_count: records.length,
+    truncated: truncated,
+    errors: [],
+  };
+}

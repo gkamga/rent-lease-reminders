@@ -169,6 +169,8 @@ const SOURCE_FILES = [
   'src/services/LateFee.gs',
   'src/services/OutstandingRent.gs',
   'src/services/Reconciliation.gs',
+  'src/services/Operations.gs',
+  'src/services/Reporting.gs',
 ];
 
 function createRuntime(ss, options = {}) {

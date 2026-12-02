@@ -421,17 +421,17 @@ test('settings reports full version and renders audit times defensively', () => 
   assert.ok(tbody.children[2].innerHTML.includes('—'), 'missing time uses the placeholder');
 });
 
-test('the primary navigation has exactly the four simplified tabs plus Settings', () => {
+test('the primary navigation has the simplified tabs plus the INC-12 reporting tabs', () => {
   const html = readFileSync(`${root}src/ui/Index.html`, 'utf8');
   const navStart = html.indexOf('<nav aria-label="Primary">');
   const navEnd = html.indexOf('</nav>', navStart);
   const nav = html.slice(navStart, navEnd);
   const pages = [...nav.matchAll(/data-page="([^"]+)"/g)].map(match => match[1]);
-  assert.deepEqual(pages, ['dashboard', 'tenants', 'outstanding', 'notifications']);
-  for (const label of ['Dashboard', 'Tenants &amp; Properties', 'Outstanding Rent', 'Reminders']) {
+  assert.deepEqual(pages, ['dashboard', 'tenants', 'outstanding', 'notifications', 'ledger', 'notification-history']);
+  for (const label of ['Dashboard', 'Tenants &amp; Properties', 'Outstanding Rent', 'Reminders', 'Ledger', 'Notifications']) {
     assert.ok(nav.includes(label), `nav label present: ${label}`);
   }
-  for (const legacy of ['Rent &amp; Payments', 'Fees &amp; Recon', 'System', '>Notifications<']) {
+  for (const legacy of ['Rent &amp; Payments', 'Fees &amp; Recon', 'System']) {
     assert.equal(nav.includes(legacy), false, `legacy nav entry removed: ${legacy}`);
   }
   assert.ok(html.includes('onclick="openSettings()"'), 'Settings is a discreet header control');

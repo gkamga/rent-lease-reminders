@@ -183,6 +183,8 @@ const SOURCE_FILES = [
   'src/services/TenantLease.gs',
   'src/services/LedgerMath.gs',
   'src/services/RentLedger.gs',
+  'src/services/Operations.gs',
+  'src/services/Reporting.gs',
 ];
 
 function createRuntime(ss, options = {}) {

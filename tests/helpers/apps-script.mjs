@@ -8,6 +8,7 @@ export const sourceFiles = ['src/config/Config.gs', 'src/security/Auth.gs', 'src
   'src/services/DateTime.gs', 'src/services/Validation.gs', 'src/services/TenantLease.gs',
   'src/services/LedgerMath.gs', 'src/services/RentLedger.gs',
   'src/services/LateFee.gs', 'src/services/OutstandingRent.gs', 'src/services/Reconciliation.gs', 'src/services/Dashboard.gs',
+  'src/services/Operations.gs', 'src/services/Reporting.gs',
   'src/notifications/Calendar.gs', 'src/notifications/Settings.gs',
   'src/notifications/SmsSettings.gs', 'src/notifications/SmsAdapter.gs',
   'src/notifications/Templates.gs', 'src/notifications/Idempotency.gs',

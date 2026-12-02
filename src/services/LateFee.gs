@@ -248,7 +248,87 @@ function leaseFeeVerification_(lease, policies) {
 // Candidate listing
 // ---------------------------------------------------------------------------
 
-function decorateFeeCharge_(charge, allocatedCents, tenantName, lease, unpaidAtDeadline) {
+/** Recorded rent basis already stored on a generated fee, if parseable. */
+function recordedLateFeeBasis_(note) {
+  var match = String(note || '').match(/Proposed late fee:\s*(\d+)\s*cents/i);
+  if (!match) {return null;}
+  var cents = parseInt(match[1], 10);
+  if (!isFinite(cents) || cents < 0 || cents > LEDGER_MAX_AMOUNT_CENTS_) {return null;}
+  return cents;
+}
+
+/**
+ * Explain the rent amount that actually justified a fee candidate.
+ *
+ * For a partially or fully subsidized lease the contractual unpaid rent
+ * includes a government share and must never be shown as the tenant's verified
+ * obligation. The provable tenant contribution is the recorded basis when the
+ * fee stored it, otherwise the tenant share minus reconciled payments by the
+ * grace deadline. When the tenant share itself is unrecorded, the basis is
+ * explicitly unavailable rather than fabricated as zero.
+ */
+function feeChargeUnpaidExplanation_(lease, charge, unpaidAtDeadline,
+  charges, payments, allocations, deadline) {
+  var total = parsePositiveCents_(lease && lease.rent_cents);
+  var tenant = parseNonNegativeCents_(lease && lease.tenant_rent_cents);
+  var recorded = recordedLateFeeBasis_(charge && charge.note);
+
+  // An unrecorded tenant share is never assumed to equal the contractual
+  // total: that would present a government contribution as tenant debt.
+  if (tenant === null || (total !== null && tenant > total)) {
+    return {
+      unpaid_rent_at_deadline_cents: null,
+      total_contractual_unpaid_cents: unpaidAtDeadline,
+      unpaid_basis: 'UNKNOWN',
+      basis_source: 'UNAVAILABLE',
+      subsidy_applies: tenant !== null,
+      recorded_unpaid_rent_cents: recorded,
+    };
+  }
+  // Conventional only when both amounts are recorded and equal. An
+  // unparseable Total Rent is not evidence that the lease is conventional.
+  if (total !== null && tenant === total) {
+    return {
+      unpaid_rent_at_deadline_cents: unpaidAtDeadline,
+      total_contractual_unpaid_cents: unpaidAtDeadline,
+      unpaid_basis: 'TOTAL_RENT',
+      basis_source: 'DERIVED',
+      subsidy_applies: false,
+      recorded_unpaid_rent_cents: recorded,
+    };
+  }
+
+  // Tenant-share basis: a fully subsidized lease (0), a partially subsidized
+  // lease (0 < tenant < total), or a lease whose Total Rent is unparseable.
+  var explanation = {
+    total_contractual_unpaid_cents: unpaidAtDeadline,
+    unpaid_basis: 'TENANT_SHARE',
+    subsidy_applies: tenant === 0 || (total !== null && tenant < total),
+    recorded_unpaid_rent_cents: recorded,
+  };
+  if (recorded !== null && recorded <= tenant) {
+    explanation.unpaid_rent_at_deadline_cents = recorded;
+    explanation.basis_source = 'RECORDED';
+    return explanation;
+  }
+  if (recorded !== null && recorded > tenant) {
+    // A recorded basis larger than the tenant's recorded share describes the
+    // government-inclusive remainder, not the tenant's obligation. It is
+    // exposed as recorded evidence only, never as a verified tenant amount.
+    explanation.unpaid_rent_at_deadline_cents = null;
+    explanation.basis_source = 'UNSUPPORTED';
+    return explanation;
+  }
+  var paidByDeadline = computeReconciledRentPaidByDeadline_(
+    charges, payments, allocations, charge.lease_id, charge.rent_period, deadline
+  );
+  explanation.unpaid_rent_at_deadline_cents = Math.max(0, tenant - paidByDeadline);
+  explanation.basis_source = 'DERIVED';
+  return explanation;
+}
+
+function decorateFeeCharge_(charge, allocatedCents, tenantName, lease, explanation) {
+  explanation = explanation || {};
   return {
     charge_id: charge.charge_id,
     lease_id: charge.lease_id,
@@ -267,7 +347,14 @@ function decorateFeeCharge_(charge, allocatedCents, tenantName, lease, unpaidAtD
     unique_key: charge.unique_key || '',
     note: charge.note || '',
     lease_verified: !!lease,
-    unpaid_rent_at_deadline_cents: unpaidAtDeadline,
+    unpaid_rent_at_deadline_cents: explanation.unpaid_rent_at_deadline_cents === undefined
+      ? null : explanation.unpaid_rent_at_deadline_cents,
+    total_contractual_unpaid_cents: explanation.total_contractual_unpaid_cents,
+    unpaid_basis: explanation.unpaid_basis || 'TOTAL_RENT',
+    basis_source: explanation.basis_source || 'DERIVED',
+    subsidy_applies: !!explanation.subsidy_applies,
+    recorded_unpaid_rent_cents: explanation.recorded_unpaid_rent_cents === undefined
+      ? null : explanation.recorded_unpaid_rent_cents,
   };
 }
 
@@ -301,9 +388,12 @@ function buildLateFeeCandidates_(data, filters) {
     );
     var tenant = tenantMap[charge.tenant_id];
     var lease = leaseMap[charge.lease_id] || null;
+    var explanation = feeChargeUnpaidExplanation_(
+      lease, charge, unpaidAtDeadline, charges, payments, allocations, deadline
+    );
     rows.push(decorateFeeCharge_(
       charge, allocatedByCharge[charge.charge_id] || 0,
-      tenant ? tenant.name : '', lease, unpaidAtDeadline
+      tenant ? tenant.name : '', lease, explanation
     ));
   }
 
@@ -589,28 +679,55 @@ function approveLateFee_(chargeId) {
       };
     }
 
+    var beforeDigest = operationRowDigest_('Charges', charge);
     var before = JSON.stringify(charge);
     var actor = currentActor_();
     var now = ledgerNowIso_();
     charge.status = CHARGE_STATUS_POSTED_;
     charge.note = (charge.note ? charge.note + ' | ' : '') +
       'Approved ' + now + ' by ' + actor;
+    var after = JSON.stringify(charge);
+    var auditReason = 'Owner approved late fee ' + chargeId;
 
-    updateRowByKey_('Charges', 'charge_id', chargeId, charge);
-    var invalidation = invalidateReconciliationUnderLock_(
-      [charge.rent_period], 'Late fee ' + chargeId + ' approved'
-    );
+    var operation;
+    try {
+      operation = beginTrackedOperationUnderLock_('LATE_FEE_APPROVE', 'CHARGE', chargeId, {
+        summary: auditReason,
+        writes: [{
+          tab: 'Charges', key: 'charge_id', id: chargeId, kind: 'update',
+          before_digest: beforeDigest, after_digest: operationRowDigest_('Charges', charge),
+        }],
+        audit: [{
+          action: 'LATE_FEE_APPROVED', entity_type: 'CHARGE', entity_id: chargeId,
+          reason: auditReason, before: before, after: after,
+        }],
+      });
+    } catch (_startError) {
+      return {
+        success: false, charge_id: chargeId, recovery_required: false,
+        errors: ['Changes were not saved because durable operation evidence could not ' +
+          'be recorded. Nothing was changed.'],
+      };
+    }
 
-    appendAuditEntriesUnderLock_([buildAuditEntry_(
-      'LATE_FEE_APPROVED', 'CHARGE', chargeId, before, JSON.stringify(charge),
-      'Owner approved late fee ' + chargeId
-    )]);
-
-    return {
-      success: true, alreadyApproved: false, charge_id: chargeId,
-      status: CHARGE_STATUS_POSTED_, invalidated: invalidation.invalidated,
-      errors: [],
-    };
+    try {
+      updateRowByKey_('Charges', 'charge_id', chargeId, charge);
+      var invalidation = invalidateReconciliationUnderLock_(
+        [charge.rent_period], 'Late fee ' + chargeId + ' approved'
+      );
+      commitTrackedOperationUnderLock_(operation.operation_id, [buildAuditEntry_(
+        'LATE_FEE_APPROVED', 'CHARGE', chargeId, before, after, auditReason, operation.actor
+      )], operation.actor);
+      return {
+        success: true, alreadyApproved: false, charge_id: chargeId,
+        status: CHARGE_STATUS_POSTED_, invalidated: invalidation.invalidated,
+        errors: [],
+      };
+    } catch (writeError) {
+      return trackedMutationFailureResult_(operation.operation_id, writeError, {
+        charge_id: chargeId,
+      });
+    }
   });
 }
 
@@ -640,26 +757,53 @@ function waiveLateFee_(chargeId, reason) {
       return { success: false, errors: ['Only a PROPOSED fee can be waived.'], charge_id: chargeId };
     }
 
+    var beforeDigest = operationRowDigest_('Charges', charge);
     var before = JSON.stringify(charge);
     var now = ledgerNowIso_();
     charge.status = CHARGE_STATUS_WAIVED_;
     charge.note = (charge.note ? charge.note + ' | ' : '') +
       'Waived ' + now + ': ' + cleanReason;
+    var after = JSON.stringify(charge);
 
-    updateRowByKey_('Charges', 'charge_id', chargeId, charge);
-    var invalidation = invalidateReconciliationUnderLock_(
-      [charge.rent_period], 'Late fee ' + chargeId + ' waived'
-    );
+    var operation;
+    try {
+      operation = beginTrackedOperationUnderLock_('LATE_FEE_WAIVE', 'CHARGE', chargeId, {
+        summary: 'Late fee ' + chargeId + ' waived',
+        writes: [{
+          tab: 'Charges', key: 'charge_id', id: chargeId, kind: 'update',
+          before_digest: beforeDigest, after_digest: operationRowDigest_('Charges', charge),
+        }],
+        audit: [{
+          action: 'LATE_FEE_WAIVED', entity_type: 'CHARGE', entity_id: chargeId,
+          reason: cleanReason, before: before, after: after,
+        }],
+      });
+    } catch (_startError) {
+      return {
+        success: false, charge_id: chargeId, recovery_required: false,
+        errors: ['Changes were not saved because durable operation evidence could not ' +
+          'be recorded. Nothing was changed.'],
+      };
+    }
 
-    appendAuditEntriesUnderLock_([buildAuditEntry_(
-      'LATE_FEE_WAIVED', 'CHARGE', chargeId, before, JSON.stringify(charge), cleanReason
-    )]);
-
-    return {
-      success: true, alreadyWaived: false, charge_id: chargeId,
-      status: CHARGE_STATUS_WAIVED_, invalidated: invalidation.invalidated,
-      errors: [],
-    };
+    try {
+      updateRowByKey_('Charges', 'charge_id', chargeId, charge);
+      var invalidation = invalidateReconciliationUnderLock_(
+        [charge.rent_period], 'Late fee ' + chargeId + ' waived'
+      );
+      commitTrackedOperationUnderLock_(operation.operation_id, [buildAuditEntry_(
+        'LATE_FEE_WAIVED', 'CHARGE', chargeId, before, after, cleanReason, operation.actor
+      )], operation.actor);
+      return {
+        success: true, alreadyWaived: false, charge_id: chargeId,
+        status: CHARGE_STATUS_WAIVED_, invalidated: invalidation.invalidated,
+        errors: [],
+      };
+    } catch (writeError) {
+      return trackedMutationFailureResult_(operation.operation_id, writeError, {
+        charge_id: chargeId,
+      });
+    }
   });
 }
 
@@ -690,24 +834,51 @@ function adjustLateFee_(chargeId, amountCents, reason) {
       return { success: false, errors: ['Only a PROPOSED fee can be adjusted.'], charge_id: chargeId };
     }
 
+    var beforeDigest = operationRowDigest_('Charges', charge);
     var before = JSON.stringify(charge);
     var now = ledgerNowIso_();
     charge.amount_cents = String(amount);
     charge.note = (charge.note ? charge.note + ' | ' : '') +
       'Adjusted ' + now + ' to ' + amount + ' cents: ' + cleanReason;
+    var after = JSON.stringify(charge);
 
-    updateRowByKey_('Charges', 'charge_id', chargeId, charge);
-    var invalidation = invalidateReconciliationUnderLock_(
-      [charge.rent_period], 'Late fee ' + chargeId + ' adjusted'
-    );
+    var operation;
+    try {
+      operation = beginTrackedOperationUnderLock_('LATE_FEE_ADJUST', 'CHARGE', chargeId, {
+        summary: 'Late fee ' + chargeId + ' adjusted',
+        writes: [{
+          tab: 'Charges', key: 'charge_id', id: chargeId, kind: 'update',
+          before_digest: beforeDigest, after_digest: operationRowDigest_('Charges', charge),
+        }],
+        audit: [{
+          action: 'LATE_FEE_ADJUSTED', entity_type: 'CHARGE', entity_id: chargeId,
+          reason: cleanReason, before: before, after: after,
+        }],
+      });
+    } catch (_startError) {
+      return {
+        success: false, charge_id: chargeId, recovery_required: false,
+        errors: ['Changes were not saved because durable operation evidence could not ' +
+          'be recorded. Nothing was changed.'],
+      };
+    }
 
-    appendAuditEntriesUnderLock_([buildAuditEntry_(
-      'LATE_FEE_ADJUSTED', 'CHARGE', chargeId, before, JSON.stringify(charge), cleanReason
-    )]);
-
-    return {
-      success: true, charge_id: chargeId, amount_cents: amount,
-      status: charge.status, invalidated: invalidation.invalidated, errors: [],
-    };
+    try {
+      updateRowByKey_('Charges', 'charge_id', chargeId, charge);
+      var invalidation = invalidateReconciliationUnderLock_(
+        [charge.rent_period], 'Late fee ' + chargeId + ' adjusted'
+      );
+      commitTrackedOperationUnderLock_(operation.operation_id, [buildAuditEntry_(
+        'LATE_FEE_ADJUSTED', 'CHARGE', chargeId, before, after, cleanReason, operation.actor
+      )], operation.actor);
+      return {
+        success: true, charge_id: chargeId, amount_cents: amount,
+        status: charge.status, invalidated: invalidation.invalidated, errors: [],
+      };
+    } catch (writeError) {
+      return trackedMutationFailureResult_(operation.operation_id, writeError, {
+        charge_id: chargeId,
+      });
+    }
   });
 }
