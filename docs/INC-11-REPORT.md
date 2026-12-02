@@ -1,6 +1,6 @@
 # INC-11 Report — Three-Calendar-Month Lease Expiration and Dashboard Refinements (FR-06)
 
-**Status: MERGED — DEV MANUAL ACCEPTANCE PENDING.** The owner authorized the protected-fixture baseline on 2026-12-01; it is applied in commit `adee813`, the three previously red fixture-oracle tests pass, and the full local gate (`npm run check`) is green. The focused View leases correction is included. On 2026-12-01 the owner additionally authorized retaining the three generated metadata artifacts (`manifest.json`, `VALIDATION-RESULTS.json`, `TestScenarios.json`) and their corresponding `fixture-integrity.json` re-pins; see §8.1. No deployment, trigger, provider call, Script Property change, email or SMS occurred.
+**Status: ACCEPTED (owner acceptance 2026-12-01).** Merged to `main` as PR #29 (merge `b3419dc`). The owner authorized the protected-fixture baseline on 2026-12-01; it is applied in commit `adee813`, the three previously red fixture-oracle tests pass, and the full local gate (`npm run check`) is green. The focused View leases correction is included. On 2026-12-01 the owner additionally authorized retaining the three generated metadata artifacts (`manifest.json`, `VALIDATION-RESULTS.json`, `TestScenarios.json`) and their corresponding `fixture-integrity.json` re-pins; see §8.1. All eight manual acceptance checks passed (see §16). No deployment, trigger, provider call, Script Property change, email or SMS occurred.
 
 **Prerequisite:** INC-10 was formally ACCEPTED on 2026-12-01 (all nine manual checks; PR #28, merge `2dda6f4`; 810 Node + 15 Python = 825 tests). Recorded in `docs/INC-10-REPORT.md` §23 and committed before this increment.
 
@@ -199,4 +199,23 @@ The earlier comprehensive calendar and financial reviews (recorded at `67b0135`)
 
 Approved hashes preserved: `ExpectedNotifications.csv` `dae9a15a…6c6762f4`; `ExpectedRuns.csv` `747c255a…ff6fd3f3`. Only the five authorized generated artifacts were re-pinned (§8.1).
 
-**Status:** INC-11 is **MERGED — DEV MANUAL ACCEPTANCE PENDING**. It is not deployed, and no live delivery or provider call occurred. INC-12 is **NOT YET AUTHORIZED**; INC-13 remains unauthorized. The frozen INC-12/INC-13 requirements are preserved in `docs/PRE-PRODUCTION-ENHANCEMENTS-PLAN.md`.
+**Status (at merge):** INC-11 was MERGED and awaiting DEV manual acceptance. It was not deployed, and no live delivery or provider call occurred.
+
+## 16. Owner acceptance (2026-12-01)
+
+| Item | Value |
+|---|---|
+| INC-11 status | **ACCEPTED** |
+| Owner acceptance date | 2026-12-01 |
+| Manual acceptance checks | **8 of 8 passed** (dashboard appearance/terminology/layout; expiration count consistency and period independence; View leases navigation and exact population; three-calendar-month calculations, preview eligibility and month-end handling; outstanding-rent presentation including missing/incomplete balances; INC-10 financial preservation; responsive rendering; delivery and data safety) |
+| Pull request | #29 |
+| Merge commit | `b3419dc` |
+| Previous final `main` | `050f94a` |
+| Accepted engineering baseline | **835 Node + 15 Python = 850 passing tests** |
+| Protected fixtures | The owner-approved D4 baseline (§8 and §8.1) is applied and preserved |
+| Approved deferred limitations | Historical reports describe their increment-era behavior (§12.2); the legacy `.xlsx` export remains non-canonical (§12.3); no Google-hosted deployment was made for INC-11 in this repository state |
+| INC-12 status | **AUTHORIZED** |
+
+**Deployed INC-11 version:** not recorded. No independent, repository-traceable evidence establishes a DEV or PROD deployment of INC-11, so no deployment version is asserted here. INC-12 did not deploy anything.
+
+INC-12 implementation and evidence are in `docs/INC-12-REPORT.md`. INC-13 remains unauthorized. The frozen INC-12/INC-13 requirements are preserved in `docs/PRE-PRODUCTION-ENHANCEMENTS-PLAN.md`.
