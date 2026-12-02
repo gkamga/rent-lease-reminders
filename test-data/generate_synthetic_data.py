@@ -488,7 +488,7 @@ for row in DATA["ExpectedBalances"]:
 # Every row has an explicit status, including suppressed/ineligible decisions.
 sent_keys={r["event_key"] for r in DATA["SendLog"] if r["status"] in ("ACCEPTED","DELIVERED","SUBMITTING","UNKNOWN_REVIEW","RESERVED")}
 balances_dec={r["tenant_id"]:r for r in DATA["ExpectedBalances"] if r["rent_period"]=="2026-12"}
-schedules=[("2026-11-20","LEASE_RENEWAL"),("2026-11-25","UPCOMING_RENT"),("2026-12-06","OVERDUE_RENT")]
+schedules=[("2026-10-20","LEASE_RENEWAL"),("2026-11-25","UPCOMING_RENT"),("2026-12-06","OVERDUE_RENT")]
 
 for run_date,nt in schedules:
     due_people=set()
@@ -502,7 +502,7 @@ for run_date,nt in schedules:
         if not t["active"] or lease["status"]!="ACTIVE":
             eligible_base=False; base_reason="INACTIVE"
         elif nt=="LEASE_RENEWAL":
-            if month_shift(lease["end_date"],-2)!=run_date:
+            if month_shift(lease["end_date"],-3)!=run_date:
                 eligible_base=False; base_reason="NOT_RENEWAL_DATE"
             elif lease["renewal_status"] in ("RENEWED","DECLINED","TERMINATED","SIGNED") or lease["superseded_by_lease_id"]:
                 eligible_base=False; base_reason="RENEWAL_CLOSED"
@@ -567,8 +567,8 @@ scenarios = [
  {"test_id":"AT-06","name":"Stale balance snapshot","base_run_date":"2026-12-06","mutation":"Clone baseline; set T-001 snapshot as_of_date before 2026-12-01.","assertion":"Overdue decision is HOLD with OUTSTANDING_BALANCE_STALE; no send"},
  {"test_id":"AT-07","name":"Fee waiver and no duplicate posting","base_run_date":"2026-12-06","mutation":"Use existing T-009 posted fee charge plus reversing adjustment; attempt posting same policy key again.","assertion":"Fee balance zero for T-009; the overdue notice adds no waived fee; second duplicate policy fee rejected"},
  {"test_id":"AT-08","name":"Prior balance separated from current month","base_run_date":"2026-12-06","mutation":"Use T-026 December prepaid but October historical shortfall remains.","assertion":"No overdue claim for December rent; older debt shown separately in UI"},
- {"test_id":"AT-09","name":"Renewal clamp and suppression","base_run_date":"2026-11-20","mutation":"Use T-001 end Jan 20; T-005 end Jan 31; T-006 renewed; T-009 Aug 31; T-010 Jun 30.","assertion":"Correct renewal dates Nov 20, Nov 30, Jun 30, Apr 30; renewed lease excluded"},
- {"test_id":"AT-10","name":"Double trigger and unknown outcome","base_run_date":"2026-11-20","mutation":"Try duplicate already-accepted T-007 renewal SMS and old T-004 unknown result.","assertion":"No duplicate SMS; UNKNOWN_REVIEW does not auto-retry"},
+ {"test_id":"AT-09","name":"Renewal clamp and suppression","base_run_date":"2026-10-20","mutation":"Use T-001 end Jan 20; T-005 end Jan 31; T-006 renewed; T-009 Aug 31; T-010 Jun 30.","assertion":"Correct renewal dates Oct 20, Oct 31, May 31, Mar 30; renewed lease excluded"},
+ {"test_id":"AT-10","name":"Double trigger and unknown outcome","base_run_date":"2026-10-20","mutation":"Try duplicate already-accepted T-007 renewal SMS and old T-004 unknown result.","assertion":"No duplicate SMS; UNKNOWN_REVIEW does not auto-retry"},
  {"test_id":"AT-11","name":"Channel suppression and consent","base_run_date":"2026-11-25","mutation":"Use T-015 missing email, T-016 SMS opt-out, T-019 disabled email, T-044 missing phone.","assertion":"Ineligible channel never called; eligible other channel handled independently"},
  {"test_id":"AT-12","name":"Mock delivery exception","base_run_date":"2026-11-25","mutation":"Inject provider error and timeout into mock adapter without network calls.","assertion":"FAILED/UNKNOWN_REVIEW status logged, owner alert, no blind retry"},
  {"test_id":"AT-13","name":"Audit and import totals","base_run_date":"2026-12-06","mutation":"Import all CSVs into isolated workbook and recompute all expected balances.","assertion":"Exact cent-for-cent reconciliation, unique IDs and event keys"},

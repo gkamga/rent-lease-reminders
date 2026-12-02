@@ -440,7 +440,7 @@ test('LIVE plan refuses a template that lacks landlord identity at render time',
 });
 
 test('the fixture decision oracle remains 300/300 with the planner loaded', () => {
-  const schedules = [['2026-11-20', 'LEASE_RENEWAL'], ['2026-11-25', 'UPCOMING_RENT'],
+  const schedules = [['2026-10-20', 'LEASE_RENEWAL'], ['2026-11-25', 'UPCOMING_RENT'],
     ['2026-12-06', 'OVERDUE_RENT']];
   let total = 0;
   for (const [runDate, noticeType] of schedules) {

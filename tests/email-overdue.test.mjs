@@ -149,7 +149,7 @@ test('the 300-decision oracle still runs with INC-07 loaded', () => {
   const expected = loadCsvRows('ExpectedNotifications');
   let checked = 0;
   for (const [runDate, noticeType] of [
-    ['2026-11-20', 'LEASE_RENEWAL'], ['2026-11-25', 'UPCOMING_RENT'],
+    ['2026-10-20', 'LEASE_RENEWAL'], ['2026-11-25', 'UPCOMING_RENT'],
     ['2026-12-06', 'OVERDUE_RENT'],
   ]) {
     const preview = P.buildNotificationPreview_(FIXTURE, runDate, {

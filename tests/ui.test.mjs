@@ -884,6 +884,78 @@ test('INC-11: View leases opens the active lease population', () => {
   assert.equal(lastArgs[0].status, 'ACTIVE', JSON.stringify(lastArgs));
   assert.equal(lastArgs[0].tenantId || '', '',
     'the View leases action reuses the existing active-status filter');
+  assert.equal(document.getElementById('lease-expiring-note').style.display, 'none',
+    'a non-expiration lease navigation is not narrowed');
+});
+
+function leaseRow(overrides = {}) {
+  return {
+    lease_id: 'L-002', tenant_id: 'T-002', tenant_name: 'Beta Tenant',
+    start_date: '2026-01-01', end_date: '2026-12-20', rent_cents: 120000,
+    rent_dollars: '$1,200.00', tenant_rent_cents: 120000,
+    tenant_rent_dollars: '$1,200.00', late_fee_cents: 0, late_fee_dollars: '$0.00',
+    due_day: 1, status: 'ACTIVE', renewal_status: 'PENDING',
+    superseded_by_lease_id: '', updated_at_display: '12/01/2026, 9:00 AM',
+    ...overrides,
+  };
+}
+
+test('INC-11: View leases identifies the leases inside the expiration window', () => {
+  const other = leaseRow({
+    lease_id: 'L-100', tenant_id: 'T-100', tenant_name: 'Other Active Tenant',
+    end_date: '2027-06-30',
+  });
+  const another = leaseRow({
+    lease_id: 'L-101', tenant_id: 'T-101', tenant_name: 'Second Active Tenant',
+    end_date: '2027-04-30',
+  });
+  const { context, document, calls } = loadUi({
+    responses: {
+      getDashboard: dashboardFixture(),
+      listLeases: [other, leaseRow(), another],
+    },
+  });
+  context.loadDashboard();
+
+  context.navigateDashboard('leases', '2026-12', 'LEASE_EXPIRING');
+
+  const leaseCalls = calls.filter(call => call.method === 'listLeases');
+  const lastArgs = leaseCalls[leaseCalls.length - 1].args;
+  assert.equal(lastArgs[0].status, 'ACTIVE');
+
+  const body = document.getElementById('lease-table-body');
+  const rendered = body.children.map(row => row.innerHTML).join(' ');
+  assert.ok(rendered.includes('L-002'),
+    'the lease inside the three-calendar-month window is shown');
+  assert.equal(rendered.includes('L-100'), false,
+    'an active lease outside the window is not shown');
+  assert.equal(rendered.includes('L-101'), false,
+    'a second active lease outside the window is not shown');
+  assert.equal(document.getElementById('lease-expiring-note').style.display, 'block');
+  assert.ok(document.getElementById('lease-expiring-note').innerHTML
+    .includes('Showing 1 lease expiring within 3 months.'));
+
+  context.clearLeaseExpiringFilter();
+  assert.equal(document.getElementById('lease-expiring-note').style.display, 'none',
+    'clearing restores the plain active list');
+  assert.equal(document.getElementById('lease-table-body').children.length, 3);
+});
+
+test('INC-11: a manual lease filter change drops the expiration narrowing', () => {
+  const { context, document } = loadUi({
+    responses: {
+      getDashboard: dashboardFixture(),
+      listLeases: [leaseRow(), leaseRow({ lease_id: 'L-100', end_date: '2027-06-30' })],
+    },
+  });
+  context.loadDashboard();
+  context.navigateDashboard('leases', '2026-12', 'LEASE_EXPIRING');
+  assert.equal(document.getElementById('lease-table-body').children.length, 1);
+
+  document.getElementById('lease-status-filter').value = '';
+  context.onLeaseFilterChange();
+  assert.equal(document.getElementById('lease-expiring-note').style.display, 'none');
+  assert.equal(document.getElementById('lease-table-body').children.length, 2);
 });
 
 test('INC-11: the expiring-lease metric and Needs attention show the same count', () => {

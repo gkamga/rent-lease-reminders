@@ -129,13 +129,13 @@ for r in Runs:
 # Date clamp cases, explicitly linked to real lease fixtures.
 def reminder(day):
     y,m,d=map(int,day.split('-'))
-    months=(y*12+m-1)-2
+    months=(y*12+m-1)-3
     y2,m2=divmod(months,12);m2+=1
     return date(y2,m2,min(d,monthrange(y2,m2)[1])).isoformat()
-assert reminder('2027-01-20')=='2026-11-20'
-assert reminder('2027-01-31')=='2026-11-30'
-assert reminder('2027-08-31')=='2027-06-30'
-assert reminder('2027-06-30')=='2027-04-30'
+assert reminder('2027-01-20')=='2026-10-20'
+assert reminder('2027-01-31')=='2026-10-31'
+assert reminder('2027-08-31')=='2027-05-31'
+assert reminder('2027-06-30')=='2027-03-30'
 assert {r['notice_type'] for r in Runs}=={'UPCOMING_RENT','OVERDUE_RENT','LEASE_RENEWAL'}
 assert any(n['tenant_id']=='T-007' and n['channel']=='SMS' and n['reason_code']=='ALREADY_SUBMITTED' for n in N)
 
