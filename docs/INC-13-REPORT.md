@@ -6,7 +6,7 @@
 |---|---|
 | Base | `main` @ `7f293c8` (INC-12 acceptance recorded) |
 | Branch | `inc-13-production-hardening` |
-| Implementation commit | `<IMPLEMENTATION_SHA>` |
+| Implementation commit | `b5102bf` |
 | Final PR HEAD | See the pull request (report/docs commits follow the implementation commit) |
 | Pull request | `<PR_URL>` |
 | Local gates | **PASS** — 946 Node + 15 Python = 961 tests, 0 failures; lint, data validation and security scan pass (164 files); protected fixtures unchanged; `npm audit --audit-level=high` 0 vulnerabilities |
