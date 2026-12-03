@@ -1205,6 +1205,36 @@
       </div>
     </div>
 
+    <!-- ======== Tenant Reminder Pause Modal ======== -->
+    <div id="tenant-pause-modal" class="modal-overlay" style="display:none">
+      <div class="modal">
+        <h3>Pause reminders</h3>
+        <p id="tenant-pause-tenant" style="color:var(--text-muted)"></p>
+        <div class="scope-note">
+          A pause suppresses email and SMS reminders for this tenant. Consent, opt-out
+          and dispute holds are unchanged. An optional resume date resumes reminders on
+          that date; no missed reminder is sent retroactively.
+        </div>
+        <div class="form-grid">
+          <div class="form-group full">
+            <label for="tenant-pause-reason">Reason *</label>
+            <input id="tenant-pause-reason" maxlength="500" autocomplete="off"
+              placeholder="e.g. Tenant requested a temporary hold">
+          </div>
+          <div class="form-group full">
+            <label for="tenant-pause-until">Resume date (optional)</label>
+            <input type="date" id="tenant-pause-until">
+          </div>
+        </div>
+        <div id="tenant-pause-errors" class="error-text" style="margin-top:.5rem"></div>
+        <div class="form-actions">
+          <button class="btn btn-primary" id="tenant-pause-submit"
+            onclick="submitTenantPause()">Pause reminders</button>
+          <button class="btn" onclick="closeModal('tenant-pause-modal')">Cancel</button>
+        </div>
+      </div>
+    </div>
+
     <!-- ======== SMS Authorization Modal (single tenant) ======== -->
     <div id="sms-auth-modal" class="modal-overlay" style="display:none">
       <div class="modal">
@@ -1318,6 +1348,17 @@
             reminder only when a positive outstanding rent was entered for the month.
           </div>
         </div>
+        <div class="card settings-section">
+          <div class="card-header">
+            <h3>Data readiness</h3>
+            <button class="btn btn-sm" onclick="loadDataReadiness()">Run check</button>
+          </div>
+          <div class="scope-note">
+            Read-only checks for Tenant Rent, Late Fee Amount, record relationships
+            and unresolved operations. Nothing is changed or sent.
+          </div>
+          <div id="readiness-result" class="scope-note" style="margin-top:.5rem"></div>
+        </div>
         <details class="technical-panel" style="margin-top:1rem">
           <summary>Recent activity</summary>
           <div id="audit-table-wrap">
@@ -1341,8 +1382,11 @@
             </div>
             <div class="search-bar" style="margin-top:.75rem">
               <button class="btn" id="nt-record" onclick="recordNotificationDryRun()">Record preview evidence</button>
+              <button class="btn" id="nt-review-missed" onclick="reviewLatestMissedRun()">Review latest missed run</button>
             </div>
             <div id="nt-run-status" class="scope-note" style="margin-top:.5rem"></div>
+            <div id="nt-scheduler-health" class="scope-note"></div>
+            <div id="nt-missed-review" class="scope-note"></div>
           </div>
 
         <div class="card" id="nt-email-card">
@@ -1731,15 +1775,17 @@
         if (page === 'leases') return 'View leases';
         if (page === 'tenants') return 'Open tenants';
         if (page === 'notifications') return 'Review reminders';
+        if (page === 'ledger') return 'Open Ledger';
         return 'Open';
       }
 
       var DASHBOARD_ATTENTION_ORDER_ = { HIGH: 0, MEDIUM: 1, INFO: 2 };
       // Only issues the simplified screens can act on are shown on the
-      // dashboard. Ledger, fee and reconciliation exceptions stay in the
-      // backend but are not landlord-facing concerns here.
+      // dashboard. An unresolved operation is landlord-facing because it
+      // suppresses reminders, so the Ledger recovery view is included.
       var DASHBOARD_ATTENTION_PAGES_ = {
         outstanding: true, tenants: true, leases: true, notifications: true,
+        ledger: true,
       };
 
       function dashboardAttentionText(key, count, fallback) {
@@ -1934,17 +1980,17 @@
         notices.forEach(function (notice) {
           html += '<div class="exception-item severity-' + escapeHtml(notice.severity) + '">' +
             '<div class="exception-title">' + escapeHtml(notice.text) + '</div>' +
-            '<button class="btn btn-sm" onclick="navigateDashboard(\'' +
-              escapeHtml(notice.page) + '\', \'' + escapeHtml(data.period || '') + '\')">' +
+            '<button class="btn btn-sm" data-dashboard-page="' + escapeHtml(notice.page) +
+              '" data-dashboard-period="' + escapeHtml(data.period || '') + '">' +
               escapeHtml(notice.label) + '</button>' +
             '</div>';
         });
         attention.forEach(function (item) {
           html += '<div class="exception-item severity-' + escapeHtml(item.severity) + '">' +
             '<div class="exception-title">' + escapeHtml(item.text) + '</div>' +
-            '<button class="btn btn-sm" onclick="navigateDashboard(\'' +
-              escapeHtml(item.page) + '\', \'' + escapeHtml(data.period || '') + '\', \'' +
-              escapeHtml(item.key || '') + '\')">' +
+            '<button class="btn btn-sm" data-dashboard-page="' + escapeHtml(item.page) +
+              '" data-dashboard-period="' + escapeHtml(data.period || '') +
+              '" data-dashboard-key="' + escapeHtml(item.key || '') + '">' +
               escapeHtml(dashboardActionLabel(item.page)) + '</button>' +
             '</div>';
         });
@@ -1981,6 +2027,8 @@
           showPage('outstanding');
         } else if (actionPage === 'notifications' || actionPage === 'reminders') {
           showPage('notifications');
+        } else if (actionPage === 'ledger') {
+          showPage('ledger');
         } else {
           showPage('dashboard');
         }
@@ -2085,6 +2133,10 @@
             : (t.sms_consent
               ? '<span class="badge badge-active">Authorized</span>'
               : '<span class="badge badge-status">Not authorized</span>');
+          var pauseBadge = t.reminders_pause_effective
+            ? ' <span class="badge badge-warning">Reminders paused</span>'
+            : (t.reminders_paused
+              ? ' <span class="badge badge-status">Pause expired</span>' : '');
           var propertyText = escapeHtml(t.property_label || t.property || '—') +
             (t.unit ? '<br><small>' + escapeHtml(t.unit) + '</small>' : '') +
             (t.address_1 ? '<br><small>' + escapeHtml(t.address_1) + '</small>' : '');
@@ -2097,7 +2149,7 @@
 
           tr.innerHTML =
             '<td><input type="checkbox" class="tenant-select" value="' + escapeHtml(t.tenant_id) + '"></td>' +
-            '<td class="clickable" onclick="showTenantDetail(\'' + t.tenant_id + '\')">' + escapeHtml(t.name) +
+            '<td class="clickable" data-tenant-action="view" data-tenant-id="' + escapeHtml(t.tenant_id) + '">' + escapeHtml(t.name) +
               (t.tenant_id ? '<br><small style="color:var(--text-muted)">' + escapeHtml(t.tenant_id) + '</small>' : '') +
             '</td>' +
             '<td>' + propertyText + '</td>' +
@@ -2105,10 +2157,10 @@
             '<td>' + (t.leaseCount || 0) + '</td>' +
             '<td>' + escapeHtml(rentTotalText) + '</td>' +
             '<td>' + escapeHtml(rentTenantText) + '</td>' +
-            '<td>' + activeBadge + ' ' + occupancyBadge + '</td>' +
+            '<td>' + activeBadge + ' ' + occupancyBadge + pauseBadge + '</td>' +
             '<td>' + smsBadge + '</td>' +
             '<td><small>' + escapeHtml(t.updated_at_display || '—') + '</small></td>' +
-            '<td><button class="btn btn-sm" onclick="showTenantDetail(\'' + t.tenant_id + '\')">View</button></td>';
+            '<td><button class="btn btn-sm" data-tenant-action="view" data-tenant-id="' + escapeHtml(t.tenant_id) + '">View</button></td>';
 
           tbody.appendChild(tr);
         }
@@ -2718,6 +2770,18 @@
               '<div class="detail-item"><div class="detail-label">SMS reminders authorized</div><div class="detail-value">' + (t.sms_consent ? 'Yes' : 'No') + '</div></div>' +
               '<div class="detail-item"><div class="detail-label">SMS opt-out (suppression)</div><div class="detail-value">' + (t.sms_opt_out ? 'Yes' : 'No') + '</div></div>' +
               (t.preferred_channel ? '<div class="detail-item"><div class="detail-label">Preferred Channel</div><div class="detail-value">' + escapeHtml(t.preferred_channel) + '</div></div>' : '') +
+              '<div class="detail-item"><div class="detail-label">Reminder pause</div><div class="detail-value">' +
+                (t.reminders_pause_effective
+                  ? '<span class="badge badge-warning">Paused</span>'
+                  : (t.reminders_paused
+                    ? '<span class="badge badge-status">Pause expired</span>'
+                    : '<span class="badge badge-active">Not paused</span>')) + '</div></div>' +
+              (t.reminders_paused_reason
+                ? '<div class="detail-item"><div class="detail-label">Pause reason</div><div class="detail-value">' + escapeHtml(t.reminders_paused_reason) + '</div></div>'
+                : '') +
+              (t.reminders_paused_until
+                ? '<div class="detail-item"><div class="detail-label">Resume date</div><div class="detail-value">' + escapeHtml(t.reminders_paused_until) + '</div></div>'
+                : '') +
               '</div>';
 
             // Active lease info
@@ -2766,8 +2830,12 @@
             }
             html += '<div class="form-actions" style="justify-content:flex-start;margin-top:.75rem">' +
               (t.sms_consent
-                ? '<button class="btn btn-danger btn-sm" onclick="disableSmsFromDetail()">Disable SMS reminders</button>'
-                : '<button class="btn btn-primary btn-sm" onclick="openSmsAuthorization()">Authorize SMS reminders</button>') +
+                ? '<button class="btn btn-danger btn-sm" data-tenant-detail-action="sms-disable">Disable SMS reminders</button>'
+                : '<button class="btn btn-primary btn-sm" data-tenant-detail-action="sms-authorize">Authorize SMS reminders</button>') +
+              '<button class="btn btn-sm" data-tenant-detail-action="pause">Pause reminders</button>' +
+              (t.reminders_paused
+                ? '<button class="btn btn-sm" data-tenant-detail-action="resume">Resume reminders</button>'
+                : '') +
               '</div>';
 
             document.getElementById('detail-tenant-content').innerHTML = html;
@@ -2799,6 +2867,74 @@
           failure: function (err) {
             alert('Error: ' + err);
           }
+        });
+      }
+
+      // ============================================================
+      // INC-13: tenant reminder pauses
+      // ============================================================
+      function openTenantPause() {
+        var tenant = state.detailTenant;
+        if (!tenant) return;
+        document.getElementById('tenant-pause-tenant').textContent =
+          tenant.name + ' · ' + tenant.tenant_id;
+        document.getElementById('tenant-pause-reason').value = '';
+        document.getElementById('tenant-pause-until').value = '';
+        document.getElementById('tenant-pause-errors').textContent = '';
+        showModal('tenant-pause-modal');
+      }
+
+      function submitTenantPause() {
+        var tenant = state.detailTenant;
+        if (!tenant) return;
+        var reason = document.getElementById('tenant-pause-reason').value.trim();
+        var until = document.getElementById('tenant-pause-until').value || '';
+        if (!reason) {
+          document.getElementById('tenant-pause-errors').textContent =
+            'A pause reason is required.';
+          return;
+        }
+        var submit = document.getElementById('tenant-pause-submit');
+        submit.disabled = true;
+        serverCall('pauseTenantReminders', [{
+          tenant_id: tenant.tenant_id,
+          reason: reason,
+          until: until,
+        }], {
+          success: function (result) {
+            submit.disabled = false;
+            if (!result || !result.success) {
+              document.getElementById('tenant-pause-errors').textContent =
+                ((result && result.errors) || ['Reminders could not be paused.']).join(' ');
+              return;
+            }
+            closeModal('tenant-pause-modal');
+            loadTenants();
+            showTenantDetail(tenant.tenant_id);
+          },
+          failure: function (err) {
+            submit.disabled = false;
+            document.getElementById('tenant-pause-errors').textContent = 'Error: ' + err;
+          },
+        });
+      }
+
+      function resumeTenantReminders() {
+        var tenant = state.detailTenant;
+        if (!tenant) return;
+        var reason = prompt('Reason for resuming reminders (optional):', '') || '';
+        serverCall('resumeTenantReminders', [tenant.tenant_id, reason], {
+          success: function (result) {
+            if (!result || !result.success) {
+              alert(((result && result.errors) || ['Reminders could not be resumed.']).join('\n'));
+              return;
+            }
+            loadTenants();
+            showTenantDetail(tenant.tenant_id);
+          },
+          failure: function (err) {
+            alert('Error: ' + err);
+          },
         });
       }
 
@@ -3116,7 +3252,7 @@
           : 'Showing ' + shown + ' of ' + total + ' lease' + plural;
         note.style.display = 'block';
         note.innerHTML = label + ' expiring within 3 months. ' +
-          '<button class="btn btn-sm" onclick="clearLeaseExpiringFilter()">' +
+          '<button class="btn btn-sm" data-lease-action="clear-expiring">' +
           'Show all active leases</button>';
       }
 
@@ -3187,7 +3323,7 @@
 
           tr.innerHTML =
             '<td><small>' + escapeHtml(l.lease_id) + '</small></td>' +
-            '<td class="clickable" onclick="showLeaseDetail(\'' + l.lease_id + '\')">' + escapeHtml(l.tenant_name || '') + '</td>' +
+            '<td class="clickable" data-lease-action="view" data-lease-id="' + escapeHtml(l.lease_id) + '">' + escapeHtml(l.tenant_name || '') + '</td>' +
             '<td>' + escapeHtml(l.start_date) + '</td>' +
             '<td>' + escapeHtml(l.end_date) + '</td>' +
             '<td>' + (l.tenant_rent_cents === null ? '—' : l.tenant_rent_dollars) + '</td>' +
@@ -3197,7 +3333,7 @@
             '<td>' + statusBadge + '</td>' +
             '<td>' + renewalBadge + '</td>' +
             '<td><small>' + escapeHtml(l.updated_at_display || '—') + '</small></td>' +
-            '<td><button class="btn btn-sm" onclick="showLeaseDetail(\'' + l.lease_id + '\')">View</button></td>';
+            '<td><button class="btn btn-sm" data-lease-action="view" data-lease-id="' + escapeHtml(l.lease_id) + '">View</button></td>';
 
           tbody.appendChild(tr);
         }
@@ -3653,6 +3789,40 @@
         loadSmsDelivery();
       }
 
+      function loadDataReadiness() {
+        var target = document.getElementById('readiness-result');
+        target.textContent = 'Running read-only readiness checks…';
+        serverCall('getDataReadinessReport', [], {
+          success: function (report) {
+            if (!report || !report.success) {
+              target.textContent = 'Readiness check unavailable.';
+              return;
+            }
+            var parts = [];
+            parts.push(report.ready ? 'Ready' : 'Attention required');
+            parts.push(report.high_count + ' high-severity issue(s), ' +
+              report.medium_count + ' advisory');
+            if ((report.unresolved_operations || []).length > 0) {
+              parts.push(report.unresolved_operations.length +
+                ' unresolved operation(s); suppression scope ' +
+                (report.notification_suppression_scope || 'NONE') +
+                '. Reconcile with evidence on the Ledger page.');
+            }
+            if ((report.issues || []).length > 0) {
+              var details = report.issues.slice(0, 5).map(function (issue) {
+                return issue.code + ' (' + issue.entity_id + '): ' + issue.detail;
+              });
+              parts.push('First issues: ' + details.join(' | '));
+              if (report.truncated) {parts.push('List truncated.');}
+            }
+            target.textContent = parts.join('. ');
+          },
+          failure: function (err) {
+            target.textContent = 'Readiness check failed: ' + err;
+          },
+        });
+      }
+
       function loadSettingsInfo() {
         var health = state.health || {};
         document.getElementById('settings-version').textContent = health.version || '—';
@@ -3801,22 +3971,82 @@
               if (available.length > 0) state.reminderType = available[0];
             }
             selectNotificationType();
+            var missed = result.missed || [];
+            var reviewRequired = missed.filter(function (m) { return m.review_required; }).length;
+            var disabledMissed = missed.filter(function (m) { return m.intentionally_disabled; }).length;
             var msg = 'Preview dates follow the reminder schedule.';
-            if ((result.missed || []).length > 0) {
-              msg += ' ' + result.missed.length +
-                ' missed schedule date(s) reported; nothing is backfilled.';
+            if (missed.length > 0) {
+              msg += ' ' + missed.length + ' missed schedule date(s) reported';
+              msg += reviewRequired > 0
+                ? ' (' + reviewRequired + ' require review).'
+                : ' (delivery is intentionally disabled; no review is required).';
+              if (disabledMissed > 0 && reviewRequired > 0) {
+                msg += ' ' + disabledMissed + ' occurred while delivery was disabled.';
+              }
+              msg += ' Nothing is replayed automatically.';
             }
             document.getElementById('nt-msg').innerHTML =
-              '<div class="scope-note">' + msg + '</div>';
+              '<div class="scope-note">' + escapeHtml(msg) + '</div>';
             var run = result.latest_run;
             document.getElementById('nt-run-status').textContent = run
               ? 'Last recorded run: ' + (run.job_name || '—') + ' on ' +
                 formatDashboardDate(run.scheduled_for || '') + ' · ' +
                 (run.status || '—')
               : 'No recorded reminder run yet.';
+            var health = result.run_health || {};
+            document.getElementById('nt-scheduler-health').textContent =
+              'Scheduler: ' + (result.scheduler_installed ? 'installed' : 'not installed') +
+              (result.scheduler_conflict ? ' (conflict)' : '') +
+              ' · Run health: ' + (health.healthy ? 'healthy' : 'attention required') +
+              (health.latest ? ' · Latest state: ' + health.latest.state : '') +
+              (health.state_counts ? ' · Failed ' + (health.state_counts.FAILED || 0) +
+                ', partial ' + (health.state_counts.PARTIAL || 0) +
+                ', unknown ' + (health.state_counts.UNKNOWN || 0) : '');
           },
           failure: function (err) {
             showNotificationError('Error loading reminder status: ' + err);
+          },
+        });
+      }
+
+      /**
+       * Read-only review of the most recent missed scheduled date. It recomputes
+       * current eligibility (financial data, pauses, consent, leases and prior
+       * submissions) and never sends, retries or replays anything.
+       */
+      function reviewLatestMissedRun() {
+        var target = document.getElementById('nt-missed-review');
+        var missed = (state.notificationSchedule && state.notificationSchedule.missed) || [];
+        if (missed.length === 0) {
+          target.textContent = 'No missed scheduled date is within the review window.';
+          return;
+        }
+        var entry = missed[0];
+        target.textContent = 'Reviewing ' + entry.notice_type + ' on ' +
+          formatDashboardDate(entry.scheduled_for || '') + '…';
+        serverCall('getMissedRunReview', [entry.scheduled_for], {
+          success: function (review) {
+            if (!review || !review.success) {
+              target.textContent = 'Missed-run review unavailable: ' +
+                ((review && review.errors) || []).join(' ');
+              return;
+            }
+            var parts = [];
+            var types = review.due_types || [];
+            for (var i = 0; i < types.length; i++) {
+              var workflow = (review.workflows || {})[types[i]] || {};
+              var counts = workflow.counts || {};
+              parts.push(types[i] + ': ' + (counts.total_sendable || 0) +
+                ' currently sendable, ' + (counts.suppressed_channel_rows || 0) +
+                ' suppressed/held');
+            }
+            target.textContent = 'Review for ' + review.run_date + ' — ' +
+              (parts.length ? parts.join('; ') : 'no current eligible recipients') +
+              '. Prior submission matches: ' + (review.previous_submission_evidence || 0) +
+              '. Nothing was sent or replayed.';
+          },
+          failure: function (err) {
+            target.textContent = 'Missed-run review unavailable: ' + err;
           },
         });
       }
@@ -4633,6 +4863,41 @@
         else if (action === 'deactivate') {deactivatePropertyAction(propertyId);}
       });
 
+      // Route tenant, lease, tenant-detail and dashboard actions through data
+      // attributes. A record identifier is never interpolated into an
+      // executable string, so a hostile value cannot break out of a handler.
+      document.addEventListener('click', function (e) {
+        var node = e.target;
+        while (node && node !== document && node.getAttribute) {
+          var tenantAction = node.getAttribute('data-tenant-action');
+          var leaseAction = node.getAttribute('data-lease-action');
+          var detailAction = node.getAttribute('data-tenant-detail-action');
+          var dashboardPage = node.getAttribute('data-dashboard-page');
+          if (tenantAction === 'view') {
+            showTenantDetail(node.getAttribute('data-tenant-id') || '');
+            return;
+          }
+          if (leaseAction === 'view') {
+            showLeaseDetail(node.getAttribute('data-lease-id') || '');
+            return;
+          }
+          if (leaseAction === 'clear-expiring') { clearLeaseExpiringFilter(); return; }
+          if (detailAction === 'pause') { openTenantPause(); return; }
+          if (detailAction === 'resume') { resumeTenantReminders(); return; }
+          if (detailAction === 'sms-authorize') { openSmsAuthorization(); return; }
+          if (detailAction === 'sms-disable') { disableSmsFromDetail(); return; }
+          if (dashboardPage) {
+            navigateDashboard(
+              dashboardPage,
+              node.getAttribute('data-dashboard-period') || '',
+              node.getAttribute('data-dashboard-key') || ''
+            );
+            return;
+          }
+          node = node.parentNode;
+        }
+      });
+
       // Route report actions through data attributes so record identifiers and
       // row indices never become part of an executable string.
       document.addEventListener('click', function (e) {
@@ -4641,8 +4906,10 @@
           var ledgerIndex = node.getAttribute('data-ledger-index');
           var notifIndex = node.getAttribute('data-notification-index');
           var recoveryId = node.getAttribute('data-recovery-id');
+          var recoveryEvidence = node.getAttribute('data-recovery-evidence');
           if (ledgerIndex !== null) { openLedgerDetail(parseInt(ledgerIndex, 10)); return; }
           if (notifIndex !== null) { openNotificationDetail(parseInt(notifIndex, 10)); return; }
+          if (recoveryEvidence) { reconcileOperationEvidenceAction(recoveryEvidence); return; }
           if (recoveryId) { reconcileOperationAction(recoveryId); return; }
           node = node.parentNode;
         }
@@ -4805,11 +5072,18 @@
         target.style.display = 'none';
         serverCall('getOperationRecoveryReport', [], {
           success: function (result) {
-            if (!result || !result.unresolved_count) return;
-            var html = '<div class="error-state" style="margin-bottom:.75rem"><strong>' +
-              result.unresolved_count + ' operation' +
-              (result.unresolved_count === 1 ? '' : 's') + ' need review.</strong>';
+            var unresolvedCount = (result && result.unresolved_count) || 0;
+            var blockingCount = (result && result.blocking_count) || 0;
+            if (!result || (unresolvedCount === 0 && blockingCount === 0)) return;
+            var html = '';
+            if (unresolvedCount > 0) {
+              html += '<div class="error-state" style="margin-bottom:.75rem"><strong>' +
+                unresolvedCount + ' operation' +
+                (unresolvedCount === 1 ? '' : 's') + ' need review.</strong>';
+            }
+            var unresolvedIds = {};
             (result.operations || []).forEach(function (op) {
+              unresolvedIds[op.operation_id] = true;
               var stateLabels = {
                 PRESENT: 'saved', NOT_APPLIED: 'not changed', CONFLICT: 'needs review',
               };
@@ -4822,16 +5096,59 @@
                 ' <button class="btn btn-sm" data-recovery-id="' + escapeHtml(op.operation_id) +
                 '">Reconcile</button></div>';
             });
-            if (result.truncated) {
-              html += '<div style="margin-top:.5rem">Only the first ' +
-                (result.operations || []).length + ' are shown; additional unresolved ' +
-                'operations remain in history.</div>';
+            if (unresolvedCount > 0) {
+              if (result.truncated) {
+                html += '<div style="margin-top:.5rem">Only the first ' +
+                  (result.operations || []).length + ' are shown; additional unresolved ' +
+                  'operations remain in history.</div>';
+              }
+              html += '</div>';
             }
-            html += '</div>';
+            var acknowledged = (result.blocking_operations || []).filter(function (op) {
+              return !unresolvedIds[op.operation_id];
+            });
+            if (acknowledged.length > 0) {
+              html += '<div class="error-state" style="margin-bottom:.75rem"><strong>' +
+                acknowledged.length + ' reviewed operation' +
+                (acknowledged.length === 1 ? '' : 's') +
+                ' still holding notifications.</strong> Record reconciliation evidence to restore ' +
+                'eligibility; acknowledgement alone does not.';
+              acknowledged.forEach(function (op) {
+                html += '<div style="margin-top:.5rem">' + escapeHtml(op.action || 'Operation') +
+                  ' — ' + escapeHtml(op.status) + '. ' +
+                  '<button class="btn btn-sm" data-recovery-evidence="' +
+                  escapeHtml(op.operation_id) + '">Record evidence</button></div>';
+              });
+              html += '</div>';
+            }
             target.innerHTML = html;
             target.style.display = 'block';
           },
           failure: function () { /* non-fatal: the Ledger remains usable */ },
+        });
+      }
+
+      function reconcileOperationEvidenceAction(operationId) {
+        var evidenceRef = window.prompt(
+          'Evidence reference (for example a verified receipt or workbook check):', '');
+        if (!evidenceRef) return;
+        var evidenceReason = window.prompt('Reason for reconciliation:', '');
+        if (!evidenceReason) return;
+        serverCall('reconcileOperationByEvidence', [operationId, {
+          confirmed: true,
+          evidence_ref: evidenceRef,
+          reason: evidenceReason,
+        }], {
+          success: function (resolved) {
+            if (!resolved || resolved.success === false) {
+              window.alert((resolved && resolved.errors && resolved.errors.join(' ')) ||
+                'Could not record reconciliation evidence.');
+              return;
+            }
+            loadLedgerRecovery();
+            loadLedger(state.ledger.page || 1);
+          },
+          failure: function (err) { window.alert('Error reconciling: ' + err); },
         });
       }
 
@@ -4845,7 +5162,14 @@
             }
             var message = (result && result.classification && result.classification.message) ||
               (result && result.errors && result.errors.join(' ')) || 'This operation needs manual review.';
-            var reason = window.prompt(message + '\n\nEnter a reason to mark it reviewed, or Cancel.', '');
+            var useEvidence = window.confirm(message +
+              '\n\nOK = record reconciliation EVIDENCE (restores notification eligibility for the affected records).' +
+              '\nCancel = mark reviewed only (notifications stay suppressed).');
+            if (useEvidence) {
+              reconcileOperationEvidenceAction(operationId);
+              return;
+            }
+            var reason = window.prompt('Reason for marking this operation reviewed (eligibility stays suppressed):', '');
             if (!reason) return;
             serverCall('reconcileOperation', [operationId, { acknowledge: true, reason: reason }], {
               success: function (ack) {

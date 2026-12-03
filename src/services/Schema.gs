@@ -3,7 +3,7 @@
  * INC-01: All pure functions — no Apps Script globals, testable in isolation.
  */
 
-var SCHEMA_VERSION_ = '1.2';
+var SCHEMA_VERSION_ = '1.3';
 
 /** Column headers for all structured tabs, matching the synthetic data dictionary. */
 var TAB_SCHEMAS_ = {
@@ -30,11 +30,16 @@ var TAB_SCHEMAS_ = {
       'tenant_id', 'name', 'first_name', 'last_name', 'property', 'property_id',
       'unit', 'email', 'phone_e164', 'city', 'state', 'zip', 'active',
       'email_allowed', 'sms_consent', 'sms_opt_out', 'preferred_channel',
-      'occupancy', 'updated_at',
+      'occupancy', 'reminders_paused', 'reminders_paused_reason',
+      'reminders_paused_until', 'updated_at',
     ],
     required: ['tenant_id', 'name', 'property_id', 'active'],
     primaryKey: 'tenant_id',
+    dateColumns: ['reminders_paused_until'],
     timestampColumns: ['updated_at'],
+    // The pause reason is landlord-entered free text and the resume date is a
+    // calendar date. Sheets must never reinterpret either as a number/date.
+    textColumns: ['reminders_paused_reason'],
   },
   Leases: {
     columns: [

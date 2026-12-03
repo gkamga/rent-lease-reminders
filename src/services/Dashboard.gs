@@ -858,6 +858,32 @@ function buildDashboardExceptions_(period, data, readiness, unreconciledPayments
     ));
   }
 
+  // INC-13: an unresolved financial/consent/business operation suppresses the
+  // affected reminders. Surface it as an actionable item; the Ledger recovery
+  // view is where it is reconciled with evidence.
+  var operationScope = computeUnresolvedOperationScope_(data.AuditLog || [], data);
+  if (operationScope.blocking && operationScope.operationIds.length > 0) {
+    var tenantCount = Object.keys(operationScope.tenantIds || {}).length;
+    var propertyCount = Object.keys(operationScope.propertyIds || {}).length;
+    exceptions.push(dashboardException_(
+      'UNRESOLVED_OPERATION', 'HIGH',
+      operationScope.global
+        ? 'An unresolved operation is holding all reminders'
+        : 'An unresolved operation is holding some reminders',
+      operationScope.global
+        ? 'The affected records could not be identified, so reminders fail closed until the ' +
+          'operation is reconciled with evidence.'
+        : 'Affected records: ' + tenantCount + ' tenant(s), ' + propertyCount +
+          ' property(ies). Reminders stay suppressed until reconciled with evidence.',
+      'ledger',
+      {
+        operation_ids: operationScope.operationIds,
+        scope: operationScope.global ? 'WHOLE_RUN' : 'AFFECTED_RECORDS',
+        period: period,
+      }
+    ));
+  }
+
   return sortDashboardExceptions_(exceptions);
 }
 

@@ -534,3 +534,46 @@ test('a TEST run blocked before submission is not reported complete', () => {
   const run = rt.rowsOf('RunLog').find(row => row.job_name === 'SMS_TEST_SEND');
   assert.equal(run.status, 'TEST_SEND_PARTIAL');
 });
+
+test('INC-13: a pause or unresolved operation recorded after preview blocks the SMS guard', () => {
+  const data = workbook('LIVE');
+  const props = liveProperties({ SMS_MAX_RECIPIENTS_PER_RUN: '3' });
+  const rt = createEmailRuntime({ properties: props, tabs: data, now: NOW });
+  const config = rt.context.buildSmsDeliverySettings_(
+    data.Settings, props, NOW, { tenantRows: data.Tenants }
+  );
+  assert.equal(config.ok, true, JSON.stringify(config));
+  const preview = rt.context.buildNotificationPreview_(data, '2026-11-25', {
+    timeZone: TZ, nowIso: NOW.toISOString(), scriptProperties: props,
+    types: rt.context.SMS_NOTICE_ORDER_,
+  });
+  const plan = rt.context.buildSmsWorkPlan_(preview, {
+    config: config, tenantRows: data.Tenants, sendLogRows: data.SendLog,
+    runRows: data.RunLog, templates: data.Templates, landlordRows: data.Landlords,
+    reconciliationRows: data.Reconciliation, timeZone: TZ,
+    snapshottedAtMs: NOW.getTime(),
+  });
+  assert.equal(plan.ok, true, JSON.stringify(plan.errors));
+  const item = plan.items[0];
+  const guard = (guardData) => rt.context.validateSmsEventBeforeSend_(
+    item, config, guardData, preview, NOW.getTime(), NOW.getTime(), {}
+  );
+
+  assert.equal(guard(data).ok, true, JSON.stringify(guard(data)));
+
+  const paused = JSON.parse(JSON.stringify(data));
+  paused.Tenants.find(t => t.tenant_id === item.tenant_id).reminders_paused = 'True';
+  assert.equal(guard(paused).reasonCode, 'TENANT_REMINDERS_PAUSED');
+
+  const blocked = JSON.parse(JSON.stringify(data));
+  blocked.AuditLog = (blocked.AuditLog || []).concat([{
+    audit_id: 'AUD-OP-1', at: '2026-11-25T09:00:00-05:00',
+    actor: OWNER, action: 'OPERATION_STARTED', entity_type: 'OPERATION',
+    entity_id: 'OP-00001', reason: '', before_redacted: '',
+    after_redacted: JSON.stringify({
+      action: 'TENANT_SAVE',
+      writes: [{ tab: 'Tenants', key: 'tenant_id', id: item.tenant_id }],
+    }),
+  }]);
+  assert.equal(guard(blocked).reasonCode, 'UNRESOLVED_FINANCIAL_OPERATION');
+});

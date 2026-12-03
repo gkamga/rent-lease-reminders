@@ -211,23 +211,49 @@ function getReconciliationReport(period) {
  */
 function createBackup() {
   requireOwner_();
+  var actor = currentActor_();
   var baseFolder = PropertiesService.getScriptProperties().getProperty('BACKUP_FOLDER_ID');
   var result;
-  if (baseFolder) {
-    result = createWorkbookBackupToFolder_(baseFolder);
-  } else {
-    result = createWorkbookBackup_();
+  try {
+    if (baseFolder) {
+      result = createWorkbookBackupToFolder_(baseFolder);
+    } else {
+      result = createWorkbookBackup_();
+    }
+  } catch (error) {
+    // Record a truthful failure marker; never claim a backup that was not made.
+    try {
+      withLock_(function () {
+        appendAuditEntriesUnderLock_([recordBackupInAuditLog_(
+          { backupFileId: '', backupFileName: '' }, actor, 'BACKUP_FAILED',
+          { error: String(error && error.message ? error.message : error).slice(0, 300) }
+        )]);
+      });
+    } catch (_auditError) {
+      // The backup failure is still returned to the owner.
+    }
+    throw error;
   }
 
-  // Record in audit log (write path deferred to later INC)
-  var _actor = getHealth().version;
-  recordBackupInAuditLog_(result, _actor);
+  // Distinguish a created backup from a verified one, and never report success
+  // if its audit evidence could not be recorded. recordBackupAudit() can
+  // recover the missing evidence for an existing backup file.
+  try {
+    withLock_(function () {
+      appendAuditEntriesUnderLock_([recordBackupInAuditLog_(result, actor, 'BACKUP_CREATED')]);
+    });
+    result.audit_recorded = true;
+  } catch (_auditError2) {
+    result.audit_recorded = false;
+    result.audit_warning = 'Backup created but its audit evidence could not be recorded. ' +
+      'Use recordBackupAudit with this backup file id to record it.';
+  }
 
   return result;
 }
 
 /**
- * Verify a backup file is restorable.
+ * Verify a backup file is restorable. Records a distinct verification outcome.
  */
 function verifyBackup(backupFileId) {
   requireOwner_();
@@ -235,7 +261,78 @@ function verifyBackup(backupFileId) {
     throw new Error('backupFileId is required.');
   }
   var expectedTabs = getAllTabNames_();
-  return verifyBackup_(backupFileId, expectedTabs);
+  var result = verifyBackup_(backupFileId, expectedTabs);
+  try {
+    withLock_(function () {
+      appendAuditEntriesUnderLock_([recordBackupInAuditLog_(
+        { backupFileId: backupFileId }, currentActor_(),
+        result.restorable ? 'BACKUP_VERIFIED' : 'BACKUP_FAILED',
+        { restorable: result.restorable, errors: result.errors }
+      )]);
+    });
+    result.audit_recorded = true;
+  } catch (_auditError) {
+    result.audit_recorded = false;
+    result.audit_warning = 'Verification result could not be recorded in the audit log.';
+  }
+  return result;
+}
+
+/**
+ * Record missing audit evidence for an existing, verified backup. Idempotent:
+ * a backup that already has a BACKUP_CREATED audit row is not recorded twice.
+ */
+function recordBackupAudit(backupFileId, options) {
+  requireOwner_();
+  options = options || {};
+  if (!backupFileId || typeof backupFileId !== 'string') {
+    throw new Error('backupFileId is required.');
+  }
+  var verified = verifyBackup_(backupFileId, getAllTabNames_());
+  if (!verified.restorable) {
+    return {
+      success: false, recorded: false,
+      errors: ['The backup is not restorable: ' + verified.errors.join('; ')],
+    };
+  }
+  return withLock_(function () {
+    var audits = getRows_('AuditLog') || [];
+    for (var i = 0; i < audits.length; i++) {
+      if (String(audits[i].action || '') === 'BACKUP_CREATED' &&
+          String(audits[i].entity_id || '') === String(backupFileId)) {
+        return { success: true, recorded: false, already_recorded: true, errors: [] };
+      }
+    }
+    appendAuditEntriesUnderLock_([recordBackupInAuditLog_(
+      { backupFileId: backupFileId }, currentActor_(), 'BACKUP_CREATED',
+      {
+        recovered_missing_audit: true,
+        recovery_reason: String(options.reason || 'Missing backup audit evidence recovered').slice(0, 300),
+      }
+    )]);
+    return { success: true, recorded: true, already_recorded: false, errors: [] };
+  });
+}
+
+/**
+ * Owner-operated restore with an exact confirmation phrase. Audit, send and run
+ * evidence tabs are always preserved; newer business changes are kept.
+ */
+function restoreBackup(backupFileId, options) {
+  requireOwner_();
+  options = options || {};
+  if (!backupFileId || typeof backupFileId !== 'string') {
+    throw new Error('backupFileId is required.');
+  }
+  if (String(options.confirmation || '').trim() !== 'RESTORE BACKUP') {
+    return {
+      success: false, restoredSheets: [], preservedSheets: [], skippedSheets: [],
+      errors: ['The exact confirmation phrase "RESTORE BACKUP" is required.'],
+    };
+  }
+  var result = restoreFromBackup_(backupFileId, true, options);
+  result.success = (result.errors || []).length === 0;
+  return result;
 }
 
 /**
@@ -353,6 +450,29 @@ function reconcileOperation(operationId, options) {
   return reconcileOperation_(operationId, options);
 }
 
+/**
+ * Owner-gated reconciliation with explicit evidence. Acknowledgement alone does
+ * not restore notification eligibility; a verifiable evidence reference does.
+ */
+function reconcileOperationByEvidence(operationId, options) {
+  return reconcileOperationByEvidence_(operationId, options);
+}
+
+/** Owner-gated, read-only review of a missed scheduled run (never replays). */
+function getMissedRunReview(runDate, options) {
+  return getMissedRunReview_(runDate, options);
+}
+
+/** Owner-gated operational health: scheduler state and recorded run outcomes. */
+function getSchedulerHealth() {
+  return getSchedulerHealth_();
+}
+
+/** Owner-gated, read-only data readiness check. */
+function getDataReadinessReport() {
+  return getDataReadinessReport_();
+}
+
 /** Owner-gated, read-only notification history and summary counts. */
 function getNotificationReport(filters) {
   return getNotificationReport_(filters);
@@ -442,6 +562,20 @@ function saveTenant(data) {
  */
 function deactivateTenant(tenantId, reason) {
   return deactivateTenant_(tenantId, reason);
+}
+
+/**
+ * Pause all reminders for one tenant. The reason is required; the resume date
+ * is optional (indefinite when omitted). Owner-gated; sends nothing.
+ * @param {Object} request - { tenant_id, reason, until? }
+ */
+function pauseTenantReminders(request) {
+  return pauseTenantReminders_(request);
+}
+
+/** Resume reminders for one tenant early. Owner-gated; sends nothing. */
+function resumeTenantReminders(tenantId, reason) {
+  return resumeTenantReminders_(tenantId, reason);
 }
 
 /**

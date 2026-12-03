@@ -298,7 +298,7 @@ function createInc01Runtime() {
 
 test('schema version matches 1.1', () => {
   const { context } = createInc01Runtime();
-  assert.equal(context.SCHEMA_VERSION_, '1.2');
+  assert.equal(context.SCHEMA_VERSION_, '1.3');
 });
 
 test('all canonical tab names are defined', () => {
@@ -690,7 +690,7 @@ test('tab schema columns are non-empty and have primaryKeys', () => {
 
 test('schema stores rowCount metadata', () => {
   const { context } = createInc01Runtime();
-  assert.equal(context.SCHEMA_VERSION_, '1.2');
+  assert.equal(context.SCHEMA_VERSION_, '1.3');
 });
 
 test('tab names include all canonical production tabs from the architecture', () => {

@@ -285,6 +285,30 @@ test('the pre-send guard blocks a changed contact, amount, stale snapshot or hol
   assert.equal(staleGuard.reasonCode, 'SNAPSHOT_STALE');
 });
 
+test('INC-13: a pause or unresolved operation recorded after preview blocks the pre-send guard', () => {
+  const env = runtime();
+  const { data, config, preview, item } = livePlan(env);
+  const guard = (guardData) => env.context.validateEmailEventBeforeSend_(
+    item, config, guardData, preview, BASE_MS, BASE_MS
+  );
+
+  const paused = JSON.parse(JSON.stringify(data));
+  paused.Tenants.find(t => t.tenant_id === item.tenant_id).reminders_paused = 'True';
+  assert.equal(guard(paused).reasonCode, 'TENANT_REMINDERS_PAUSED');
+
+  const blocked = JSON.parse(JSON.stringify(data));
+  blocked.AuditLog = (blocked.AuditLog || []).concat([{
+    audit_id: 'AUD-OP-1', at: '2026-12-06T08:00:00-05:00',
+    actor: OWNER, action: 'OPERATION_STARTED', entity_type: 'OPERATION',
+    entity_id: 'OP-00001', reason: '', before_redacted: '',
+    after_redacted: JSON.stringify({
+      action: 'TENANT_SAVE',
+      writes: [{ tab: 'Tenants', key: 'tenant_id', id: item.tenant_id }],
+    }),
+  }]);
+  assert.equal(guard(blocked).reasonCode, 'UNRESOLVED_FINANCIAL_OPERATION');
+});
+
 test('an existing SendLog key is blocked again immediately before reservation', () => {
   const env = runtime();
   const { data, config, preview, item } = livePlan(env);

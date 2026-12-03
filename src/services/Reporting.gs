@@ -64,6 +64,8 @@ var LEDGER_ACTION_LABELS_ = {
   TENANT_SMS_AUTHORIZED_BULK: 'SMS reminders authorized (bulk)',
   TENANT_SMS_AUTHORIZATION_DISABLED: 'SMS reminders disabled',
   TENANT_SMS_OPT_OUT_OWNER_RECONCILED: 'SMS opt-out recorded',
+  TENANT_REMINDERS_PAUSED: 'Reminders paused',
+  TENANT_REMINDERS_RESUMED: 'Reminders resumed',
   LEASE_CREATED: 'Lease added',
   LEASE_UPDATED: 'Lease updated',
   PROPERTY_CREATED: 'Property added',
@@ -86,6 +88,10 @@ var LEDGER_ACTION_LABELS_ = {
   IMPORT_APPLIED: 'Data import applied',
   IMPORT_PARTIAL: 'Data import partially applied',
   BACKUP_CREATED: 'Backup created',
+  BACKUP_VERIFIED: 'Backup verified',
+  BACKUP_FAILED: 'Backup operation failed',
+  BACKUP_RESTORED: 'Backup restored',
+  BACKUP_RESTORE_FAILED: 'Backup restore failed',
   NOTIFICATION_DRY_RUN: 'Reminder preview recorded',
   NOTIFICATION_DRY_RUN_FAILED: 'Reminder preview failed',
   NOTIFICATION_EVENT_RESERVED: 'Reminder delivery reserved',
@@ -141,6 +147,9 @@ var LEDGER_FIELD_LABELS_ = {
     { key: 'email_allowed', label: 'Email reminders' },
     { key: 'sms_consent', label: 'SMS reminders' },
     { key: 'sms_opt_out', label: 'SMS opt-out' },
+    { key: 'reminders_paused', label: 'Reminder pause' },
+    { key: 'reminders_paused_reason', label: 'Pause reason' },
+    { key: 'reminders_paused_until', label: 'Resume date' },
   ],
   LEASE: [
     { key: 'rent_cents', label: 'Total Rent', money: true },
@@ -320,7 +329,9 @@ function ledgerEntryForAudit_(row, tenantMap, propertyMap, timeZone) {
     property_label: propertyLabel,
     property_basis: propertyBasis,
     actor: reportTrim_(row.actor) || 'unknown',
-    description: ledgerEntryDescription_(label, entityType, diff, row.reason),
+    description: (action === 'TENANT_REMINDERS_PAUSED' || action === 'TENANT_REMINDERS_RESUMED')
+      ? (label + (ledgerCleanReason_(row.reason) ? ' — ' + ledgerCleanReason_(row.reason) : ''))
+      : ledgerEntryDescription_(label, entityType, diff, row.reason),
     previous: diff.previous,
     next: diff.next,
     reason: ledgerCleanReason_(row.reason),
@@ -942,6 +953,170 @@ function notificationCsvRows_(records) {
 }
 
 /** Owner-gated notification CSV export of every matching row. */
+// ---------------------------------------------------------------------------
+// INC-13: read-only data readiness
+// ---------------------------------------------------------------------------
+
+var READINESS_MAX_ISSUES_ = 200;
+
+function readinessIssue_(issues, code, severity, tab, entityId, detail) {
+  issues.push({
+    code: code, severity: severity, tab: tab,
+    entity_id: String(entityId || ''), detail: detail,
+  });
+}
+
+function readinessIndexById_(rows, key) {
+  var map = {};
+  for (var i = 0; i < (rows || []).length; i++) {
+    map[String(rows[i][key] === undefined ? '' : rows[i][key])] = rows[i];
+  }
+  return map;
+}
+
+/**
+ * Owner-gated, read-only production-readiness check over the current workbook.
+ * It never writes, never sends and never repairs. The checks cover the
+ * landlord-verifiable amounts (Tenant Rent, Late Fee Amount), record
+ * relationships and unresolved operations that can suppress notifications.
+ */
+function getDataReadinessReport_() {
+  requireOwner_();
+  var data = readLedgerSnapshot_();
+  var tenants = data.Tenants || [];
+  var leases = data.Leases || [];
+  var properties = data.Properties || [];
+  var charges = data.Charges || [];
+  var payments = data.Payments || [];
+  var allocations = data.Allocations || [];
+  var issues = [];
+
+  var tenantIds = readinessIndexById_(tenants, 'tenant_id');
+  var leaseIds = readinessIndexById_(leases, 'lease_id');
+  var propertyIds = readinessIndexById_(properties, 'property_id');
+  var chargeIds = readinessIndexById_(charges, 'charge_id');
+  var paymentIds = readinessIndexById_(payments, 'payment_id');
+
+  for (var l = 0; l < leases.length; l++) {
+    var lease = leases[l];
+    var totalRent = parsePositiveCents_(lease.rent_cents);
+    var tenantRent = parseNonNegativeCents_(lease.tenant_rent_cents);
+    if (totalRent === null) {
+      readinessIssue_(issues, 'TOTAL_RENT_INVALID', 'HIGH', 'Leases', lease.lease_id,
+        'Total Rent is missing or not a positive integer amount.');
+    }
+    if (tenantRent === null) {
+      readinessIssue_(issues, 'TENANT_RENT_UNRECORDED', 'HIGH', 'Leases', lease.lease_id,
+        'Tenant Rent is not recorded; upcoming reminders are suppressed until it is verified.');
+    } else if (totalRent !== null && tenantRent > totalRent) {
+      readinessIssue_(issues, 'TENANT_RENT_EXCEEDS_TOTAL', 'HIGH', 'Leases', lease.lease_id,
+        'Tenant Rent exceeds Total Rent.');
+    }
+    if (parseNonNegativeCents_(lease.late_fee_cents) === null) {
+      readinessIssue_(issues, 'LATE_FEE_AMOUNT_INVALID', 'HIGH', 'Leases', lease.lease_id,
+        'Late Fee Amount is missing or negative; it must be a non-negative integer (0 = no fee).');
+    }
+    if (!tenantIds[String(lease.tenant_id || '')]) {
+      readinessIssue_(issues, 'LEASE_TENANT_MISSING', 'HIGH', 'Leases', lease.lease_id,
+        'Lease references tenant ' + (lease.tenant_id || '(blank)') + ', which does not exist.');
+    }
+  }
+
+  for (var t = 0; t < tenants.length; t++) {
+    var tenant = tenants[t];
+    if (!propertyIds[String(tenant.property_id || '')]) {
+      readinessIssue_(issues, 'TENANT_PROPERTY_MISSING', 'HIGH', 'Tenants', tenant.tenant_id,
+        'Tenant references property ' + (tenant.property_id || '(blank)') + ', which does not exist.');
+    }
+    if (tenantReminderPauseRequested_(tenant) &&
+        String(tenant.reminders_paused_reason || '').trim() === '') {
+      readinessIssue_(issues, 'PAUSE_REASON_MISSING', 'MEDIUM', 'Tenants', tenant.tenant_id,
+        'Reminders are paused without a recorded reason.');
+    }
+    if (tenantReminderPauseState_(tenant, '').invalid_until) {
+      readinessIssue_(issues, 'PAUSE_RESUME_DATE_INVALID', 'MEDIUM', 'Tenants', tenant.tenant_id,
+        'The reminder resume date is not a valid YYYY-MM-DD date; the pause stays in effect.');
+    }
+  }
+
+  for (var c = 0; c < charges.length; c++) {
+    var charge = charges[c];
+    if (charge.lease_id && !leaseIds[String(charge.lease_id)]) {
+      readinessIssue_(issues, 'CHARGE_LEASE_MISSING', 'HIGH', 'Charges', charge.charge_id,
+        'Charge references lease ' + charge.lease_id + ', which does not exist.');
+    }
+    if (charge.tenant_id && !tenantIds[String(charge.tenant_id)]) {
+      readinessIssue_(issues, 'CHARGE_TENANT_MISSING', 'HIGH', 'Charges', charge.charge_id,
+        'Charge references tenant ' + charge.tenant_id + ', which does not exist.');
+    }
+  }
+
+  for (var p = 0; p < payments.length; p++) {
+    if (payments[p].tenant_id && !tenantIds[String(payments[p].tenant_id)]) {
+      readinessIssue_(issues, 'PAYMENT_TENANT_MISSING', 'HIGH', 'Payments',
+        payments[p].payment_id,
+        'Payment references tenant ' + payments[p].tenant_id + ', which does not exist.');
+    }
+  }
+
+  for (var a = 0; a < allocations.length; a++) {
+    var allocation = allocations[a];
+    if (allocation.charge_id && !chargeIds[String(allocation.charge_id)]) {
+      readinessIssue_(issues, 'ALLOCATION_CHARGE_MISSING', 'HIGH', 'Allocations',
+        allocation.allocation_id,
+        'Allocation references charge ' + allocation.charge_id + ', which does not exist.');
+    }
+    if (allocation.payment_id && !paymentIds[String(allocation.payment_id)]) {
+      readinessIssue_(issues, 'ALLOCATION_PAYMENT_MISSING', 'HIGH', 'Allocations',
+        allocation.allocation_id,
+        'Allocation references payment ' + allocation.payment_id + ', which does not exist.');
+    }
+  }
+
+  var scope = computeUnresolvedOperationScope_(data.AuditLog || [], data);
+  var controlIndex = operationControlIndex_(data.AuditLog || []);
+  var blockingOperations = [];
+  var controlIds = Object.keys(controlIndex).sort();
+  for (var o = 0; o < controlIds.length; o++) {
+    var control = controlIndex[controlIds[o]];
+    if (!operationIsNotificationBlocking_(control)) {continue;}
+    var intent = parseOperationIntent_(control.started && control.started.after_redacted);
+    if (!operationIntentAffectsNotifications_(intent)) {continue;}
+    var classified = classifyTrackedOperation_(control.started, data, control.failed);
+    blockingOperations.push({
+      operation_id: controlIds[o],
+      action: classified.action,
+      classification: classified.status,
+      scope: scope.global ? 'WHOLE_RUN' : 'AFFECTED_RECORDS',
+    });
+    readinessIssue_(issues, 'UNRESOLVED_OPERATION', 'HIGH', 'AuditLog', controlIds[o],
+      'An unresolved operation suppresses notifications; reconcile it with evidence.');
+  }
+
+  var high = 0;
+  var medium = 0;
+  for (var i = 0; i < issues.length; i++) {
+    if (issues[i].severity === 'HIGH') {high++;}
+    else {medium++;}
+  }
+  var truncated = issues.length > READINESS_MAX_ISSUES_;
+
+  return {
+    success: true,
+    generated_at: new Date().toISOString(),
+    ready: high === 0,
+    high_count: high,
+    medium_count: medium,
+    issue_count: issues.length,
+    issues: truncated ? issues.slice(0, READINESS_MAX_ISSUES_) : issues,
+    truncated: truncated,
+    unresolved_operations: blockingOperations,
+    notification_suppression_scope: scope.global
+      ? 'WHOLE_RUN' : (scope.blocking ? 'AFFECTED_RECORDS' : 'NONE'),
+    errors: [],
+  };
+}
+
 function getNotificationCsv_(filters) {
   requireOwner_();
   filters = filters || {};

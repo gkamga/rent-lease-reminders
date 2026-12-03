@@ -134,6 +134,72 @@ function tenantChannelEligibility_(tenant, channel) {
   return { ok: true, reasonCode: '', detail: '', recipient: phone };
 }
 
+/**
+ * INC-13: a deliberate tenant-level reminder pause suppresses every workflow
+ * and both channels. A pause never clears consent/opt-out or an independent
+ * financial hold; those remain separate guards.
+ */
+function tenantPauseSuppression_(tenant, runDate) {
+  var state = tenantReminderPauseState_(tenant, runDate);
+  if (!state.paused) {return null;}
+  var detail = state.until
+    ? 'Reminders are paused for this tenant until ' + state.until + '.'
+    : 'Reminders are paused indefinitely for this tenant.';
+  if (state.reason) {detail += ' Reason: ' + state.reason;}
+  return { reasonCode: 'TENANT_REMINDERS_PAUSED', detail: detail };
+}
+
+/**
+ * INC-13: notifications are suppressed while a financial, consent or
+ * business-record operation is unresolved. When the affected records can be
+ * identified, only those tenants are held; when the scope cannot be established
+ * the whole run fails closed.
+ */
+function operationScopeSuppression_(context, tenant) {
+  var scope = context && context.operationScope;
+  if (!scope || !scope.blocking) {return null;}
+  if (scope.global) {
+    return {
+      reasonCode: 'UNRESOLVED_OPERATION_SCOPE_UNKNOWN',
+      detail: 'An unresolved operation cannot have its affected records identified; ' +
+        'notifications are held until it is reconciled with evidence.',
+    };
+  }
+  var tenantId = String(tenant && tenant.tenant_id || '');
+  var propertyId = String(tenant && tenant.property_id || '');
+  if (scope.tenantIds && scope.tenantIds[tenantId]) {
+    return {
+      reasonCode: 'UNRESOLVED_FINANCIAL_OPERATION',
+      detail: 'An unresolved operation affects this tenant record; notifications are held ' +
+        'until it is reconciled with evidence.',
+    };
+  }
+  var tenantLeases = (context.leasesByTenant && context.leasesByTenant[tenantId]) || [];
+  for (var i = 0; i < tenantLeases.length; i++) {
+    if (scope.leaseIds && scope.leaseIds[tenantLeases[i].lease_id]) {
+      return {
+        reasonCode: 'UNRESOLVED_FINANCIAL_OPERATION',
+        detail: 'An unresolved operation affects lease ' + tenantLeases[i].lease_id +
+          '; notifications are held until it is reconciled with evidence.',
+      };
+    }
+  }
+  if (propertyId && scope.propertyIds && scope.propertyIds[propertyId]) {
+    return {
+      reasonCode: 'UNRESOLVED_FINANCIAL_OPERATION',
+      detail: 'An unresolved operation affects this property; notifications are held until ' +
+        'it is reconciled with evidence.',
+    };
+  }
+  return null;
+}
+
+/** Business suppression shared by every workflow, in deterministic order. */
+function businessSuppressionForCandidate_(context, tenant, runDate) {
+  return tenantPauseSuppression_(tenant, runDate) ||
+    operationScopeSuppression_(context, tenant);
+}
+
 function decisionForReason_(reasonCode) {
   if (reasonCode === 'ELIGIBLE') {return 'SEND_IN_DRY_RUN';}
   if (NOTIFICATION_WORKFLOW_HOLD_REASONS_.indexOf(reasonCode) !== -1) {return 'HOLD';}
@@ -575,6 +641,7 @@ function buildUpcomingRentWorkflow_(context, runDate) {
     var reasonCode = 'ELIGIBLE';
     var reasonDetail = '';
     var warningsForTenant = [];
+    var suppression = businessSuppressionForCandidate_(context, tenant, runDate);
 
     if (tenantIsVacant_(tenant)) {
       reasonCode = 'UNIT_VACANT';
@@ -584,6 +651,10 @@ function buildUpcomingRentWorkflow_(context, runDate) {
       reasonCode = 'INACTIVE';
       reasonDetail = 'Tenant is not active.';
       lease = primaryLease;
+    } else if (suppression) {
+      reasonCode = suppression.reasonCode;
+      reasonDetail = suppression.detail;
+      lease = candidates.length === 1 ? candidates[0] : primaryLease;
     } else if (candidates.length > 1) {
       reasonCode = 'CONFLICTING_ACTIVE_LEASE';
       reasonDetail = 'More than one eligible lease covers ' + period + '.';
@@ -707,6 +778,7 @@ function buildOverdueRentWorkflow_(context, runDate) {
     var reasonCode = 'ELIGIBLE';
     var reasonDetail = '';
     var warningsForTenant = [];
+    var suppression = businessSuppressionForCandidate_(context, tenant, runDate);
 
     if (tenantIsVacant_(tenant)) {
       reasonCode = 'UNIT_VACANT';
@@ -716,6 +788,10 @@ function buildOverdueRentWorkflow_(context, runDate) {
       reasonCode = 'INACTIVE';
       reasonDetail = 'Tenant is not active.';
       lease = primaryLease;
+    } else if (suppression) {
+      reasonCode = suppression.reasonCode;
+      reasonDetail = suppression.detail;
+      lease = candidates.length === 1 ? candidates[0] : primaryLease;
     } else if (candidates.length > 1) {
       reasonCode = 'CONFLICTING_ACTIVE_LEASE';
       reasonDetail = 'More than one eligible lease covers ' + period + '.';
@@ -849,6 +925,7 @@ function buildLeaseRenewalWorkflow_(context, runDate) {
     var candidates = activeLeases.length > 0
       ? activeLeases
       : (primaryLeaseForTenant_(tenantLeases) ? [primaryLeaseForTenant_(tenantLeases)] : []);
+    var suppression = businessSuppressionForCandidate_(context, tenant, runDate);
 
     for (var c = 0; c < candidates.length; c++) {
       var lease = candidates[c];
@@ -862,6 +939,9 @@ function buildLeaseRenewalWorkflow_(context, runDate) {
         reasonDetail = !notificationBool_(tenant.active)
           ? 'Tenant is not active.'
           : 'Lease ' + (lease ? lease.lease_id : '') + ' is not active.';
+      } else if (suppression) {
+        reasonCode = suppression.reasonCode;
+        reasonDetail = suppression.detail;
       } else if (!isValidDateOnly_(endDate)) {
         reasonCode = 'INVALID_LEASE_END_DATE';
         reasonDetail = 'Lease end date is not a valid calendar date.';
@@ -1010,6 +1090,9 @@ function buildNotificationPreview_(data, runDate, options) {
     runDate: runDate,
     settings: settings,
     nowIso: generatedAt,
+    // INC-13: unresolved financial/consent/business operations suppress the
+    // affected tenants, or the whole run when their scope cannot be resolved.
+    operationScope: computeUnresolvedOperationScope_(data.AuditLog || [], data),
   };
 
   var dueTypes = determineDueNoticeTypes_(runDate, data.Leases || []);
