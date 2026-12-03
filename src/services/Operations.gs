@@ -878,10 +878,25 @@ function reconcileOperation_(operationId, options) {
 
 /**
  * Owner-authorized reconciliation with explicit evidence. An acknowledgement
- * records review only; this action records the separate, verifiable evidence
- * (an evidence reference and reason) that is required before notifications
- * affected by the operation become eligible again. It never changes business
- * data and never fabricates a business audit.
+ * records review only; this action records the separate evidence (an evidence
+ * reference and reason) that is required before notifications affected by the
+ * operation become eligible again. It never changes business data and never
+ * fabricates a business audit.
+ *
+ * Evidence alone is not sufficient: the affected records must be in a state
+ * the application can verify. Every recorded write must match exactly its
+ * before-state or its after-state. A write that matches neither (CONFLICT),
+ * an unreadable intent, or a business change whose audit is outstanding cannot
+ * be cleared by an owner note:
+ *  - COMPLETE_AUDIT_PENDING must use the safe reconcile, which completes the
+ *    missing business audit first.
+ *  - NOT_APPLIED / FAILED_NOT_APPLIED must use the safe reconcile, which marks
+ *    the operation as not applied.
+ *  - CONFLICT / UNREADABLE cannot establish record consistency; repair or
+ *    complete the affected operation first.
+ * Only a verified PARTIAL result (each record matches its before- or after-
+ * state) or a FAILED_REVIEW (all records present, never a fabricated audit)
+ * may be reconciled with owner-supplied evidence.
  *
  * @param {string} operationId
  * @param {Object} options - { evidence_ref, reason, confirmed }
@@ -935,6 +950,26 @@ function reconcileOperationByEvidence_(operationId, options) {
           'Complete it with the safe reconcile action before recording evidence.'],
       };
     }
+    if (classified.status === 'NOT_APPLIED' || classified.status === 'FAILED_NOT_APPLIED') {
+      return {
+        success: false, operation_id: id, outcome: classified.status,
+        classification: classified,
+        errors: ['No business change was saved. Use the safe reconcile action to ' +
+          'mark the operation as not applied; no evidence reference is needed.'],
+      };
+    }
+    if (classified.status !== 'PARTIAL' && classified.status !== 'FAILED_REVIEW') {
+      // CONFLICT/UNREADABLE: at least one affected record matches neither its
+      // before- nor after-state, so record consistency cannot be established.
+      // An arbitrary evidence note must never lift notification suppression.
+      return {
+        success: false, operation_id: id, outcome: classified.status,
+        classification: classified,
+        errors: ['The affected records are not in a verifiable state (' +
+          classified.status + '). Repair or complete the operation before ' +
+          'recording evidence; an evidence note alone cannot restore eligibility.'],
+      };
+    }
     var actor = currentActor_();
     var now = new Date().toISOString();
     appendAuditEntriesUnderLock_([buildAuditEntry_(
@@ -942,6 +977,11 @@ function reconcileOperationByEvidence_(operationId, options) {
       JSON.stringify({
         operation_id: id,
         classification: classified.status,
+        // Record the per-write state that was verified, so the Ledger evidence
+        // shows which records were established as consistent.
+        writes: (classified.writes || []).map(function (write) {
+          return { tab: write.tab, id: write.id, state: write.state };
+        }),
         evidence_ref: operationRedactError_(evidenceRef).slice(0, 200),
         reason: operationRedactError_(reason).slice(0, 500),
         reconciled_by: actor,

@@ -270,6 +270,49 @@ function findRunRowByJobDate_(runRows, jobName, runDate) {
   return null;
 }
 
+/**
+ * A preview (recorded dry run) proves the owner previewed a date; it does not
+ * prove the scheduled workflow executed. Preview rows use a deterministic
+ * `-DRY` run id and a `DRY_RUN_*` status. They must never make a missed
+ * scheduled run look complete.
+ */
+function isPreviewRunRow_(row) {
+  var runId = String((row && row.run_id) || '');
+  if (/-DRY(-R\d+)?$/.test(runId)) {return true;}
+  return String((row && row.status) || '').indexOf('DRY_RUN') === 0;
+}
+
+/** A scheduled (non-preview) run for a job/date, or null. */
+function findScheduledRunRowByJobDate_(runRows, jobName, runDate) {
+  for (var i = 0; i < (runRows || []).length; i++) {
+    var row = runRows[i];
+    if (isPreviewRunRow_(row)) {continue;}
+    if (String(row.job_name || '') !== jobName) {continue;}
+    if (normalizeDateOnlyValue_(row.scheduled_for) === runDate) {return row;}
+  }
+  return null;
+}
+
+/**
+ * Earliest recorded scheduled (non-preview) run for a notification workflow.
+ * There is no persisted trigger-install timestamp, so this is the evidence
+ * boundary: dates before it predate any recorded scheduled execution and are
+ * not assessed as missed runs. An empty result means no scheduled execution
+ * has ever been recorded, so no date is a missed scheduled run.
+ */
+function schedulingActivationDate_(runRows) {
+  var earliest = '';
+  for (var i = 0; i < (runRows || []).length; i++) {
+    var row = runRows[i];
+    if (isPreviewRunRow_(row)) {continue;}
+    if (NOTICE_TYPES_.indexOf(String(row.job_name || '')) === -1) {continue;}
+    var day = normalizeDateOnlyValue_(row.scheduled_for);
+    if (!isValidDateOnly_(day)) {continue;}
+    if (!earliest || compareDateOnly_(day, earliest) < 0) {earliest = day;}
+  }
+  return earliest;
+}
+
 function nextForcedSequence_(runRows, runDate, noticeType) {
   var sequence = 2;
   while (existingRunRow_(runRows, buildDryRunRunId_(runDate, noticeType, sequence))) {
@@ -530,24 +573,33 @@ function getNotificationScheduleStatus(runDate) {
   var invalidModes = modes.email === 'INVALID' || modes.sms === 'INVALID';
   var deliveryExpectation = (modes.email === 'LIVE' || modes.sms === 'LIVE')
     ? 'LIVE' : (invalidModes ? 'UNKNOWN' : 'DISABLED');
-  for (var back = 1; back <= MISSED_RUN_REVIEW_DAYS_; back++) {
-    var day = addDaysToDateOnly_(resolved.date, -back);
-    if (!day) {continue;}
-    var dayTypes = determineDueNoticeTypes_(day, leases);
-    for (var d = 0; d < dayTypes.length; d++) {
-      var missedType = dayTypes[d];
-      if (findRunRowByJobDate_(runRows, missedType, day)) {continue;}
-      missed.push({
-        notice_type: missedType,
-        scheduled_for: day,
-        status: 'MISSED',
-        // A missed run while both channels are intentionally disabled is
-        // expected, not an operational fault. Nothing is ever replayed
-        // automatically; the owner reviews it through the Reminders page.
-        intentionally_disabled: deliveryExpectation === 'DISABLED',
-        review_required: deliveryExpectation !== 'DISABLED',
-        config_error: invalidModes,
-      });
+  // The assessment is bounded by evidence of scheduled execution, not only by
+  // the calendar: dates before the earliest recorded non-preview run predate
+  // scheduling activation, and a preview (recorded dry run) never proves a
+  // scheduled workflow completed.
+  var activationDate = schedulingActivationDate_(runRows);
+  if (activationDate) {
+    for (var back = 1; back <= MISSED_RUN_REVIEW_DAYS_; back++) {
+      var day = addDaysToDateOnly_(resolved.date, -back);
+      if (!day || compareDateOnly_(day, activationDate) < 0) {continue;}
+      var dayTypes = determineDueNoticeTypes_(day, leases);
+      for (var d = 0; d < dayTypes.length; d++) {
+        var missedType = dayTypes[d];
+        if (findScheduledRunRowByJobDate_(runRows, missedType, day)) {continue;}
+        missed.push({
+          notice_type: missedType,
+          scheduled_for: day,
+          status: 'MISSED',
+          // A missed run while both channels are intentionally disabled is
+          // expected, not an operational fault. It is reported for context but
+          // is excluded from the actionable assessment. Nothing is ever
+          // replayed automatically; the owner reviews it through the Reminders
+          // page.
+          intentionally_disabled: deliveryExpectation === 'DISABLED',
+          review_required: deliveryExpectation !== 'DISABLED',
+          config_error: invalidModes,
+        });
+      }
     }
   }
 
@@ -567,6 +619,8 @@ function getNotificationScheduleStatus(runDate) {
     workflows: workflows,
     missed: missed,
     missed_review_days: MISSED_RUN_REVIEW_DAYS_,
+    scheduling_activation_date: activationDate,
+    missed_assessment_active: !!activationDate,
     delivery_expectation: deliveryExpectation,
     channel_modes: modes,
     run_health: buildSchedulerRunHealth_(runRows),
@@ -621,10 +675,26 @@ function getMissedRunReview_(runDate, _options) {
     };
   }
 
-  // Only an actually unrecorded scheduled workflow is a missed run.
+  // A date before the earliest recorded non-preview scheduled run predates
+  // scheduling activation (or no scheduled execution has ever been recorded),
+  // so it cannot be a missed scheduled run.
   var runRows = safeGetRows_('RunLog');
+  var activationDate = schedulingActivationDate_(runRows);
+  if (!activationDate || compareDateOnly_(resolved.date, activationDate) < 0) {
+    return {
+      success: true, run_date: resolved.date, due_types: dueTypes,
+      missed_types: [], auto_replay: false, review_required: false,
+      reason: 'BEFORE_SCHEDULING_ACTIVATION',
+      scheduling_activation_date: activationDate,
+      message: 'This date is before any recorded scheduled execution; it is not a missed run.',
+      workflows: {}, errors: [],
+    };
+  }
+
+  // Only an actually unrecorded scheduled workflow is a missed run. A preview
+  // (recorded dry run) does not establish scheduled completion.
   var missedTypes = dueTypes.filter(function (type) {
-    return !findRunRowByJobDate_(runRows, type, resolved.date);
+    return !findScheduledRunRowByJobDate_(runRows, type, resolved.date);
   });
   if (missedTypes.length === 0) {
     return {

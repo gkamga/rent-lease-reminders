@@ -788,15 +788,25 @@ test('trustworthy recovery outcomes stop suppression', () => {
   }
 });
 
-test('an acknowledged operation stays visible as blocking until evidence is recorded', () => {
+test('an acknowledged operation stays blocking until evidence establishes its records', () => {
   const ss = new MockSpreadsheet('INC-13 acknowledged');
   const rt = createRuntime({ ss });
-  populateSheet(rt.context, ss, 'Tenants', [{
-    tenant_id: 'T-001', name: 'One', property_id: 'PROP-1', active: 'True',
-  }]);
+  populateSheet(rt.context, ss, 'Tenants', [
+    { tenant_id: 'T-001', name: 'One', property_id: 'PROP-1', active: 'True' },
+    { tenant_id: 'T-002', name: 'Two', property_id: 'PROP-1', active: 'True' },
+  ]);
+  const live = rt.context.getRows_('Tenants');
+  const digestOf = id => rt.context.operationRowDigest_(
+    'Tenants', live.find(row => row.tenant_id === id));
   populateSheet(rt.context, ss, 'AuditLog', [
     operationRow('OPERATION_STARTED', 'OP-00010', {
-      action: 'TENANT_SAVE', writes: [{ tab: 'Tenants', key: 'tenant_id', id: 'T-001' }],
+      action: 'TENANT_SAVE',
+      // Every affected record is in a verifiable state: T-001 matches its
+      // after-state, T-002 still matches its before-state (PARTIAL).
+      writes: [
+        { tab: 'Tenants', key: 'tenant_id', id: 'T-001', after_digest: digestOf('T-001') },
+        { tab: 'Tenants', key: 'tenant_id', id: 'T-002', before_digest: digestOf('T-002') },
+      ],
     }),
     operationRow('OPERATION_RECOVERED', 'OP-00010', {
       operation_id: 'OP-00010', outcome: 'ACKNOWLEDGED_PARTIAL',
@@ -807,13 +817,56 @@ test('an acknowledged operation stays visible as blocking until evidence is reco
   assert.equal(report.unresolved_count, 0);
   assert.equal(report.blocking_count, 1);
   assert.equal(report.blocking_operations[0].operation_id, 'OP-00010');
+  assert.equal(report.blocking_operations[0].status, 'PARTIAL');
   assert.equal(report.blocking_operations[0].acknowledged, true);
 
   const resolved = rt.context.reconcileOperationByEvidence_('OP-00010', {
-    confirmed: true, evidence_ref: 'verified workbook check', reason: 'verified',
+    confirmed: true, evidence_ref: 'verified workbook check', reason: 'reviewed partial save',
   });
-  assert.equal(resolved.success, true);
+  assert.equal(resolved.success, true, JSON.stringify(resolved.errors));
+  assert.equal(resolved.classification, 'PARTIAL');
   assert.equal(rt.context.getOperationRecoveryReport_().blocking_count, 0);
+  const reconciledRows = rt.context.getRows_('AuditLog')
+    .filter(r => r.action === 'OPERATION_RECONCILED');
+  assert.equal(reconciledRows.length, 1);
+  assert.ok(reconciledRows[0].after_redacted.includes('"classification":"PARTIAL"'));
+  assert.ok(reconciledRows[0].after_redacted.includes('"state":"PRESENT"'),
+    'the verified per-write state is recorded as evidence');
+});
+
+test('an arbitrary evidence note cannot clear a conflicting or unreadable operation', () => {
+  const ss = new MockSpreadsheet('INC-13 evidence refused');
+  const rt = createRuntime({ ss });
+  populateSheet(rt.context, ss, 'Tenants', [{ tenant_id: 'T-001', name: 'One', property_id: 'P-1', active: 'True' }]);
+  populateSheet(rt.context, ss, 'AuditLog', [
+    operationRow('OPERATION_STARTED', 'OP-00011', {
+      action: 'TENANT_SAVE',
+      // The live row matches neither digest: record consistency cannot be
+      // established, so an owner note must not lift suppression.
+      writes: [{
+        tab: 'Tenants', key: 'tenant_id', id: 'T-001',
+        before_digest: 'cafebabe', after_digest: 'deadbeef',
+      }],
+    }),
+    operationRow('OPERATION_STARTED', 'OP-00012', 'not-json'),
+  ]);
+
+  const conflict = rt.context.reconcileOperationByEvidence_('OP-00011', {
+    confirmed: true, evidence_ref: 'looked at it', reason: 'seems fine',
+  });
+  assert.equal(conflict.success, false);
+  assert.equal(conflict.classification.status, 'CONFLICT');
+  assert.match(conflict.errors.join(' '), /not in a verifiable state/);
+
+  const unreadable = rt.context.reconcileOperationByEvidence_('OP-00012', {
+    confirmed: true, evidence_ref: 'looked at it', reason: 'seems fine',
+  });
+  assert.equal(unreadable.success, false);
+  assert.equal(unreadable.classification.status, 'UNREADABLE');
+  assert.match(unreadable.errors.join(' '), /not in a verifiable state/);
+
+  assert.equal(rt.context.getOperationRecoveryReport_().blocking_count, 2,
+    'both operations remain blocking');
 });
 
 test('reconcileOperationByEvidence requires an evidence reference and confirmation', () => {
@@ -831,12 +884,6 @@ test('reconcileOperationByEvidence requires an evidence reference and confirmati
   assert.equal(rt.context.reconcileOperationByEvidence_('OP-00008', {
     confirmed: false, evidence_ref: 'r', reason: 'checked',
   }).success, false);
-  const ok = rt.context.reconcileOperationByEvidence_('OP-00008', {
-    confirmed: true, evidence_ref: 'verified-workbook-check', reason: 'verified',
-  });
-  assert.equal(ok.success, true);
-  assert.equal(rt.context.getRows_('AuditLog')
-    .filter(r => r.action === 'OPERATION_RECONCILED').length, 1);
 });
 
 // =====================================================================
@@ -869,11 +916,19 @@ test('scheduler health surfaces partial and unknown runs', () => {
   assert.equal(health.state_counts.PARTIAL, 1);
 });
 
+// A scheduled (non-preview) run before the review window establishes the
+// activation boundary without contributing a "completed" row inside it.
+const ACTIVATION_RUN = {
+  run_id: 'RUN-20260901-UPCOMING_RENT', job_name: 'UPCOMING_RENT',
+  scheduled_for: '2026-09-01', started_at: '2026-09-01T09:00:00Z',
+  ended_at: '2026-09-01T09:02:00Z', status: 'COMPLETE',
+};
+
 test('missed runs while delivery is disabled are not a review fault', () => {
   const ss = new MockSpreadsheet('INC-13 missed');
   const rt = createRuntime({ ss, properties: { EMAIL_SEND_MODE: 'DISABLED', SMS_SEND_MODE: 'DISABLED' } });
   populateSheet(rt.context, ss, 'Leases', FIXTURE.Leases);
-  populateSheet(rt.context, ss, 'RunLog', []);
+  populateSheet(rt.context, ss, 'RunLog', [ACTIVATION_RUN]);
   const status = plain(rt.context.getNotificationScheduleStatus('2026-12-06'));
   assert.equal(status.success, true, JSON.stringify(status.errors));
   assert.ok(status.missed.length > 0);
@@ -892,10 +947,63 @@ test('missed runs while delivery is live require owner review', () => {
   const ss = new MockSpreadsheet('INC-13 missed live');
   const rt = createRuntime({ ss, properties: PROD_LIVE_EMAIL });
   populateSheet(rt.context, ss, 'Leases', FIXTURE.Leases);
-  populateSheet(rt.context, ss, 'RunLog', []);
+  populateSheet(rt.context, ss, 'RunLog', [ACTIVATION_RUN]);
   const status = plain(rt.context.getNotificationScheduleStatus('2026-12-06'));
   assert.ok(status.missed.length > 0);
   assert.ok(status.missed.every(e => e.review_required === true));
+});
+
+test('the missed assessment excludes dates before scheduling activation', () => {
+  const ss = new MockSpreadsheet('INC-13 activation');
+  const rt = createRuntime({ ss });
+  populateSheet(rt.context, ss, 'Leases', FIXTURE.Leases);
+
+  // No recorded scheduled execution: nothing is assessed as missed.
+  populateSheet(rt.context, ss, 'RunLog', []);
+  const none = plain(rt.context.getNotificationScheduleStatus('2026-12-06'));
+  assert.equal(none.success, true, JSON.stringify(none.errors));
+  assert.deepEqual(none.missed, []);
+  assert.equal(none.scheduling_activation_date, '');
+  assert.equal(none.missed_assessment_active, false);
+
+  // A preview row is never activation evidence.
+  populateSheet(rt.context, ss, 'RunLog', [{
+    run_id: 'RUN-20261125-UPCOMING_RENT-DRY', job_name: 'UPCOMING_RENT',
+    scheduled_for: '2026-11-25', status: 'DRY_RUN_COMPLETE',
+  }]);
+  const previewOnly = plain(rt.context.getNotificationScheduleStatus('2026-12-06'));
+  assert.deepEqual(previewOnly.missed, []);
+  assert.equal(previewOnly.scheduling_activation_date, '');
+
+  // Activation after a scheduled date excludes that earlier date.
+  populateSheet(rt.context, ss, 'RunLog', [{
+    run_id: 'RUN-20261130-OVERDUE_RENT', job_name: 'OVERDUE_RENT',
+    scheduled_for: '2026-11-30', status: 'COMPLETE',
+  }]);
+  const activated = plain(rt.context.getNotificationScheduleStatus('2026-12-06'));
+  assert.equal(activated.scheduling_activation_date, '2026-11-30');
+  assert.ok(activated.missed.every(e => e.scheduled_for >= '2026-11-30'));
+  assert.equal(activated.missed.some(e => e.scheduled_for === '2026-11-25'), false,
+    'the 2026-11-25 upcoming-rent date predates activation');
+});
+
+test('a preview run does not establish scheduled completion', () => {
+  const ss = new MockSpreadsheet('INC-13 preview completion');
+  const rt = createRuntime({ ss });
+  for (const tab of FIXTURE_TABS) { populateSheet(rt.context, ss, tab, FIXTURE[tab]); }
+  populateSheet(rt.context, ss, 'RunLog', [ACTIVATION_RUN, {
+    run_id: 'RUN-20261125-UPCOMING_RENT-DRY', job_name: 'UPCOMING_RENT',
+    scheduled_for: '2026-11-25', status: 'DRY_RUN_COMPLETE',
+  }]);
+
+  const status = plain(rt.context.getNotificationScheduleStatus('2026-12-06'));
+  assert.ok(status.missed.some(e => e.notice_type === 'UPCOMING_RENT' &&
+    e.scheduled_for === '2026-11-25'), 'the preview does not complete the scheduled run');
+
+  const review = plain(rt.context.getMissedRunReview_('2026-11-25'));
+  assert.equal(review.success, true, JSON.stringify(review.errors));
+  assert.ok(review.missed_types.indexOf('UPCOMING_RENT') !== -1);
+  assert.notEqual(review.reason, 'ALREADY_RECORDED');
 });
 
 test('missed-run review is read-only and never replays', () => {
