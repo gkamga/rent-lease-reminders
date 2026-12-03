@@ -7,11 +7,11 @@
 | Base | `main` @ `7f293c8` (INC-12 acceptance recorded) |
 | Branch | `inc-13-production-hardening` |
 | Implementation commit | `b5102bf` |
-| Final PR HEAD | See the pull request (report/docs commits follow the implementation commit) |
+| Final PR HEAD | See the PR; CI run `47036459048` passed on `6d0a438` before the final report-only commit |
 | Pull request | **#32** — https://github.com/gkamga/rent-lease-reminders/pull/32 → `main` |
 | Local gates | **PASS** — 946 Node + 15 Python = 961 tests, 0 failures; lint, data validation and security scan pass (164 files); protected fixtures unchanged; `npm audit --audit-level=high` 0 vulnerabilities |
 | Oracles | Notifications 300/300; aggregate runs 3/3; financial balances 194/194; protected fixtures 24/24 |
-| Remote CI | Pending on the report/docs commit; see the PR checks |
+| Remote CI | **Run 47036459048 — success** (both `validate` jobs, 40–53 s) on `6d0a438`; the final report-only commit reruns the same workflow |
 
 ---
 
@@ -269,6 +269,6 @@ Steps 1–6 are read-only preparation. Steps 7–10 change the DEV project and r
 | Pull request | **#32** — https://github.com/gkamga/rent-lease-reminders/pull/32 → `main` |
 | Base | `main` @ `7f293c8` |
 | Implementation commit | `b5102bf` |
-| Report/docs commits | `fdaf0d4` and the follow-up report commits on the branch |
-| Remote CI | Pending on the report/docs commit; see the PR checks |
+| Report/docs commits | `fdaf0d4`, `6d0a438` and the final report-only commit |
+| Remote CI | **Run 47036459048 — success** (both `validate` jobs, 40–53 s) on `6d0a438`; the final report-only commit reruns the same workflow |
 | Merge / deployment | **Not performed** (not authorized by INC-13) |
