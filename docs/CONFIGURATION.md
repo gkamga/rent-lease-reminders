@@ -34,6 +34,8 @@ PropertiesService values are strings. Feature-flag matching is exact. Missing fl
 
 Owner placeholders intentionally cannot authorize a request. Substitute the actual owner only in Google project settings. The fixture landlord's `.test` address is not a Google login.
 
+**INC-13 adds no Script Property and no OAuth scope.** Tenant reminder pauses are stored in the workbook `Tenants` tab (`reminders_paused`, `reminders_paused_reason`, `reminders_paused_until`, schema `1.3`), not in Script Properties. The only runtime configuration remains the keys inventoried below. Backup verification uses the existing `BACKUP_FOLDER_ID`; no new secret is introduced.
+
 ## Notification settings (INC-06, read-only)
 
 The notification engine reads the workbook `Settings` tab once per preview and never writes it. A live-delivery or auto-post key must be absent or exactly `false` in **both** Script Properties and Settings; a true or malformed value refuses the run. The fixture's synthetic values are shown below.

@@ -1,6 +1,6 @@
 # INC-12 Report — Dedicated Ledger, Notifications Reporting, Audit Integrity and Late-Fee Explanation
 
-**Status: MERGED TO `main` AS `542dbd9` (PR #30) — DEV MANUAL ACCEPTANCE PENDING; NOT DEPLOYED.** Owner authorization: INC-11 formally accepted 2026-12-01; INC-12 authorized the same day; the focused final acceptance corrections were authorized 2026-12-02; PR #30 was merged with a normal merge commit on 2026-12-02. This report is synthetic/local evidence plus the recorded remote CI result; no DEV or PROD deployment, Script Property change, trigger installation, provider call, email, SMS or automatic fee posting occurred. All local and remote gates pass: **896 Node + 15 Python = 911 tests, 0 failures**, with protected fixtures unchanged. Final PR HEAD `ba9d4f6`; post-merge CI run 46997440369 succeeded. See §20.
+**Status: ACCEPTED (owner acceptance 2026-12-02).** MERGED TO `main` AS `542dbd9` (PR #30; final `main` `7f293c8`). Owner authorization: INC-11 formally accepted 2026-12-01; INC-12 authorized the same day; the focused final acceptance corrections were authorized 2026-12-02; PR #30 was merged with a normal merge commit on 2026-12-02. The owner confirmed all eleven INC-12 acceptance checks passed, including reliance on automated evidence for controlled failures and unavailable provider outcomes, and formally recorded INC-12 as **ACCEPTED**. This report is synthetic/local evidence plus the recorded remote CI result; no DEV or PROD deployment, Script Property change, trigger installation, provider call, email, SMS or automatic fee posting occurred. All local and remote gates pass: **896 Node + 15 Python = 911 tests, 0 failures**, with protected fixtures unchanged. Final PR HEAD `ba9d4f6`; post-merge CI run 46997440369 succeeded. See §20.
 
 ---
 
@@ -420,7 +420,7 @@ No deployment, `clasp` push/deploy/run, trigger installation, Script Property ch
 | Post-merge oracles | Notification 300/300; aggregate runs 3/3; financial balances 194/194 |
 | Post-merge dependency audit | 0 vulnerabilities (`npm audit --audit-level=high`) |
 | Post-merge remote CI | Run 46997440369 — **success** |
-| INC-12 status | **MERGED — DEV MANUAL ACCEPTANCE PENDING** |
-| INC-13 status | **NOT YET AUTHORIZED** |
+| INC-12 status | **ACCEPTED** (owner acceptance 2026-12-02; all eleven acceptance checks passed) |
+| INC-13 status | **AUTHORIZED** (owner authorization 2026-12-02; implementation on `inc-13-production-hardening`) |
 
 The merge did not deploy, install a trigger, change Script Properties, enable delivery or access a production workbook. The DEV deployment and manual acceptance remain for the owner using §17–§18.

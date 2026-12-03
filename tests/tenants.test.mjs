@@ -673,7 +673,7 @@ test('saveTenant_ creates new tenant', () => {
   assert.equal(saved.tenants[0].name, 'New Tenant');
 });
 
-test('saveTenant_ fails closed when the Tenants header lacks the occupancy column', () => {
+test('saveTenant_ migrates a legacy Tenants header additively before saving', () => {
   const ss = new MockSpreadsheet('Test');
   const { context } = createRuntime(ss);
   populateSheet(context, ss, 'Tenants', []);
@@ -682,8 +682,11 @@ test('saveTenant_ fails closed when the Tenants header lacks the occupancy colum
   sheet.setValuesAt(1, 1, [oldCols]);
 
   const result = context.saveTenant_({ name: 'New Tenant', property_id: 'PROP-WR-01', active: 'True' });
-  assert.equal(result.success, false);
-  assert.match((result.errors || []).join(' '), /occupancy/);
+  assert.equal(result.success, true, JSON.stringify(result.errors || []));
+  const header = context.getRowValues_(sheet, 1);
+  assert.ok(header.includes('occupancy'), 'the missing column is added');
+  assert.ok(header.includes('reminders_paused'), 'the INC-13 pause columns are added');
+  assert.equal(context.getRows_('Tenants').length, 1);
 });
 
 test('saveTenant_ updates existing tenant', () => {

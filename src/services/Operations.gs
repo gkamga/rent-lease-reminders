@@ -29,6 +29,7 @@ var OPERATION_STARTED_ = 'OPERATION_STARTED';
 var OPERATION_COMMITTED_ = 'OPERATION_COMMITTED';
 var OPERATION_FAILED_ = 'OPERATION_FAILED';
 var OPERATION_RECOVERED_ = 'OPERATION_RECOVERED';
+var OPERATION_RECONCILED_ = 'OPERATION_RECONCILED';
 var OPERATION_ENTITY_TYPE_ = 'OPERATION';
 var OPERATION_INTENT_MAX_CELL_ = 45000;
 var OPERATION_RECOVERY_MAX_ = 200;
@@ -88,7 +89,10 @@ function operationRowDigest_(tab, row) {
     // never persisted would still match its intended after-state and recovery
     // could append a false TENANT_SMS_AUTHORIZED audit.
     return operationDigest_('T|' + tenantBusinessSignature_(row) + '|' +
-      operationTrim_(row.sms_consent) + '|' + operationTrim_(row.sms_opt_out));
+      operationTrim_(row.sms_consent) + '|' + operationTrim_(row.sms_opt_out) + '|' +
+      operationTrim_(row.reminders_paused) + '|' +
+      operationTrim_(row.reminders_paused_reason) + '|' +
+      operationTrim_(row.reminders_paused_until));
   }
   if (tab === 'Leases') {
     return operationDigest_('L|' + leaseBusinessSignature_(row));
@@ -457,59 +461,264 @@ function operationControlIndex_(auditRows) {
     var row = auditRows[i];
     if (operationTrim_(row.entity_type) !== OPERATION_ENTITY_TYPE_) {continue;}
     var action = operationTrim_(row.action);
-    if ([OPERATION_STARTED_, OPERATION_COMMITTED_, OPERATION_FAILED_, OPERATION_RECOVERED_]
-      .indexOf(action) === -1) {continue;}
+    if ([OPERATION_STARTED_, OPERATION_COMMITTED_, OPERATION_FAILED_,
+      OPERATION_RECOVERED_, OPERATION_RECONCILED_].indexOf(action) === -1) {continue;}
     var id = operationTrim_(row.entity_id);
     if (!id) {continue;}
     if (!index[id]) {
-      index[id] = { id: id, started: null, committed: null, failed: null, recovered: null };
+      index[id] = {
+        id: id, started: null, committed: null, failed: null,
+        recovered: null, reconciled: null,
+      };
     }
     if (action === OPERATION_STARTED_) {index[id].started = row;}
     else if (action === OPERATION_COMMITTED_) {index[id].committed = row;}
     else if (action === OPERATION_FAILED_) {index[id].failed = row;}
     else if (action === OPERATION_RECOVERED_) {index[id].recovered = row;}
+    else if (action === OPERATION_RECONCILED_) {index[id].reconciled = row;}
   }
   return index;
 }
 
 /** True when this operation is still unresolved (no commit or recovery row). */
 function operationIsUnresolved_(control) {
-  return !!(control && control.started && !control.committed && !control.recovered);
+  return !!(control && control.started && !control.committed &&
+    !control.recovered && !control.reconciled);
 }
 
-/** Owner-visible list of unresolved operations with their persisted-state class. */
+/** The recorded outcome of an OPERATION_RECOVERED row, or ''. */
+function operationRecoveredOutcome_(row) {
+  var payload = parseOperationIntent_(row && row.after_redacted) || {};
+  return operationTrim_(payload.outcome);
+}
+
+/**
+ * Recovery outcomes that establish trustworthy evidence: the business state
+ * was verified to match, or the operation provably never changed anything. An
+ * acknowledgement (ACKNOWLEDGED_*) only records owner review; it never proves
+ * the affected records are consistent and must not lift notification
+ * suppression on its own.
+ */
+var OPERATION_TRUSTWORTHY_RECOVERY_OUTCOMES_ = [
+  'AUDIT_COMPLETED', 'AUDIT_ALREADY_PRESENT', 'MARKED_NOT_APPLIED',
+];
+
+function operationIsNotificationBlocking_(control) {
+  if (!control || !control.started) {return false;}
+  if (control.committed || control.reconciled) {return false;}
+  if (control.recovered &&
+      OPERATION_TRUSTWORTHY_RECOVERY_OUTCOMES_.indexOf(
+        operationRecoveredOutcome_(control.recovered)) !== -1) {
+    return false;
+  }
+  return true;
+}
+
+/** Tabs whose unresolved write can make notification eligibility untrustworthy. */
+var OPERATION_NOTIFICATION_TABS_ = [
+  'Tenants', 'Leases', 'Properties', 'OutstandingRent', 'Charges',
+  'Payments', 'Allocations', 'Holds', 'Reconciliation',
+];
+
+function operationTenantIdsForRecord_(tab, id, data) {
+  if (tab === 'Tenants') {return [String(id)];}
+  if (tab === 'Leases') {
+    var leases = (data && data.Leases) || [];
+    for (var l = 0; l < leases.length; l++) {
+      if (operationTrim_(leases[l].lease_id) === operationTrim_(id)) {
+        return [String(leases[l].tenant_id || '')];
+      }
+    }
+    return null;
+  }
+  if (tab === 'Charges') {
+    var charges = (data && data.Charges) || [];
+    for (var c = 0; c < charges.length; c++) {
+      if (operationTrim_(charges[c].charge_id) === operationTrim_(id)) {
+        return [String(charges[c].tenant_id || '')];
+      }
+    }
+    return null;
+  }
+  if (tab === 'Payments') {
+    var payments = (data && data.Payments) || [];
+    for (var p = 0; p < payments.length; p++) {
+      if (operationTrim_(payments[p].payment_id) === operationTrim_(id)) {
+        return [String(payments[p].tenant_id || '')];
+      }
+    }
+    return null;
+  }
+  if (tab === 'Allocations') {
+    var allocations = (data && data.Allocations) || [];
+    for (var a = 0; a < allocations.length; a++) {
+      if (operationTrim_(allocations[a].allocation_id) === operationTrim_(id)) {
+        return operationTenantIdsForRecord_('Payments', allocations[a].payment_id, data);
+      }
+    }
+    return null;
+  }
+  if (tab === 'OutstandingRent') {
+    var rows = (data && data.OutstandingRent) || [];
+    for (var o = 0; o < rows.length; o++) {
+      if (operationTrim_(rows[o].outstanding_id) === operationTrim_(id)) {
+        return [String(rows[o].tenant_id || '')];
+      }
+    }
+    return null;
+  }
+  if (tab === 'Holds') {
+    var holds = (data && data.Holds) || [];
+    for (var h = 0; h < holds.length; h++) {
+      if (operationTrim_(holds[h].hold_id) === operationTrim_(id)) {
+        return [String(holds[h].tenant_id || '')];
+      }
+    }
+    return null;
+  }
+  return [];
+}
+
+/** True when an unresolved intent can change notification eligibility. */
+function operationIntentAffectsNotifications_(intent) {
+  var writes = (intent && intent.writes) || [];
+  if (!intent || writes.length === 0) {return true;}
+  for (var i = 0; i < writes.length; i++) {
+    if (OPERATION_NOTIFICATION_TABS_.indexOf(operationTrim_(writes[i].tab)) !== -1) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function addOperationIntentScope_(control, data, scope) {
+  var intent = parseOperationIntent_(control.started && control.started.after_redacted);
+  var writes = (intent && intent.writes) || [];
+  if (!intent || writes.length === 0) {scope.global = true; return;}
+  for (var i = 0; i < writes.length; i++) {
+    var write = writes[i] || {};
+    var tab = operationTrim_(write.tab);
+    if (write.kind === 'replace') {
+      if (OPERATION_NOTIFICATION_TABS_.indexOf(tab) !== -1) {scope.global = true;}
+      continue;
+    }
+    if (tab === 'Properties') {
+      scope.propertyIds[operationTrim_(write.id)] = true;
+      continue;
+    }
+    if (tab === 'Reconciliation') {
+      // A period-level readiness write can change overdue eligibility for every
+      // tenant in that period; its affected tenant set is not row-scoped.
+      scope.global = true;
+      continue;
+    }
+    if (OPERATION_NOTIFICATION_TABS_.indexOf(tab) === -1) {continue;}
+    var tenantIds = operationTenantIdsForRecord_(tab, write.id, data);
+    if (tenantIds === null) {
+      // The affected record is no longer present, so the affected tenant
+      // cannot be identified reliably. Fail closed for the whole run.
+      scope.global = true;
+      continue;
+    }
+    for (var t = 0; t < tenantIds.length; t++) {
+      if (tenantIds[t]) {scope.tenantIds[tenantIds[t]] = true;}
+    }
+    if (tab === 'Leases') {scope.leaseIds[operationTrim_(write.id)] = true;}
+  }
+}
+
+/**
+ * Pure scope of unresolved operations that can affect notifications. Callers
+ * never write here. `global` means the affected records could not be
+ * established; every candidate is then held.
+ */
+function computeUnresolvedOperationScope_(auditRows, data) {
+  var scope = {
+    blocking: false, global: false,
+    tenantIds: {}, leaseIds: {}, propertyIds: {}, operationIds: [],
+  };
+  var index = operationControlIndex_(auditRows || []);
+  var ids = Object.keys(index).sort();
+  for (var i = 0; i < ids.length; i++) {
+    var control = index[ids[i]];
+    if (!operationIsNotificationBlocking_(control)) {continue;}
+    var relevanceIntent = parseOperationIntent_(control.started && control.started.after_redacted);
+    if (!operationIntentAffectsNotifications_(relevanceIntent)) {continue;}
+    scope.blocking = true;
+    scope.operationIds.push(ids[i]);
+    addOperationIntentScope_(control, data || {}, scope);
+  }
+  return scope;
+}
+
+function operationReportSort_(left, right) {
+  var lm = Date.parse(left.at || '') || 0;
+  var rm = Date.parse(right.at || '') || 0;
+  if (lm !== rm) {return rm - lm;}
+  return left.operation_id < right.operation_id ? -1 : 1;
+}
+
+/**
+ * Owner-visible list of unresolved operations and of operations that still
+ * suppress notifications. An acknowledged operation is no longer "unresolved"
+ * for the recovery queue, but it remains notification-blocking until evidence
+ * is recorded, so it is returned separately instead of disappearing.
+ */
 function getOperationRecoveryReport_() {
   requireOwner_();
   var auditRows = operationSafeRows_('AuditLog');
   var index = operationControlIndex_(auditRows);
-  var unresolvedStarteds = [];
   var ids = Object.keys(index).sort();
+  var unresolvedStarteds = [];
+  var blockingStarteds = [];
   for (var u = 0; u < ids.length; u++) {
-    if (operationIsUnresolved_(index[ids[u]])) {
-      unresolvedStarteds.push(index[ids[u]].started);
+    var controlForRead = index[ids[u]];
+    if (operationIsUnresolved_(controlForRead)) {
+      unresolvedStarteds.push(controlForRead.started);
+    }
+    if (operationIsNotificationBlocking_(controlForRead) &&
+        operationIntentAffectsNotifications_(parseOperationIntent_(
+          controlForRead.started && controlForRead.started.after_redacted))) {
+      blockingStarteds.push(controlForRead.started);
     }
   }
-  var data = unresolvedStarteds.length
-    ? operationRecoveryData_(operationTabsForStartedRows_(unresolvedStarteds))
+  var readStarteds = unresolvedStarteds.concat(blockingStarteds);
+  var data = readStarteds.length
+    ? operationRecoveryData_(operationTabsForStartedRows_(readStarteds))
     : {};
   var all = [];
+  var blocking = [];
+  var blockingIds = [];
   for (var i = 0; i < ids.length; i++) {
-    if (!operationIsUnresolved_(index[ids[i]])) {continue;}
-    all.push(classifyTrackedOperation_(index[ids[i]].started, data, index[ids[i]].failed));
+    var control = index[ids[i]];
+    var unresolved = operationIsUnresolved_(control);
+    var notificationBlocking = operationIsNotificationBlocking_(control) &&
+      operationIntentAffectsNotifications_(parseOperationIntent_(
+        control.started && control.started.after_redacted));
+    if (!unresolved && !notificationBlocking) {continue;}
+    var classified = classifyTrackedOperation_(control.started, data, control.failed);
+    classified.notification_blocking = notificationBlocking;
+    classified.acknowledged = !unresolved && !!control.recovered && !control.committed &&
+      !control.reconciled;
+    if (unresolved) {all.push(classified);}
+    if (notificationBlocking) {blocking.push(classified); blockingIds.push(ids[i]);}
   }
-  all.sort(function (a, b) {
-    var am = Date.parse(a.at || '') || 0;
-    var bm = Date.parse(b.at || '') || 0;
-    if (am !== bm) {return bm - am;}
-    return a.operation_id < b.operation_id ? -1 : 1;
-  });
+  all.sort(operationReportSort_);
+  blocking.sort(operationReportSort_);
   var operations = all.length > OPERATION_RECOVERY_MAX_
     ? all.slice(0, OPERATION_RECOVERY_MAX_) : all;
+  var blockingOperations = blocking.length > OPERATION_RECOVERY_MAX_
+    ? blocking.slice(0, OPERATION_RECOVERY_MAX_) : blocking;
   return {
     success: true,
     operations: operations,
     unresolved_count: all.length,
+    blocking_operations: blockingOperations,
+    blocking_count: blocking.length,
+    notification_blocking_count: blocking.length,
+    notification_blocking_ids: blockingIds,
     truncated: all.length > operations.length,
+    blocking_truncated: blocking.length > blockingOperations.length,
     errors: [],
   };
 }
@@ -571,7 +780,7 @@ function reconcileOperation_(operationId, options) {
     if (!control || !control.started) {
       return { success: false, operation_id: id, errors: ['Operation ' + id + ' was not found.'] };
     }
-    if (control.committed || control.recovered) {
+    if (control.committed || control.recovered || control.reconciled) {
       return { success: true, operation_id: id, already_resolved: true, errors: [] };
     }
 
@@ -663,6 +872,87 @@ function reconcileOperation_(operationId, options) {
       success: false, operation_id: id, outcome: classification.status,
       classification: classification,
       errors: [classification.message + ' Acknowledge with a reason after manual review if it cannot be repaired.'],
+    };
+  });
+}
+
+/**
+ * Owner-authorized reconciliation with explicit evidence. An acknowledgement
+ * records review only; this action records the separate, verifiable evidence
+ * (an evidence reference and reason) that is required before notifications
+ * affected by the operation become eligible again. It never changes business
+ * data and never fabricates a business audit.
+ *
+ * @param {string} operationId
+ * @param {Object} options - { evidence_ref, reason, confirmed }
+ */
+function reconcileOperationByEvidence_(operationId, options) {
+  requireOwner_();
+  options = options || {};
+  var id = operationTrim_(operationId);
+  if (!OPERATION_ID_PATTERN_.test(id)) {
+    return { success: false, errors: ['operation_id must be OP-#####.'], operation_id: id };
+  }
+  var evidenceRef = operationTrim_(options.evidence_ref);
+  var reason = operationTrim_(options.reason);
+  if (options.confirmed !== true) {
+    return {
+      success: false, operation_id: id,
+      errors: ['Explicit confirmation is required to record reconciliation evidence.'],
+    };
+  }
+  if (!evidenceRef || !reason) {
+    return {
+      success: false, operation_id: id,
+      errors: ['An evidence reference and a reason are required to reconcile an operation.'],
+    };
+  }
+  return withLock_(function () {
+    var index = operationControlIndex_(operationSafeRows_('AuditLog'));
+    var control = index[id];
+    if (!control || !control.started) {
+      return { success: false, operation_id: id, errors: ['Operation ' + id + ' was not found.'] };
+    }
+    if (control.committed || control.reconciled) {
+      return { success: true, operation_id: id, already_resolved: true, errors: [] };
+    }
+    var classified = classifyTrackedOperation_(
+      control.started,
+      operationRecoveryData_(operationIntentTabs_(parseOperationIntent_(
+        control.started.after_redacted
+      ))),
+      control.failed
+    );
+    // A landed business change whose audit is merely missing must not be
+    // "reconciled with evidence" without first completing that business audit:
+    // doing so would clear suppression and permanently lose the Ledger event.
+    // The safe completion path is reconcileOperation_.
+    if (classified.status === 'COMPLETE_AUDIT_PENDING') {
+      return {
+        success: false, operation_id: id, outcome: classified.status,
+        classification: classified,
+        errors: ['The business change is present but its audit is missing. ' +
+          'Complete it with the safe reconcile action before recording evidence.'],
+      };
+    }
+    var actor = currentActor_();
+    var now = new Date().toISOString();
+    appendAuditEntriesUnderLock_([buildAuditEntry_(
+      OPERATION_RECONCILED_, OPERATION_ENTITY_TYPE_, id, null,
+      JSON.stringify({
+        operation_id: id,
+        classification: classified.status,
+        evidence_ref: operationRedactError_(evidenceRef).slice(0, 200),
+        reason: operationRedactError_(reason).slice(0, 500),
+        reconciled_by: actor,
+        at: now,
+      }),
+      'Operation reconciled with owner-supplied evidence: ' + classified.status,
+      actor
+    )]);
+    return {
+      success: true, operation_id: id, outcome: 'RECONCILED_WITH_EVIDENCE',
+      classification: classified.status, errors: [],
     };
   });
 }

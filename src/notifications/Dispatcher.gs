@@ -8,6 +8,88 @@
  */
 
 var NOTIFICATION_EVIDENCE_MAX_CELL_ = 45000;
+var MISSED_RUN_REVIEW_DAYS_ = 31;
+
+/**
+ * INC-13: one operational vocabulary for every recorded run status. A run is
+ * never reported as delivered; the distinction is about the run's own
+ * completeness and whether it was expected to run at all.
+ */
+function classifyNotificationRunState_(status) {
+  var value = String(status === undefined || status === null ? '' : status).toUpperCase();
+  if (!value) {return 'UNKNOWN';}
+  if (value === 'MODE_NOT_LIVE' || value === 'SMS_MODE_NOT_LIVE' ||
+      value === 'DISABLED' || value === 'INTENTIONALLY_DISABLED') {
+    return 'DISABLED';
+  }
+  if (value.indexOf('PARTIAL') !== -1) {return 'PARTIAL';}
+  if (value === 'COMPLETE' || value === 'DRY_RUN_COMPLETE' ||
+      value === 'TEST_SEND_COMPLETE' || value === 'DRY_RUN_NO_WORKFLOW') {
+    return 'COMPLETED';
+  }
+  if (value === 'RUNNING') {return 'RUNNING';}
+  if (value === 'INTERRUPTED') {return 'UNKNOWN';}
+  if (value === 'UNKNOWN_REVIEW' || value.indexOf('UNKNOWN') !== -1) {return 'UNKNOWN';}
+  if (value.indexOf('FAILED') !== -1 || value.indexOf('BLOCKED') !== -1 ||
+      value.indexOf('EXHAUSTED') !== -1 || value.indexOf('REFUSED') !== -1 ||
+      value.indexOf('ABORTED') !== -1) {
+    return 'FAILED';
+  }
+  return 'UNKNOWN';
+}
+
+/** Aggregate operational health from recorded run rows. Read-only. */
+function buildSchedulerRunHealth_(runRows) {
+  var counts = {
+    COMPLETED: 0, FAILED: 0, PARTIAL: 0, UNKNOWN: 0, RUNNING: 0, DISABLED: 0,
+  };
+  var latest = null;
+  for (var i = 0; i < (runRows || []).length; i++) {
+    var run = runRows[i];
+    var state = classifyNotificationRunState_(run.status);
+    if (counts[state] === undefined) {counts[state] = 0;}
+    counts[state]++;
+    var candidate = {
+      run_id: String(run.run_id || ''),
+      job_name: String(run.job_name || ''),
+      scheduled_for: normalizeDateOnlyValue_(run.scheduled_for),
+      started_at: normalizeTimestampValue_(run.started_at),
+      state: state,
+      status: String(run.status || ''),
+    };
+    if (!latest) {latest = candidate; continue;}
+    var byDate = compareDateOnly_(candidate.scheduled_for, latest.scheduled_for);
+    if (byDate > 0 || (byDate === 0 && candidate.started_at > latest.started_at) ||
+        (byDate === 0 && candidate.started_at === latest.started_at &&
+          candidate.run_id > latest.run_id)) {
+      latest = candidate;
+    }
+  }
+  // Historical partial/failed runs are retained in the counts, but current
+  // health is judged from the latest run so an old incident cannot mark the
+  // scheduler unhealthy forever after a later successful run.
+  var attention = !!latest &&
+    ['RUNNING', 'PARTIAL', 'UNKNOWN', 'FAILED'].indexOf(latest.state) !== -1;
+  return {
+    latest: latest,
+    state_counts: counts,
+    attention_required: attention,
+    healthy: !!latest && (latest.state === 'COMPLETED' || latest.state === 'DISABLED') &&
+      !attention,
+  };
+}
+
+/** Current email/SMS delivery modes for run expectations, without throwing. */
+function notificationChannelModes_() {
+  var emailMode = 'DISABLED';
+  var smsMode = 'DISABLED';
+  // A malformed/unreadable mode is not evidence that delivery is intentionally
+  // disabled. Report it so missed-run review fails closed instead of dismissing
+  // a real outage as "intentionally disabled".
+  try {emailMode = resolveEmailMode_(readEmailScriptProperties_());} catch (_e) {emailMode = 'INVALID';}
+  try {smsMode = resolveSmsMode_(readSmsScriptProperties_());} catch (_e2) {smsMode = 'INVALID';}
+  return { email: emailMode, sms: smsMode };
+}
 
 /** Remove contact-shaped text from free-text evidence (for example force reasons). */
 function redactContactText_(text) {
@@ -267,6 +349,10 @@ function recordDryRunEvidence_(preview, options, runRows) {
     return { recorded: { NONE: failedId }, already_recorded: {} };
   }
 
+  // Record effective automatic pause resumption once per pause window. This is
+  // a write path; previews and reads never mutate a tenant.
+  recordExpiredPauseResumptionsUnderLock_(preview.run_date);
+
   var types = preview.due_types.length > 0 ? preview.due_types : ['NONE'];
   for (var t = 0; t < types.length; t++) {
     var type = types[t];
@@ -440,14 +526,28 @@ function getNotificationScheduleStatus(runDate) {
   }
 
   var missed = [];
-  for (var back = 1; back <= 31; back++) {
+  var modes = notificationChannelModes_();
+  var invalidModes = modes.email === 'INVALID' || modes.sms === 'INVALID';
+  var deliveryExpectation = (modes.email === 'LIVE' || modes.sms === 'LIVE')
+    ? 'LIVE' : (invalidModes ? 'UNKNOWN' : 'DISABLED');
+  for (var back = 1; back <= MISSED_RUN_REVIEW_DAYS_; back++) {
     var day = addDaysToDateOnly_(resolved.date, -back);
     if (!day) {continue;}
     var dayTypes = determineDueNoticeTypes_(day, leases);
     for (var d = 0; d < dayTypes.length; d++) {
       var missedType = dayTypes[d];
       if (findRunRowByJobDate_(runRows, missedType, day)) {continue;}
-      missed.push({ notice_type: missedType, scheduled_for: day, status: 'MISSED' });
+      missed.push({
+        notice_type: missedType,
+        scheduled_for: day,
+        status: 'MISSED',
+        // A missed run while both channels are intentionally disabled is
+        // expected, not an operational fault. Nothing is ever replayed
+        // automatically; the owner reviews it through the Reminders page.
+        intentionally_disabled: deliveryExpectation === 'DISABLED',
+        review_required: deliveryExpectation !== 'DISABLED',
+        config_error: invalidModes,
+      });
     }
   }
 
@@ -466,11 +566,167 @@ function getNotificationScheduleStatus(runDate) {
     latest_run: latestRunOutcome_(runRows),
     workflows: workflows,
     missed: missed,
+    missed_review_days: MISSED_RUN_REVIEW_DAYS_,
+    delivery_expectation: deliveryExpectation,
+    channel_modes: modes,
+    run_health: buildSchedulerRunHealth_(runRows),
     scheduler_configured: scheduler.installed,
+    scheduler_compatible: scheduler.compatible,
+    scheduler_conflict: scheduler.conflict,
     scheduler_handler: scheduler.handler,
     scheduler_note: scheduler.installed
       ? 'Daily dual-channel scheduler is installed.'
       : 'Scheduler not installed; dry run only.',
+    errors: [],
+  };
+}
+
+/**
+ * Owner-only, read-only review of a missed scheduled run. It recomputes the
+ * current eligibility for that date from current financial data, pauses,
+ * consent, lease eligibility and prior submission evidence. It never replays,
+ * retries or writes: recovery is an explicit owner action through the ordinary
+ * preview/dispatch path.
+ */
+function getMissedRunReview_(runDate, _options) {
+  requireOwner_();
+  var data = readLedgerSnapshot_();
+  var sources = notificationTimezoneSources_(data);
+  var resolved = resolveNotificationRunDate_(runDate, sources.timeZone);
+  if (!resolved.ok) {
+    return { success: false, run_date: null, errors: [resolved.error], auto_replay: false };
+  }
+
+  var today = localDateString_(new Date(), sources.timeZone);
+  var earliest = isValidDateOnly_(today)
+    ? addDaysToDateOnly_(today, -MISSED_RUN_REVIEW_DAYS_) : null;
+  if (isValidDateOnly_(today) &&
+      (compareDateOnly_(resolved.date, today) > 0 ||
+        (earliest && compareDateOnly_(resolved.date, earliest) < 0))) {
+    return {
+      success: false, run_date: resolved.date, auto_replay: false,
+      review_required: false, reason: 'OUTSIDE_REVIEW_WINDOW',
+      errors: ['The requested date is outside the ' + MISSED_RUN_REVIEW_DAYS_ +
+        '-day missed-run review window.'],
+    };
+  }
+
+  var dueTypes = determineDueNoticeTypes_(resolved.date, data.Leases || []);
+  if (dueTypes.length === 0) {
+    return {
+      success: true, run_date: resolved.date, due_types: [],
+      auto_replay: false, review_required: false, reason: 'NOT_DUE',
+      message: 'No notification workflow was scheduled for this date.',
+      workflows: {}, errors: [],
+    };
+  }
+
+  // Only an actually unrecorded scheduled workflow is a missed run.
+  var runRows = safeGetRows_('RunLog');
+  var missedTypes = dueTypes.filter(function (type) {
+    return !findRunRowByJobDate_(runRows, type, resolved.date);
+  });
+  if (missedTypes.length === 0) {
+    return {
+      success: true, run_date: resolved.date, due_types: dueTypes,
+      missed_types: [], auto_replay: false, review_required: false,
+      reason: 'ALREADY_RECORDED',
+      message: 'Run evidence already exists for this date; this is not a missed run.',
+      workflows: {}, errors: [],
+    };
+  }
+
+  var modes = notificationChannelModes_();
+  var invalidModes = modes.email === 'INVALID' || modes.sms === 'INVALID';
+  var deliveryExpectation = (modes.email === 'LIVE' || modes.sms === 'LIVE')
+    ? 'LIVE' : (invalidModes ? 'UNKNOWN' : 'DISABLED');
+  var reviewRequired = deliveryExpectation !== 'DISABLED';
+
+  var preview = buildNotificationPreview_(data, resolved.date, {
+    timeZone: sources.timeZone,
+    types: dueTypes,
+    scriptProperties: sources.properties,
+    nowIso: ledgerNowIso_(),
+  });
+  if (!preview.success) {
+    return {
+      success: false, run_date: resolved.date, due_types: dueTypes,
+      auto_replay: false, review_required: true,
+      errors: preview.errors || [preview.error_code || 'PREVIEW_FAILED'],
+    };
+  }
+
+  var workflows = {};
+  var previousSubmissionEvidence = 0;
+  for (var t = 0; t < dueTypes.length; t++) {
+    var type = dueTypes[t];
+    var workflow = preview.workflows[type] || {};
+    var compact = [];
+    var decisions = workflow.decisions || [];
+    for (var d = 0; d < decisions.length; d++) {
+      var decision = decisions[d];
+      // Count prior submission evidence independently of the current decision:
+      // a tenant suppressed by a pause/operation must not hide that a prior
+      // attempt already exists for the same event key.
+      var priorEvidence = classifyEventKeySendLog_(data.SendLog || [], decision.event_key);
+      if (priorEvidence.found) {previousSubmissionEvidence++;}
+      compact.push({
+        event_key: decision.event_key,
+        tenant_id: decision.tenant_id,
+        tenant_name: decision.tenant_name,
+        channel: decision.channel,
+        decision: decision.decision,
+        reason_code: decision.reason_code,
+        amount_snapshot_cents: decision.amount_snapshot_cents,
+        duplicate_status: decision.duplicate_status,
+      });
+    }
+    workflows[type] = {
+      counts: workflow.counts || emptyWorkflowCounts_(),
+      reason_counts: workflow.reason_counts || {},
+      decisions: compact,
+    };
+  }
+
+  return {
+    success: true,
+    run_date: resolved.date,
+    due_types: dueTypes,
+    missed_types: missedTypes,
+    auto_replay: false,
+    review_required: reviewRequired,
+    intentionally_disabled: deliveryExpectation === 'DISABLED',
+    config_error: invalidModes,
+    channel_modes: modes,
+    previous_submission_evidence: previousSubmissionEvidence,
+    property_time_zone: preview.property_time_zone,
+    workflows: workflows,
+    message: reviewRequired
+      ? 'Review only. Nothing is sent or replayed automatically; use the ordinary ' +
+        'preview and dispatch path after confirming current eligibility.'
+      : 'Delivery is intentionally disabled, so this missed date is not an outage. ' +
+        'Nothing is sent or replayed automatically.',
+    errors: [],
+  };
+}
+
+/** Owner-only operational health: scheduler installation and run outcomes. */
+function getSchedulerHealth_() {
+  requireOwner_();
+  var scheduler = typeof schedulerInstallationState_ === 'function'
+    ? schedulerInstallationState_() : { available: false, installed: false };
+  var runRows = safeGetRows_('RunLog');
+  var health = buildSchedulerRunHealth_(runRows);
+  var modes = notificationChannelModes_();
+  return {
+    success: true,
+    scheduler_available: !!scheduler.available,
+    scheduler_installed: !!scheduler.installed,
+    scheduler_compatible: !!scheduler.compatible,
+    scheduler_conflict: !!scheduler.conflict,
+    scheduler_handler: scheduler.handler || 'dispatchScheduledChannels_',
+    channel_modes: modes,
+    run_health: health,
     errors: [],
   };
 }

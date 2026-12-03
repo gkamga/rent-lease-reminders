@@ -53,6 +53,7 @@ function listTenants_(filters) {
   // Apply filters and decorate
   var results = [];
   var currentPeriod = currentRentPeriod_();
+  var pauseRunDate = localDateString_(new Date(), getConfiguredTimeZone_());
   var search = (filters.search || '').toLowerCase().trim();
   var activeStatus = resolveActiveStatus_(filters);
   var propertyId = filters.propertyId || '';
@@ -116,6 +117,11 @@ function listTenants_(filters) {
         sms_opt_out: t.sms_opt_out === 'True' || t.sms_opt_out === true,
         preferred_channel: t.preferred_channel || '',
         occupancy: normalizeOccupancy_(t.occupancy) || 'OCCUPIED',
+        reminders_paused: tenantReminderPauseRequested_(t),
+        reminders_paused_reason: normalizeTenantPauseReason_(t.reminders_paused_reason),
+        reminders_paused_until: tenantReminderPauseState_(t, pauseRunDate).until,
+        reminders_pause_effective: tenantReminderPauseState_(t, pauseRunDate).paused,
+        reminders_pause_auto_resumed: tenantReminderPauseState_(t, pauseRunDate).automatic_expiry,
         updated_at: normalizeTimestampValue_(t.updated_at),
         updated_at_display: formatAuditTimestamp_(t.updated_at),
         leaseCount: tenantLeases.length,
@@ -615,9 +621,9 @@ function migratePropertiesTabUnderLock_() {
     }
   }
 
-  // Rebuild the header in canonical order, then rewrite rows in the same order.
-  sheet.getRange(1, 1, 1, expected.length).setValues([expected]);
-  setRows_('Properties', existingRows);
+  // Rebuild the header and rows in one atomic write so a failure cannot leave
+  // a new header over the old row order.
+  rebuildTabFromRowsUnderLock_('Properties', expected, existingRows);
 
   return { migrated: true, addedColumns: missing };
 }
@@ -625,6 +631,36 @@ function migratePropertiesTabUnderLock_() {
 /** Lock-protected wrapper for a standalone Properties schema migration. */
 function migratePropertiesTab_() {
   return withLock_(function () { return migratePropertiesTabUnderLock_(); });
+}
+
+/**
+ * Replace one tab's header and rows in a single Range.setValues call.
+ *
+ * Schema migration and restore must not write a new header and then the rows in
+ * two separate operations: a failure between them would leave the new header
+ * over the old row order, and a retry would see a canonical header and never
+ * repair the misalignment. Google Sheets applies one setValues atomically. The
+ * caller must already hold the script lock.
+ */
+function rebuildTabFromRowsUnderLock_(tabName, columns, rows) {
+  var sheet = getSheetByName_(tabName);
+  if (!sheet) {
+    ensureTabExists_(tabName, columns);
+    sheet = getSheetByName_(tabName);
+  }
+  var data = [columns.slice()];
+  for (var r = 0; r < (rows || []).length; r++) {
+    var normalized = normalizeRowForWrite_(tabName, rows[r]);
+    var line = [];
+    for (var c = 0; c < columns.length; c++) {
+      line.push(normalized[columns[c]] !== undefined ? normalized[columns[c]] : '');
+    }
+    data.push(line);
+  }
+  applyDateOnlyColumnFormats_(tabName, sheet, 2, rows ? rows.length : 0);
+  applyTextColumnFormats_(tabName, sheet, 2, rows ? rows.length : 0);
+  sheet.getRange(1, 1, data.length, columns.length).setValues(data);
+  return sheet;
 }
 
 /**
@@ -680,8 +716,7 @@ function migrateLeasesTabUnderLock_() {
     }
   }
 
-  sheet.getRange(1, 1, 1, expected.length).setValues([expected]);
-  setRows_('Leases', existingRows);
+  rebuildTabFromRowsUnderLock_('Leases', expected, existingRows);
 
   return { migrated: true, addedColumns: missing };
 }
@@ -694,6 +729,316 @@ function migrateLeasesTab_() {
 /** Default value for a newly-added lease column when backfilling legacy rows. */
 function leaseColumnDefault_(column) {
   return column === 'late_fee_cents' ? '0' : '';
+}
+
+/**
+ * Add the INC-13 tenant reminder-pause columns to an existing Tenants tab.
+ * Idempotent and additive: existing columns keep their values, legacy rows are
+ * backfilled as not paused, and no history is removed. A failed migration
+ * throws before any write, so a partially added header cannot be read as a
+ * different schema. The caller must already hold the script lock.
+ */
+function migrateTenantsTabUnderLock_() {
+  var expected = getAllTabColumns_('Tenants');
+  var sheet = getSheetByName_('Tenants');
+  if (!sheet) {
+    ensureTabExists_('Tenants', expected);
+    return { migrated: true, addedColumns: expected.slice() };
+  }
+
+  var current = getRowValues_(sheet, 1).filter(function (cell) {
+    return String(cell).trim() !== '';
+  });
+
+  var unknown = [];
+  for (var i = 0; i < current.length; i++) {
+    if (expected.indexOf(current[i]) === -1) {unknown.push(current[i]);}
+  }
+  if (unknown.length > 0) {
+    throw new Error('Tenants tab has unexpected column(s): ' + unknown.join(', ') +
+      '. Add them to the schema or remove them before editing tenants.');
+  }
+
+  var missing = [];
+  for (var m = 0; m < expected.length; m++) {
+    if (current.indexOf(expected[m]) === -1) {missing.push(expected[m]);}
+  }
+
+  var canonical = current.length === expected.length;
+  for (var c = 0; canonical && c < expected.length; c++) {
+    if (current[c] !== expected[c]) {canonical = false;}
+  }
+  if (canonical) {return { migrated: false, addedColumns: [] };}
+
+  var existingRows = getRows_('Tenants');
+  for (var r = 0; r < existingRows.length; r++) {
+    for (var m2 = 0; m2 < missing.length; m2++) {
+      var col = missing[m2];
+      if (existingRows[r][col] === undefined) {
+        existingRows[r][col] = tenantColumnDefault_(col);
+      }
+    }
+  }
+
+  rebuildTabFromRowsUnderLock_('Tenants', expected, existingRows);
+
+  return { migrated: true, addedColumns: missing };
+}
+
+/** Lock-protected wrapper for a standalone Tenants schema migration. */
+function migrateTenantsTab_() {
+  return withLock_(function () { return migrateTenantsTabUnderLock_(); });
+}
+
+/** Default value for a newly-added tenant column when backfilling legacy rows. */
+function tenantColumnDefault_(column) {
+  if (column === 'reminders_paused') {return 'False';}
+  return '';
+}
+
+// =====================================================================
+// INC-13: tenant reminder pauses (D5)
+// =====================================================================
+
+var TENANT_PAUSE_REASON_MAX_ = 500;
+
+/** True when the stored pause flag requests a pause. */
+function tenantReminderPauseRequested_(tenant) {
+  var value = tenant ? tenant.reminders_paused : null;
+  return value === true || value === 'True' || value === 'true';
+}
+
+function normalizeTenantPauseReason_(value) {
+  return String(value === undefined || value === null ? '' : value)
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, TENANT_PAUSE_REASON_MAX_);
+}
+
+/**
+ * Resolve the effective pause for a run date. Pure and side-effect free, so
+ * previews and reads never mutate a tenant.
+ *
+ * A stored pause is effective while runDate is before `reminders_paused_until`.
+ * On or after that date the pause has automatically expired; eligibility then
+ * resumes on the next normally scheduled date (there is no catch-up). An empty
+ * resume date is an indefinite pause. A malformed stored resume date is treated
+ * as an indefinite pause (fail closed) and reported as `invalid_until`.
+ */
+function tenantReminderPauseState_(tenant, runDate) {
+  var requested = tenantReminderPauseRequested_(tenant);
+  var rawUntil = tenant && tenant.reminders_paused_until !== undefined &&
+    tenant.reminders_paused_until !== null
+    ? String(tenant.reminders_paused_until).trim() : '';
+  var until = rawUntil ? normalizeDateOnlyValue_(rawUntil) : '';
+  var validUntil = until !== '' && isValidDateOnly_(until);
+  var invalidUntil = rawUntil !== '' && !validUntil;
+  var paused = requested;
+  if (requested && validUntil && isValidDateOnly_(runDate)) {
+    paused = compareDateOnly_(runDate, until) < 0;
+  }
+  return {
+    requested: requested,
+    paused: paused,
+    automatic_expiry: requested && validUntil && !paused,
+    until: validUntil ? until : '',
+    invalid_until: invalidUntil,
+    reason: normalizeTenantPauseReason_(tenant && tenant.reminders_paused_reason),
+  };
+}
+
+/** Redacted pause snapshot for AuditLog evidence. */
+function tenantPauseAuditSnapshot_(tenant) {
+  var reason = normalizeTenantPauseReason_(tenant && tenant.reminders_paused_reason);
+  // The pause reason is free text. Redact contact-shaped values before they
+  // reach the audit journal; the stored tenant row keeps the operator's text.
+  if (typeof redactContactText_ === 'function') {reason = redactContactText_(reason);}
+  return {
+    tenant_id: String(tenant && tenant.tenant_id || ''),
+    reminders_paused: tenantReminderPauseRequested_(tenant) ? 'True' : 'False',
+    reminders_paused_reason: reason,
+    reminders_paused_until: tenant && tenant.reminders_paused_until
+      ? normalizeDateOnlyValue_(tenant.reminders_paused_until) : '',
+  };
+}
+
+/**
+ * Persist a pause/resume for one tenant under the script lock. Business write
+ * and audit are recorded through the existing tracked-operation journal, so a
+ * failure cannot report success. An idempotent re-save writes nothing and
+ * records no audit row.
+ */
+function saveTenantReminderPauseUnderLock_(tenant, paused, reason, until, action, auditReason, actor) {
+  var tenants = getRows_('Tenants') || [];
+  var indexes = tenantRowIndexes_(tenants, tenant.tenant_id);
+  if (indexes.length > 1) {throw new Error(duplicateTenantError_(tenant.tenant_id));}
+  if (indexes.length === 0) {throw new Error('Tenant ' + tenant.tenant_id + ' not found.');}
+  var existing = tenants[indexes[0]];
+
+  var nextPaused = paused ? 'True' : 'False';
+  var nextReason = paused ? normalizeTenantPauseReason_(reason) : '';
+  var nextUntil = paused ? (until ? normalizeDateOnlyValue_(until) : '') : '';
+  var unchanged = tenantReminderPauseRequested_(existing) === paused &&
+    normalizeTenantPauseReason_(existing.reminders_paused_reason) === nextReason &&
+    normalizeDateOnlyValue_(existing.reminders_paused_until) === nextUntil;
+  if (unchanged) {
+    return {
+      success: true, tenant_id: existing.tenant_id, unchanged: true,
+      pause: tenantReminderPauseState_(existing, ''),
+    };
+  }
+
+  var after = {};
+  for (var key in existing) {
+    if (Object.prototype.hasOwnProperty.call(existing, key)) {after[key] = existing[key];}
+  }
+  after.reminders_paused = nextPaused;
+  after.reminders_paused_reason = nextReason;
+  after.reminders_paused_until = nextUntil;
+  after.updated_at = new Date().toISOString();
+
+  var operation = beginTrackedOperationUnderLock_(action, 'TENANT', existing.tenant_id, {
+    summary: auditReason,
+    writes: [{
+      tab: 'Tenants', key: 'tenant_id', id: existing.tenant_id, kind: 'update',
+      before_digest: operationRowDigest_('Tenants', existing),
+      after_digest: operationRowDigest_('Tenants', after),
+    }],
+    audit: [{
+      action: action, entity_type: 'TENANT', entity_id: existing.tenant_id,
+      reason: auditReason,
+      before: JSON.stringify(tenantPauseAuditSnapshot_(existing)),
+      after: JSON.stringify(tenantPauseAuditSnapshot_(after)),
+    }],
+  }, actor);
+  applyRowWritesUnderLock_('Tenants', [{
+    kind: 'update', key: existing.tenant_id, row: after,
+  }]);
+  commitTrackedOperationUnderLock_(operation.operation_id, [buildAuditEntry_(
+    action, 'TENANT', existing.tenant_id,
+    JSON.stringify(tenantPauseAuditSnapshot_(existing)),
+    JSON.stringify(tenantPauseAuditSnapshot_(after)),
+    auditReason, operation.actor
+  )], operation.actor);
+
+  return {
+    success: true, tenant_id: existing.tenant_id, unchanged: false,
+    pause: tenantReminderPauseState_(after, ''),
+  };
+}
+
+/**
+ * Pause all reminders for one tenant. The reason is required; the resume date
+ * is optional (indefinite when omitted). Pause applies to email and SMS and
+ * never changes consent, opt-out or an independent financial hold.
+ *
+ * @param {Object} request - { tenant_id, reason, until? }
+ */
+function pauseTenantReminders_(request) {
+  requireOwner_();
+  request = request || {};
+  var tenantId = String(request.tenant_id || '').trim();
+  if (!isValidId_('tenant_id', tenantId)) {
+    return { success: false, errors: ['tenant_id must be in T-### format.'] };
+  }
+  var reason = normalizeTenantPauseReason_(request.reason);
+  if (!reason) {
+    return { success: false, errors: ['A pause reason is required.'] };
+  }
+  var rawUntil = request.until !== undefined && request.until !== null
+    ? String(request.until).trim() : '';
+  var until = rawUntil ? normalizeDateOnlyValue_(rawUntil) : '';
+  if (rawUntil && !isValidDateOnly_(until)) {
+    return { success: false, errors: ['Resume date must be a valid YYYY-MM-DD date.'] };
+  }
+  if (until) {
+    var today = localDateString_(new Date(), getConfiguredTimeZone_());
+    if (isValidDateOnly_(today) && compareDateOnly_(until, today) < 0) {
+      return { success: false, errors: ['Resume date must be today or later.'] };
+    }
+  }
+
+  return withLock_(function () {
+    migrateTenantsTabUnderLock_();
+    var tenants = getRows_('Tenants') || [];
+    var target = null;
+    for (var i = 0; i < tenants.length; i++) {
+      if (String(tenants[i].tenant_id || '') === tenantId) {target = tenants[i]; break;}
+    }
+    if (!target) {return { success: false, errors: ['Tenant ' + tenantId + ' not found.'] };}
+    var auditReason = 'Reminders paused' + (until ? ' until ' + until : ' indefinitely') +
+      ': ' + reason;
+    if (typeof redactContactText_ === 'function') {auditReason = redactContactText_(auditReason);}
+    return saveTenantReminderPauseUnderLock_(
+      target, true, reason, until, 'TENANT_REMINDERS_PAUSED', auditReason
+    );
+  });
+}
+
+/**
+ * Resume reminders for one tenant. Independent consent, opt-out and holds are
+ * untouched. A resume reason is optional and recorded when supplied.
+ */
+function resumeTenantReminders_(tenantId, reason) {
+  requireOwner_();
+  var id = String(tenantId || '').trim();
+  if (!isValidId_('tenant_id', id)) {
+    return { success: false, errors: ['tenant_id must be in T-### format.'] };
+  }
+  var note = normalizeTenantPauseReason_(reason);
+  return withLock_(function () {
+    migrateTenantsTabUnderLock_();
+    var tenants = getRows_('Tenants') || [];
+    var target = null;
+    for (var i = 0; i < tenants.length; i++) {
+      if (String(tenants[i].tenant_id || '') === id) {target = tenants[i]; break;}
+    }
+    if (!target) {return { success: false, errors: ['Tenant ' + id + ' not found.'] };}
+    return saveTenantReminderPauseUnderLock_(
+      target, false, '', '', 'TENANT_REMINDERS_RESUMED',
+      'Reminders resumed' + (note ? ': ' + note : '')
+    );
+  });
+}
+
+/**
+ * Record effective automatic resumption exactly once per pause window.
+ *
+ * Automatic resumption is a real state transition: the tenant row is updated
+ * (pause cleared, reason/until cleared, `updated_at` bumped) through the same
+ * tracked-operation path as a manual resume, so the audit and the persisted
+ * state cannot diverge and an interrupted write is recoverable. Previews and
+ * every other read remain side-effect free. This runs only from an
+ * already-authorized write path while the script lock is held.
+ */
+function recordExpiredPauseResumptionsUnderLock_(runDate) {
+  if (!isValidDateOnly_(runDate)) {return { recorded: 0 };}
+  var tenants = getRows_('Tenants') || [];
+  var recorded = 0;
+  for (var i = 0; i < tenants.length; i++) {
+    var state = tenantReminderPauseState_(tenants[i], runDate);
+    if (!state.automatic_expiry || !state.until) {continue;}
+    try {
+      var result = saveTenantReminderPauseUnderLock_(
+        tenants[i], false, '', '', 'TENANT_REMINDERS_RESUMED',
+        'Reminders resumed automatically after the pause date ' + state.until + '.',
+        'system'
+      );
+      if (result && result.success && !result.unchanged) {recorded++;}
+    } catch (error) {
+      // A tracked-operation failure leaves an unresolved, owner-visible
+      // operation; it is never silently treated as a successful resumption.
+      try {
+        if (typeof Logger !== 'undefined' && Logger && Logger.log) {
+          Logger.log('Automatic reminder resumption did not complete: ' +
+            (error && error.message ? error.message : String(error)));
+        }
+      } catch (_logError) {
+        // Best effort only.
+      }
+    }
+  }
+  return { recorded: recorded };
 }
 
 /**
@@ -768,6 +1113,9 @@ function saveTenant_(data) {
   }
 
   return withLock_(function () {
+    // Bring a legacy Tenants header up to the current schema before reading, so
+    // the reminder-pause columns and updated_at are never misaligned.
+    migrateTenantsTabUnderLock_();
     // The Tenants page can enter Tenant Rent and Total Rent, but the Lease is
     // the authoritative record. Bring a legacy Leases header up to the current
     // schema before reading, so the rent write below is never misaligned.
@@ -844,6 +1192,20 @@ function saveTenant_(data) {
       row.occupancy = existing && normalizeOccupancy_(existing.occupancy)
         ? normalizeOccupancy_(existing.occupancy) : 'OCCUPIED';
     }
+
+    // Reminder pauses are managed only by the dedicated pause/resume actions.
+    // A generic tenant edit must never clear a pause or overwrite its reason and
+    // resume date, so the stored values are preserved verbatim. New tenants
+    // start unpaused.
+    row.reminders_paused = existing && existing.reminders_paused !== undefined &&
+      existing.reminders_paused !== null
+      ? existing.reminders_paused : 'False';
+    row.reminders_paused_reason = existing && existing.reminders_paused_reason !== undefined &&
+      existing.reminders_paused_reason !== null
+      ? existing.reminders_paused_reason : '';
+    row.reminders_paused_until = existing && existing.reminders_paused_until !== undefined &&
+      existing.reminders_paused_until !== null
+      ? existing.reminders_paused_until : '';
 
     // The tenant form edits a single full name and re-derives first/last name
     // from it. When the full name is unchanged, keep the stored components
@@ -2096,6 +2458,9 @@ function decorateTenant_(tenant, allData) {
   }
 
   var prop = propMap[tenant.property_id] || null;
+  var pauseState = tenantReminderPauseState_(
+    tenant, localDateString_(new Date(), getConfiguredTimeZone_())
+  );
 
   return {
     tenant_id: tenant.tenant_id,
@@ -2116,6 +2481,11 @@ function decorateTenant_(tenant, allData) {
     sms_opt_out: tenant.sms_opt_out === 'True' || tenant.sms_opt_out === true,
     preferred_channel: tenant.preferred_channel || '',
     occupancy: normalizeOccupancy_(tenant.occupancy) || 'OCCUPIED',
+    reminders_paused: pauseState.requested,
+    reminders_paused_reason: pauseState.reason,
+    reminders_paused_until: pauseState.until,
+    reminders_pause_effective: pauseState.paused,
+    reminders_pause_auto_resumed: pauseState.automatic_expiry,
     updated_at: normalizeTimestampValue_(tenant.updated_at),
     leases: tenantLeases.map(function (l) { return {
       lease_id: l.lease_id,

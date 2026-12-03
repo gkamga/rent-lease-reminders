@@ -72,6 +72,7 @@ function beginEmailRunUnderLock_(runDate, dueTypes, mode, nowIso, options) {
   options = options || {};
   var types = (dueTypes && dueTypes.length > 0) ? dueTypes.slice() : ['NONE'];
   return withLock_(function () {
+    recordExpiredPauseResumptionsUnderLock_(runDate);
     var runRows = getRows_('RunLog') || [];
     var nowMs = timestampToEpochMs_(nowIso);
     var threshold = options.staleAttemptMs || EMAIL_STALE_ATTEMPT_MS_;
@@ -238,6 +239,21 @@ function validateEmailEventBeforeSend_(item, config, guardData, guardPreview, no
   var tenant = tenants[String(item.tenant_id)];
   if (!tenant || !notificationBool_(tenant.active) || !notificationBool_(tenant.email_allowed)) {
     return { ok: false, reasonCode: 'EMAIL_UNAVAILABLE_OR_DISABLED' };
+  }
+  // INC-13: a pause or an unresolved operation recorded after the preview must
+  // block the submission even when the earlier decision was eligible.
+  var guardRunDate = guardPreview && guardPreview.run_date ? guardPreview.run_date : '';
+  if (tenantReminderPauseState_(tenant, guardRunDate).paused) {
+    return { ok: false, reasonCode: 'TENANT_REMINDERS_PAUSED' };
+  }
+  var operationSuppression = operationScopeSuppression_({
+    operationScope: computeUnresolvedOperationScope_(
+      (guardData && guardData.AuditLog) || [], guardData || {}
+    ),
+    leasesByTenant: leasesByTenant_((guardData && guardData.Leases) || []),
+  }, tenant);
+  if (operationSuppression) {
+    return { ok: false, reasonCode: operationSuppression.reasonCode };
   }
   var parsed = parseStrictEmailAddress_(tenant.email);
   if (!parsed.ok) { return { ok: false, reasonCode: 'EMAIL_INVALID_CONTACT' }; }

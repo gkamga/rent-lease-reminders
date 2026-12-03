@@ -107,6 +107,7 @@ function beginSmsRunUnderLock_(runDate, dueTypes, mode, nowIso, options) {
   options = options || {};
   var types = (dueTypes && dueTypes.length > 0) ? dueTypes.slice() : ['NONE'];
   return withLock_(function () {
+    recordExpiredPauseResumptionsUnderLock_(runDate);
     var runRows = getRows_('RunLog') || [];
     var nowMs = timestampToEpochMs_(nowIso);
     var threshold = options.staleAttemptMs || SMS_STALE_ATTEMPT_MS_;
@@ -249,6 +250,20 @@ function validateSmsEventBeforeSend_(item, config, guardData, guardPreview, nowM
   var tenant = tenants[String(item.tenant_id)];
   if (!tenant || !notificationBool_(tenant.active)) {
     return { ok: false, reasonCode: 'SMS_INACTIVE_TENANT' };
+  }
+  // INC-13: dispatch-time revalidation of a pause and of unresolved operations.
+  var guardRunDate = guardPreview && guardPreview.run_date ? guardPreview.run_date : '';
+  if (tenantReminderPauseState_(tenant, guardRunDate).paused) {
+    return { ok: false, reasonCode: 'TENANT_REMINDERS_PAUSED' };
+  }
+  var operationSuppression = operationScopeSuppression_({
+    operationScope: computeUnresolvedOperationScope_(
+      (guardData && guardData.AuditLog) || [], guardData || {}
+    ),
+    leasesByTenant: leasesByTenant_((guardData && guardData.Leases) || []),
+  }, tenant);
+  if (operationSuppression) {
+    return { ok: false, reasonCode: operationSuppression.reasonCode };
   }
   if (!notificationBool_(tenant.sms_consent) || notificationBool_(tenant.sms_opt_out)) {
     return { ok: false, reasonCode: 'SMS_NO_CONSENT_OPTOUT_OR_NUMBER' };
