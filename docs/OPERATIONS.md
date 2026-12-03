@@ -20,7 +20,7 @@ The application is owner-only. Every action below is performed while signed in a
 ## 2. Scheduler monitoring and missed-run review
 
 - **Health.** The Reminders page and `getSchedulerHealth` report whether the daily scheduler is installed and classify recorded runs as completed, failed, partial, unknown, running or intentionally disabled. A partial/unknown/running run needs owner attention.
-- **Missed runs.** The Reminders page scans a bounded window (31 days) for scheduled dates without run evidence. Entries are marked `intentionally_disabled` when delivery is disabled (no review needed) and `review_required` when a live channel is configured.
+- **Missed runs.** The Reminders page scans a bounded window (31 days) for scheduled dates without run evidence. The assessment starts at the earliest recorded scheduled (non-preview) run; earlier dates, and the whole assessment when no scheduled run has ever been recorded, are not reported. A recorded preview (dry run) never counts as scheduled completion. Entries are marked `intentionally_disabled` when delivery is disabled (informational, excluded from the actionable assessment) and `review_required` when a live channel is configured.
 - **Review without replay.** Select **Review latest missed run**. It recomputes current eligibility from current financial data, pauses, consent, lease eligibility and prior submission evidence. It is read-only: it never sends, retries or replays. If a send is still appropriate, use the ordinary preview/dispatch path; the duplicate guard prevents a repeat of an already submitted event.
 - **No automatic retry.** `UNKNOWN_REVIEW` delivery outcomes require an explicit owner decision; the scheduler never retries them.
 
@@ -38,13 +38,15 @@ The application is owner-only. Every action below is performed while signed in a
 - Restore is an owner-gated, explicitly confirmed action: `restoreBackup('<backupFileId>', {confirmation:'RESTORE BACKUP'})`.
 - A restore **never** replaces `AuditLog`, `SendLog` or `RunLog`; that evidence (including duplicate-prevention history) is preserved. `Unpaid Rent` is skipped as protected legacy data.
 - Current business rows newer than the backup are kept (by row timestamp), and rows created after the backup are retained. A backup-only row is restored. The restore appends `BACKUP_RESTORED` or `BACKUP_RESTORE_FAILED`.
-- Rollback of a code change is a deployment-version change, not a workbook restore. Re-deploy the previously accepted version and re-check health, delivery modes and counts. Do not use `initializeTabs()` to "reset" a workbook.
+- Rollback of a code change is a deployment-version change, not a workbook restore. Re-deploy the version that was actually serving the environment before the change (read it from `list-deployments`; do not hardcode it) and re-check health, delivery modes and counts. Do not use `initializeTabs()` to "reset" a workbook.
+- **Schema 1.3 and rollback.** The INC-13 `Tenants` pause columns sit before `updated_at`, and the application writes rows in canonical schema order. A pre-1.3 build must not write a migrated `Tenants` tab. Prefer a forward-fix; otherwise restore the pre-migration backup or remove the three `reminders_paused*` columns from the header and every row before redeploying. Keep delivery `DISABLED` and suspend tenant/lease mutations until a save round-trip and `verifyTabs()` are clean. See `docs/INC-13-REPORT.md` §3.
 
 ### Reconciliation
 
-- The Ledger recovery banner lists unresolved operations. Safe outcomes can be completed automatically. A partial, conflicting or unreadable operation requires review.
-- **Acknowledgement is review only.** It does not restore notification eligibility. To restore eligibility, record reconciliation **evidence**: `reconcileOperationByEvidence('<OP-#####>', {confirmed:true, evidence_ref:'...', reason:'...'})`.
-- Notifications for the affected tenant(s) remain suppressed until trustworthy evidence is recorded; if the affected scope cannot be identified, the whole run fails closed.
+- The Ledger recovery banner lists unresolved operations. Safe outcomes can be completed automatically: a present business change with a missing audit uses the safe reconcile, and a no-op uses **Mark not applied**.
+- **Acknowledgement is review only.** It does not restore notification eligibility.
+- **Evidence reconciliation.** `reconcileOperationByEvidence('<OP-#####>', {confirmed:true, evidence_ref:'...', reason:'...'})` restores eligibility only when every affected record is verifiable (it matches its before- or after-state). A `CONFLICT` (a record matches neither) or `UNREADABLE` operation is refused — repair or complete the affected record first. A business change whose audit is missing must use the safe reconcile, not evidence. The Ledger records the verified per-write states with the evidence.
+- Notifications for the affected tenant(s) remain suppressed until a trustworthy outcome is recorded; if the affected scope cannot be identified, the whole run fails closed.
 
 ## 4. Emergency delivery disablement
 
