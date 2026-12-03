@@ -194,5 +194,5 @@ PRE-01 now uses the landlord-facing `Rental_Information_Template_v4.xlsx` instea
 | 2026-12-03 | PRE-01 mapping requirements issued | `docs/PRE-01-DATA-MAPPING.md` |
 | 2026-12-03 | Stage 1 documentation committed (`8c4da32`) and annotated tag `inc-13-accepted` pushed (target `8c2e94a`) | Git remote |
 | 2026-12-03 | Owner authorized Stage 2 safety corrections on `fix/production-commissioning-safety` | Owner Stage 2 instruction |
-| 2026-12-03 | Scheduler activation boundary and split-operation reconciliation implemented with focused tests; independent review and re-acceptance pending | `docs/INC-14-STAGE2-REPORT.md` |
+| 2026-12-03 | Scheduler activation boundary and split-operation reconciliation implemented with focused tests; independent review findings resolved; PR #33 opened at `0a63e96`; remote CI passed | `docs/INC-14-STAGE2-REPORT.md` |
 | 2026-12-03 | PRE-01 intake replaced with `Rental_Information_Template_v4.xlsx`; field mapping and gaps recorded | `docs/ONBOARDING-DATA-MAPPING.md` |

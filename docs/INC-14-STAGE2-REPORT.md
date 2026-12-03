@@ -85,9 +85,9 @@ The reviewers also noted no new public RPC, webhook, anonymous path, OAuth scope
 
 | Item | Value |
 |---|---|
-| PR | PENDING |
-| Final commit | PENDING |
-| Remote CI | PENDING |
+| PR | **#33** — https://github.com/gkamga/rent-lease-reminders/pull/33 → `main` (OPEN; not merged) |
+| Implementation commit | **`0a63e96`** |
+| Remote CI | **PASS** — `validate` run 47222136189 (55s) and run 47222162889 (41s) both succeeded on `0a63e96` |
 
 ## 8. Remaining blockers and owner actions
 
