@@ -72,33 +72,77 @@ function createScriptAppMock(options = {}) {
   return { ScriptApp, state };
 }
 
-function settingsSheet(rows) {
-  const data = [['key', 'value'], ...rows];
-  return {
-    getLastRow: () => data.length,
-    getLastColumn: () => Math.max(1, ...data.map(row => row.length)),
-    getRange(row, column, numRows, numCols) {
-      return {
-        getValues() {
-          const result = [];
-          for (let r = 0; r < (numRows || 1); r++) {
-            const line = data[row + r - 1] || [];
-            const values = [];
-            for (let c = 0; c < (numCols || 1); c++) {
-              const value = line[column + c - 1];
-              values.push(value === undefined ? '' : value);
-            }
-            result.push(values);
+class TriggerSheet {
+  constructor(name) {
+    this.name = name;
+    this.rows = [];
+    this.writeCount = 0;
+    this.failAt = 0;
+  }
+  getName() { return this.name; }
+  getLastRow() { return this.rows.length; }
+  getLastColumn() { return Math.max(0, ...this.rows.map(row => row.length)); }
+  getSpreadsheetTimeZone() { return TIME_ZONE; }
+  getRange(row, column, numRows = 1, numCols = 1) {
+    const sheet = this;
+    return {
+      getValues() {
+        const result = [];
+        for (let r = 0; r < numRows; r++) {
+          const line = sheet.rows[row + r - 1] || [];
+          const values = [];
+          for (let c = 0; c < numCols; c++) {
+            const value = line[column + c - 1];
+            values.push(value === undefined ? '' : value);
           }
-          return result;
-        },
-      };
-    },
-  };
+          result.push(values);
+        }
+        return result;
+      },
+      setValues(data) {
+        sheet.writeCount++;
+        if (sheet.failAt && sheet.writeCount === sheet.failAt) {
+          throw new Error('INJECTED_WRITE_FAILURE:' + sheet.name);
+        }
+        for (let r = 0; r < data.length; r++) {
+          const index = row + r - 1;
+          while (sheet.rows.length <= index) { sheet.rows.push([]); }
+          for (let c = 0; c < (data[r] || []).length; c++) {
+            sheet.rows[index][column + c - 1] = data[r][c];
+          }
+        }
+      },
+      setFontWeight() {},
+      setNumberFormat() {},
+    };
+  }
+}
+
+class TriggerSpreadsheet {
+  constructor() { this.sheets = {}; }
+  getId() { return 'trigger-test-spreadsheet'; }
+  getName() { return 'trigger-tests'; }
+  getSheetByName(name) { return this.sheets[name] || null; }
+  insertSheet(name) {
+    const sheet = new TriggerSheet(name);
+    this.sheets[name] = sheet;
+    return sheet;
+  }
+}
+
+function populateSettings(ss, rows) {
+  const sheet = ss.insertSheet('Settings');
+  sheet.getRange(1, 1, 1, 2).setValues([['key', 'value']]);
+  if (rows && rows.length) {
+    sheet.getRange(2, 1, rows.length, 2).setValues(rows.map(row => (
+      Array.isArray(row) ? [row[0], row[1]] : [row.key, row.value]
+    )));
+  }
 }
 
 function createRuntime(options = {}) {
   const log = [];
+  const lockState = { held: false };
   const properties = {
     APP_ENV: options.environment || 'DEV',
     ADMIN_EMAIL: OWNER,
@@ -107,8 +151,25 @@ function createRuntime(options = {}) {
     }),
     ...(options.properties || {}),
   };
+  const ss = new TriggerSpreadsheet();
+  if (options.settingsRows) { populateSettings(ss, options.settingsRows); }
   const scriptApp = createScriptAppMock(options);
   const sandbox = {
+    LockService: {
+      getScriptLock: () => ({
+        tryLock: () => {
+          if (lockState.held) { return false; }
+          lockState.held = true;
+          return true;
+        },
+        releaseLock: () => { lockState.held = false; },
+      }),
+    },
+    SpreadsheetApp: {
+      getActiveSpreadsheet: () => ss,
+      openById: () => ss,
+      create: () => ss,
+    },
     PropertiesService: {
       getScriptProperties: () => ({
         getProperties: () => ({ ...properties }),
@@ -129,17 +190,11 @@ function createRuntime(options = {}) {
     console,
     ScriptApp: scriptApp.ScriptApp,
   };
-  if (options.settingsRows) {
-    const sheet = settingsSheet(options.settingsRows);
-    sandbox.SpreadsheetApp = {
-      getActiveSpreadsheet: () => ({ getSheetByName: name => (name === 'Settings' ? sheet : null) }),
-    };
-  }
   const context = vm.createContext(sandbox);
   for (const file of sourceFiles) {
     vm.runInContext(readFileSync(join(root, file), 'utf8'), context, { filename: file });
   }
-  return { context, state: scriptApp.state, log };
+  return { context, state: scriptApp.state, log, ss };
 }
 
 function countOf(text, value) {
@@ -186,6 +241,161 @@ test('a second install is idempotent and creates no duplicate', () => {
   assert.equal(state.triggers.length, 1);
 });
 
+function auditRows(context, action) {
+  return context.getRows_('AuditLog').filter(row => row.action === action);
+}
+
+function prepareAuditSheet(ss) {
+  const sheet = ss.getSheetByName('AuditLog') || ss.insertSheet('AuditLog');
+  sheet.getRange(1, 1, 1, 9).setValues([[
+    'audit_id', 'at', 'actor', 'action', 'entity_type', 'entity_id',
+    'reason', 'before_redacted', 'after_redacted',
+  ]]);
+  sheet.writeCount = 0;
+  sheet.failAt = 0;
+  return sheet;
+}
+
+test('install records exactly one explicit activation boundary and a repeat records none', () => {
+  const { context, state } = createRuntime();
+  const first = context.installDailyScheduler_();
+  assert.equal(first.ok, true);
+  assert.equal(first.activation_state, 'ACTIVE');
+  assert.ok(first.first_expected_date);
+
+  const activations = auditRows(context, 'SCHEDULER_ACTIVATED');
+  assert.equal(activations.length, 1, 'one durable activation boundary');
+  const payload = JSON.parse(activations[0].after_redacted);
+  assert.equal(payload.handler, HANDLER);
+  assert.equal(payload.time_zone, TIME_ZONE);
+  assert.equal(payload.hour, 9);
+  assert.equal(payload.trigger_id, 'created-trigger');
+  assert.equal(payload.first_expected_date, first.first_expected_date);
+  assert.equal(activations[0].entity_type, 'SCHEDULER');
+
+  const second = context.installDailyScheduler_();
+  assert.equal(second.already_installed, true);
+  assert.equal(auditRows(context, 'SCHEDULER_ACTIVATED').length, 1,
+    'an idempotent install records no duplicate activation');
+  assert.equal(state.newTriggerCalls.length, 1);
+});
+
+test('the first expected execution date uses the approved timezone and window', () => {
+  const { context } = createRuntime();
+  assert.equal(context.schedulerNextExpectedDate_(
+    new Date('2026-12-03T08:00:00-05:00'), TIME_ZONE), '2026-12-03');
+  assert.equal(context.schedulerNextExpectedDate_(
+    new Date('2026-12-03T09:00:00-05:00'), TIME_ZONE), '2026-12-04');
+  assert.equal(context.schedulerNextExpectedDate_(
+    new Date('2026-12-03T10:00:00-05:00'), TIME_ZONE), '2026-12-04');
+  assert.equal(context.schedulerNextExpectedDate_(
+    new Date('2026-12-03T23:30:00-05:00'), TIME_ZONE), '2026-12-04');
+  assert.equal(context.schedulerNextExpectedDate_(
+    new Date('2026-12-04T00:30:00-05:00'), TIME_ZONE), '2026-12-04');
+});
+
+test('an activation evidence write failure removes the new trigger', () => {
+  const { context, state, ss } = createRuntime();
+  const audit = prepareAuditSheet(ss);
+  audit.failAt = 1;
+
+  assert.throws(() => context.installDailyScheduler_(),
+    /activation evidence could not be recorded; the new trigger was removed/);
+  assert.equal(state.triggers.length, 0, 'the compensation removes the trigger');
+  assert.equal(auditRows(context, 'SCHEDULER_ACTIVATED').length, 0,
+    'no activation boundary is fabricated');
+  const activation = context.schedulerActivationState_(
+    context.getRows_('AuditLog'), context.schedulerInstallationState_()
+  );
+  assert.equal(activation.state, 'NOT_ACTIVATED');
+});
+
+test('removal records a deactivation boundary and excludes the disabled interval', () => {
+  const { context, state } = createRuntime();
+  context.installDailyScheduler_();
+  const removal = context.removeDailyScheduler_();
+  assert.equal(removal.ok, true);
+  assert.equal(removal.removed, 1);
+  assert.equal(removal.activation_state, 'DEACTIVATED');
+  assert.equal(state.triggers.length, 0);
+
+  const deactivations = auditRows(context, 'SCHEDULER_DEACTIVATED');
+  assert.equal(deactivations.length, 1);
+  const payload = JSON.parse(deactivations[0].after_redacted);
+  assert.ok(payload.effective_date);
+  assert.equal(payload.removed_triggers, 1);
+
+  const activation = context.schedulerActivationState_(
+    context.getRows_('AuditLog'), context.schedulerInstallationState_()
+  );
+  assert.equal(activation.state, 'DEACTIVATED');
+  assert.equal(activation.intervals.length, 1);
+  assert.ok(activation.intervals[0].end, 'the interval is closed');
+
+  context.removeDailyScheduler_();
+  assert.equal(auditRows(context, 'SCHEDULER_DEACTIVATED').length, 1,
+    'a repeated removal records no duplicate deactivation');
+});
+
+test('reinstallation after removal keeps prior evidence and opens a new boundary', () => {
+  const { context } = createRuntime();
+  context.installDailyScheduler_();
+  context.removeDailyScheduler_();
+  const reinstall = context.installDailyScheduler_();
+  assert.equal(reinstall.ok, true);
+  assert.equal(reinstall.activation_state, 'ACTIVE');
+  assert.equal(auditRows(context, 'SCHEDULER_ACTIVATED').length, 2);
+  assert.equal(auditRows(context, 'SCHEDULER_DEACTIVATED').length, 1);
+
+  const activation = context.schedulerActivationState_(
+    context.getRows_('AuditLog'), context.schedulerInstallationState_()
+  );
+  assert.equal(activation.state, 'ACTIVE');
+  assert.equal(activation.intervals.length, 2);
+  assert.ok(activation.intervals[0].end, 'the prior interval remains closed history');
+  assert.equal(activation.intervals[1].end, '', 'the reinstall interval is open');
+});
+
+test('removal reports a review-required state when duplicate evidence remains', () => {
+  const { context, state } = createRuntime();
+  context.installDailyScheduler_();
+  const activationRow = context.getRows_('AuditLog')
+    .find(row => row.action === 'SCHEDULER_ACTIVATED');
+  context.appendAuditEntriesUnderLock_([{
+    ...activationRow, audit_id: '',
+  }]);
+
+  const removal = context.removeDailyScheduler_();
+  assert.equal(removal.ok, true);
+  assert.equal(removal.removed, 1);
+  assert.equal(state.triggers.length, 0);
+  assert.equal(removal.activation_state, 'INCONSISTENT',
+    'the result does not imply a settled deactivation');
+  assert.equal(removal.review_required, true);
+  assert.ok(removal.warnings.some(warning => warning.includes('requires review')));
+});
+
+test('a failed deactivation write can be retried after the trigger is gone', () => {
+  const { context, state, ss } = createRuntime();
+  context.installDailyScheduler_();
+  const audit = ss.getSheetByName('AuditLog');
+  audit.writeCount = 0;
+  audit.failAt = 1; // the deactivation append fails after the trigger is deleted
+
+  assert.throws(() => context.removeDailyScheduler_(), /deactivation evidence/);
+  assert.equal(state.triggers.length, 0, 'the trigger is removed first');
+  assert.equal(auditRows(context, 'SCHEDULER_DEACTIVATED').length, 0);
+
+  audit.writeCount = 0;
+  audit.failAt = 0;
+  const retried = context.removeDailyScheduler_();
+  assert.equal(retried.ok, true);
+  assert.equal(retried.removed, 0);
+  assert.equal(retried.activation_state, 'DEACTIVATED');
+  assert.equal(auditRows(context, 'SCHEDULER_DEACTIVATED').length, 1,
+    'the retry closes the interval without a trigger');
+});
+
 test('pre-existing duplicate app triggers are reported, never multiplied', () => {
   const existing = [
     makeTrigger({ handler: HANDLER, uniqueId: 'one' }),
@@ -194,9 +404,14 @@ test('pre-existing duplicate app triggers are reported, never multiplied', () =>
   const { context, state } = createRuntime({ existing });
   const result = context.installDailyScheduler_();
 
-  assert.equal(result.installed, false);
-  assert.equal(result.already_installed, true);
+  // Duplicate app triggers are never multiplied, and they are not silently
+  // adopted as a healthy installation: the activation state is review-required.
+  assert.equal(result.ok, false);
+  assert.equal(result.installed, true);
+  assert.equal(result.already_installed, false);
   assert.equal(result.trigger_count, 2);
+  assert.equal(result.activation_state, 'SCHEDULER_CONFLICT');
+  assert.equal(result.review_required, true);
   assert.equal(state.newTriggerCalls.length, 0);
   assert.equal(state.triggers.length, 2);
 });
@@ -514,7 +729,13 @@ test('installation state fails closed when trigger inspection is unavailable', (
   const reported = context.schedulerInstallationState_();
   assert.equal(reported.installed, false);
   assert.equal(reported.trigger_count, 0);
+  assert.equal(reported.inspection_failed, true);
   assert.equal(state.newTriggerCalls.length, 0);
+  const activation = context.schedulerActivationState_([], reported);
+  assert.equal(activation.state, 'ACTIVATION_UNVERIFIABLE',
+    'an unreadable trigger list is not evidence that no trigger exists');
+  assert.equal(activation.review_required, true);
+  assert.equal(activation.dispatch_blocked, true);
 });
 
 test('the installed handler is the dual-channel orchestrator, not email-only', () => {

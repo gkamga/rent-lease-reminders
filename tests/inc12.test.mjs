@@ -829,9 +829,13 @@ test('an import whose business writes completed but audit append failed is recov
   const { ss, context } = importSetup();
   failWrite(ss, 'AuditLog', 2); // 1 = STARTED, 2 = commit batch
 
-  const result = context.executeImport_({ Properties: [IMPORT_PROPERTY] });
+  // Keep the tenant's property reference valid so the recovery checks can
+  // establish cross-record consistency; the point of this case is the failed
+  // audit commit, not an unrelated orphan.
+  const result = context.executeImport_({ Properties: [PROPERTY, IMPORT_PROPERTY] });
   assert.equal(result.partial, true);
   assert.equal(result.recovery_required, true);
+  assert.equal(context.getRows_('Properties').some(p => p.property_id === 'PROP-WR-01'), true);
   assert.equal(context.getRows_('Properties').some(p => p.property_id === 'PROP-WR-02'), true);
   assert.equal(businessAudit(context).filter(r => r.action === 'IMPORT_APPLIED').length, 0);
 

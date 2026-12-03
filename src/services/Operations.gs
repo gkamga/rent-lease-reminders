@@ -340,6 +340,262 @@ function operationFindRow_(rows, keyField, key) {
 }
 
 /**
+ * The affected tabs plus the canonical tabs needed to validate their
+ * relationships and financial invariants. The closure is deterministic.
+ */
+function operationConsistencyTabs_(tabNames) {
+  var queue = (tabNames || []).slice();
+  var wanted = [];
+  function add(name) {
+    if (name && wanted.indexOf(name) === -1) {
+      wanted.push(name);
+      queue.push(name);
+    }
+  }
+  for (var i = 0; i < queue.length; i++) {
+    var tab = queue[i];
+    add(tab);
+    // Follow the canonical relationship closure, not only the tabs named in
+    // the intent: removing or replacing a parent record can orphan its
+    // children, and changing an amount can invalidate an allocation invariant.
+    if (tab === 'Tenants') {add('Properties'); add('Leases');}
+    else if (tab === 'Leases') {add('Tenants'); add('Charges');}
+    else if (tab === 'Charges') {
+      add('Leases'); add('Tenants'); add('Allocations'); add('Payments');
+    } else if (tab === 'Payments') {
+      add('Tenants'); add('Allocations'); add('Charges');
+    } else if (tab === 'Allocations') {add('Payments'); add('Charges');}
+    else if (tab === 'Holds') {add('Tenants');}
+    else if (tab === 'OutstandingRent') {add('Tenants'); add('Leases');}
+    else if (tab === 'Properties') {add('Tenants');}
+  }
+  return wanted;
+}
+
+function operationIdSet_(rows, field) {
+  var ids = [];
+  for (var i = 0; i < (rows || []).length; i++) {
+    var value = operationTrim_(rows[i][field]);
+    if (value && ids.indexOf(value) === -1) {ids.push(value);}
+  }
+  return ids;
+}
+
+/**
+ * Verify cross-record relationships and financial invariants over the tabs
+ * affected by an operation before its suppression is lifted. Only tabs that
+ * exist are validated; a missing dependency tab is reported but an affected
+ * tab that cannot be read is a validation failure. No business data is written.
+ *
+ * Returns { ok, issues, checked, missing_tabs, unreadable_tabs }.
+ */
+function operationConsistencyReport_(tabNames) {
+  var tabs = operationConsistencyTabs_(tabNames);
+  var affected = {};
+  for (var a = 0; a < (tabNames || []).length; a++) {affected[tabNames[a]] = true;}
+
+  var rows = {};
+  var missing = [];
+  var unreadable = [];
+  var issues = [];
+  for (var i = 0; i < tabs.length; i++) {
+    var tab = tabs[i];
+    try {
+      if (!getSheetByName_(tab)) {
+        if (affected[tab]) {
+          issues.push('The affected ' + tab + ' tab is unavailable.');
+        } else {
+          missing.push(tab);
+        }
+        continue;
+      }
+      // A header/schema mismatch makes every relationship check unreliable.
+      var header = verifyTabHeaders_(tab);
+      if (header.exists && header.mismatches) {
+        issues.push('The ' + tab + ' header does not match the current schema.');
+        continue;
+      }
+      rows[tab] = getRows_(tab) || [];
+    } catch (_error) {
+      unreadable.push(tab);
+      issues.push('The ' + tab + ' tab could not be read for consistency validation.');
+    }
+  }
+
+  var checked = [];
+
+  if (rows.Tenants && rows.Properties) {
+    checked.push('tenant_property_refs');
+    var orphans = findOrphanedReferences_(
+      rows.Tenants, 'tenant_id', 'property_id', operationIdSet_(rows.Properties, 'property_id')
+    );
+    for (var o = 0; o < orphans.length; o++) {
+      issues.push('Tenant ' + orphans[o].id + ' references an unknown property ' +
+        orphans[o].referenceValue + '.');
+    }
+  }
+
+  if (rows.Leases && rows.Tenants) {
+    checked.push('lease_tenant_refs');
+    issues = issues.concat(validateLeaseTenantRefs_(rows.Leases, rows.Tenants));
+  }
+
+  if (rows.Charges && rows.Leases) {
+    checked.push('charge_lease_refs');
+    issues = issues.concat(validateChargeLeaseRefs_(rows.Charges, rows.Leases));
+  }
+
+  if (rows.Charges && rows.Tenants) {
+    checked.push('charge_tenant_refs');
+    var chargeOrphans = findOrphanedReferences_(
+      rows.Charges, 'charge_id', 'tenant_id', operationIdSet_(rows.Tenants, 'tenant_id')
+    );
+    for (var c = 0; c < chargeOrphans.length; c++) {
+      issues.push('Charge ' + chargeOrphans[c].id + ' references an unknown tenant ' +
+        chargeOrphans[c].referenceValue + '.');
+    }
+  }
+
+  if (rows.Payments && rows.Tenants) {
+    checked.push('payment_tenant_refs');
+    issues = issues.concat(validatePaymentTenantRefs_(rows.Payments, rows.Tenants));
+  }
+
+  var allocationRows = rows.Allocations || [];
+  var paymentRows = rows.Payments || [];
+  var chargeRows = rows.Charges || [];
+
+  if (rows.Allocations && rows.Payments) {
+    checked.push('allocation_payment_refs');
+    issues = issues.concat(validateAllocationTotals_(paymentRows, allocationRows));
+    var paymentOrphans = findOrphanedReferences_(
+      allocationRows, 'allocation_id', 'payment_id', operationIdSet_(paymentRows, 'payment_id')
+    );
+    for (var p = 0; p < paymentOrphans.length; p++) {
+      issues.push('Allocation ' + paymentOrphans[p].id + ' references an unknown payment ' +
+        paymentOrphans[p].referenceValue + '.');
+    }
+  }
+
+  if (rows.Allocations && rows.Charges) {
+    checked.push('allocation_charge_refs');
+    issues = issues.concat(validateAllocationChargeRefs_(allocationRows, chargeRows));
+  }
+
+  if (rows.Allocations && rows.Payments && rows.Charges) {
+    checked.push('allocation_tenant_agreement');
+    checked.push('allocation_charge_capacity');
+    var paymentById = ledgerIndex_(paymentRows, 'payment_id');
+    var chargeById = ledgerIndex_(chargeRows, 'charge_id');
+    for (var l = 0; l < allocationRows.length; l++) {
+      var allocation = allocationRows[l];
+      if (operationTrim_(allocation.status) !== 'ACTIVE') {continue;}
+      if (parsePositiveCents_(allocation.amount_cents) === null) {
+        issues.push('Allocation ' + operationTrim_(allocation.allocation_id) +
+          ' has a non-positive or malformed amount.');
+      }
+      var allocationCharge = chargeById[operationTrim_(allocation.charge_id)];
+      var allocationPayment = paymentById[operationTrim_(allocation.payment_id)];
+      if (allocationCharge && allocationPayment &&
+          operationTrim_(allocationCharge.tenant_id) !==
+            operationTrim_(allocationPayment.tenant_id)) {
+        issues.push('Allocation ' + operationTrim_(allocation.allocation_id) +
+          ' links a payment and charge that belong to different tenants.');
+      }
+      if (allocationCharge &&
+          operationTrim_(allocationCharge.category) === 'ADJUSTMENT') {
+        issues.push('Allocation ' + operationTrim_(allocation.allocation_id) +
+          ' targets a credit adjustment that cannot receive money.');
+      }
+      if (allocationCharge &&
+          operationTrim_(allocationCharge.status) !== 'POSTED') {
+        issues.push('Allocation ' + operationTrim_(allocation.allocation_id) +
+          ' targets a charge that is not POSTED.');
+      }
+    }
+    for (var ch = 0; ch < chargeRows.length; ch++) {
+      var charge = chargeRows[ch];
+      // Credit adjustments cannot receive money; their signed amount is not a
+      // capacity bound. Skip them rather than flagging 0 > a negative credit.
+      if (operationTrim_(charge.category) === 'ADJUSTMENT') {continue;}
+      var allocated = computeChargeAllocatedCents_(
+        charge.charge_id, allocationRows, paymentRows, null
+      );
+      var chargeAmount = parseInt(charge.amount_cents, 10) || 0;
+      if (chargeAmount < 0) {
+        issues.push('Charge ' + operationTrim_(charge.charge_id) +
+          ' has a negative amount outside an ADJUSTMENT credit.');
+        continue;
+      }
+      if (allocated > chargeAmount) {
+        issues.push('Allocations to charge ' + operationTrim_(charge.charge_id) +
+          ' exceed its amount.');
+      }
+    }
+  }
+
+  if (rows.Leases) {
+    checked.push('lease_rent_split');
+    for (var lr = 0; lr < rows.Leases.length; lr++) {
+      var lease = rows.Leases[lr];
+      var total = parsePositiveCents_(lease.rent_cents);
+      var tenantShare = parseNonNegativeCents_(lease.tenant_rent_cents);
+      if (total !== null && tenantShare !== null && tenantShare > total) {
+        issues.push('Lease ' + operationTrim_(lease.lease_id) +
+          ' has a Tenant Rent greater than Total Rent.');
+      }
+    }
+  }
+
+  if (rows.Holds && rows.Tenants) {
+    checked.push('hold_tenant_refs');
+    var holdOrphans = findOrphanedReferences_(
+      rows.Holds, 'hold_id', 'tenant_id', operationIdSet_(rows.Tenants, 'tenant_id')
+    );
+    for (var h = 0; h < holdOrphans.length; h++) {
+      issues.push('Hold ' + holdOrphans[h].id + ' references an unknown tenant ' +
+        holdOrphans[h].referenceValue + '.');
+    }
+  }
+
+  if (rows.OutstandingRent && rows.Tenants) {
+    checked.push('outstanding_tenant_refs');
+    var outstandingOrphans = findOrphanedReferences_(
+      rows.OutstandingRent, 'outstanding_id', 'tenant_id',
+      operationIdSet_(rows.Tenants, 'tenant_id')
+    );
+    for (var ob = 0; ob < outstandingOrphans.length; ob++) {
+      issues.push('Outstanding rent ' + outstandingOrphans[ob].id +
+        ' references an unknown tenant ' + outstandingOrphans[ob].referenceValue + '.');
+    }
+  }
+  if (rows.OutstandingRent && rows.Leases) {
+    checked.push('outstanding_lease_refs');
+    var outstandingLeaseOrphans = findOrphanedReferences_(
+      rows.OutstandingRent, 'outstanding_id', 'lease_id',
+      operationIdSet_(rows.Leases, 'lease_id')
+    );
+    for (var ol = 0; ol < outstandingLeaseOrphans.length; ol++) {
+      issues.push('Outstanding rent ' + outstandingLeaseOrphans[ol].id +
+        ' references an unknown lease ' + outstandingLeaseOrphans[ol].referenceValue + '.');
+    }
+  }
+
+  return {
+    ok: issues.length === 0,
+    issues: issues,
+    checked: checked,
+    missing_tabs: missing,
+    unreadable_tabs: unreadable,
+  };
+}
+
+function operationConsistencyRefusal_(report) {
+  return 'Cross-record or financial consistency validation failed: ' +
+    report.issues.join(' ');
+}
+
+/**
  * Classify one started operation against persisted state. Pure in its inputs.
  *
  * status: COMPLETE_AUDIT_PENDING (business present, audit/commit missing),
@@ -396,6 +652,19 @@ function classifyTrackedOperation_(startedRow, data, failedRow) {
     });
   }
 
+  // One operation is one consistency group unless a future requirement
+  // explicitly defines independent groups. A group that contains both saved
+  // and unsaved writes is SPLIT: every record may match one of its own
+  // recorded states, but the records are not consistent with each other and
+  // the operation must be completed or undone before suppression is lifted.
+  var split = conflicts === 0 && present > 0 && notApplied > 0;
+  var groupState;
+  if (writes.length === 0) {groupState = 'UNREADABLE';}
+  else if (conflicts > 0) {groupState = 'CONFLICT';}
+  else if (present === writes.length) {groupState = 'PRESENT';}
+  else if (notApplied === writes.length) {groupState = 'NOT_APPLIED';}
+  else {groupState = 'SPLIT';}
+
   var status;
   var message;
   if (writes.length === 0) {
@@ -412,7 +681,9 @@ function classifyTrackedOperation_(startedRow, data, failedRow) {
     message = 'No business changes were saved. The operation can be marked as not applied.';
   } else {
     status = 'PARTIAL';
-    message = 'Only part of the operation was saved. Review the affected records before retrying.';
+    message = 'Only part of the operation was saved, so the affected records are split between ' +
+      'before- and after-states. Complete or undo the remaining writes through the normal ' +
+      'action, then use the safe reconcile; evidence alone cannot clear a split operation.';
   }
 
   // A recorded FAILED marker is authoritative about what this operation did.
@@ -449,6 +720,14 @@ function classifyTrackedOperation_(startedRow, data, failedRow) {
     actor: operationTrim_(intent.actor),
     summary: operationTrim_(intent.summary),
     writes: states,
+    split: split,
+    consistency_groups: [{
+      group: 'operation',
+      state: groupState,
+      writes: states.map(function (write) {
+        return { tab: write.tab, id: write.id, state: write.state };
+      }),
+    }],
     message: message,
     audit_embedded: intent.audit_embedded !== false,
   };
@@ -780,7 +1059,15 @@ function reconcileOperation_(operationId, options) {
     if (!control || !control.started) {
       return { success: false, operation_id: id, errors: ['Operation ' + id + ' was not found.'] };
     }
-    if (control.committed || control.recovered || control.reconciled) {
+    if (control.committed || control.reconciled) {
+      return { success: true, operation_id: id, already_resolved: true, errors: [] };
+    }
+    // An acknowledgement records review only and never clears suppression.
+    // Continue classifying an acknowledged operation so that completing or
+    // undoing its writes can still restore eligibility through a safe path.
+    if (control.recovered &&
+        OPERATION_TRUSTWORTHY_RECOVERY_OUTCOMES_.indexOf(
+          operationRecoveredOutcome_(control.recovered)) !== -1) {
       return { success: true, operation_id: id, already_resolved: true, errors: [] };
     }
 
@@ -794,6 +1081,14 @@ function reconcileOperation_(operationId, options) {
     var actor = currentActor_();
 
     if (classification.status === 'COMPLETE_AUDIT_PENDING') {
+      var consistency = operationConsistencyReport_(operationIntentTabs_(intentForRead));
+      if (!consistency.ok) {
+        return {
+          success: false, operation_id: id, outcome: classification.status,
+          classification: classification, consistency: consistency,
+          errors: [operationConsistencyRefusal_(consistency)],
+        };
+      }
       var intent = parseOperationIntent_(control.started.after_redacted) || {};
       if (intent.audit_embedded === false) {
         return {
@@ -822,27 +1117,61 @@ function reconcileOperation_(operationId, options) {
       var outcome = auditsAdded > 0 ? 'AUDIT_COMPLETED' : 'AUDIT_ALREADY_PRESENT';
       entries.push(buildAuditEntry_(
         OPERATION_RECOVERED_, OPERATION_ENTITY_TYPE_, id, null,
-        JSON.stringify({ operation_id: id, outcome: outcome, recovered_by: actor, at: now }),
+        JSON.stringify({
+          operation_id: id, outcome: outcome, recovered_by: actor, at: now,
+          consistency: {
+            checked: consistency.checked,
+            missing_tabs: consistency.missing_tabs,
+            issues: consistency.issues,
+          },
+        }),
         'Operation recovered: business change confirmed, audit completed', actor
       ));
       appendAuditEntriesUnderLock_(entries);
       return {
         success: true, operation_id: id, outcome: outcome,
-        audits_added: auditsAdded, errors: [],
+        audits_added: auditsAdded, consistency: consistency, errors: [],
       };
     }
 
     if (classification.status === 'NOT_APPLIED' ||
         classification.status === 'FAILED_NOT_APPLIED') {
+      if (classification.split) {
+        return {
+          success: false, operation_id: id, outcome: classification.status,
+          classification: classification,
+          errors: ['The live records are split between saved and unsaved states. ' +
+            'Complete or undo the remaining writes before marking the operation ' +
+            'as not applied; a recorded failure class cannot override a split state.'],
+        };
+      }
+      var consistency = operationConsistencyReport_(operationIntentTabs_(intentForRead));
+      if (!consistency.ok) {
+        return {
+          success: false, operation_id: id, outcome: classification.status,
+          classification: classification, consistency: consistency,
+          errors: [operationConsistencyRefusal_(consistency)],
+        };
+      }
       // Either the process died before the business write, or the failure
       // marker already recorded that nothing was saved. Never add a business
       // audit for an operation that did not change business data.
       appendAuditEntriesUnderLock_([buildAuditEntry_(
         OPERATION_RECOVERED_, OPERATION_ENTITY_TYPE_, id, null,
-        JSON.stringify({ operation_id: id, outcome: 'MARKED_NOT_APPLIED', recovered_by: actor, at: now }),
+        JSON.stringify({
+          operation_id: id, outcome: 'MARKED_NOT_APPLIED', recovered_by: actor, at: now,
+          consistency: {
+            checked: consistency.checked,
+            missing_tabs: consistency.missing_tabs,
+            issues: consistency.issues,
+          },
+        }),
         'Operation recovered: no business change was saved', actor
       )]);
-      return { success: true, operation_id: id, outcome: 'MARKED_NOT_APPLIED', errors: [] };
+      return {
+        success: true, operation_id: id, outcome: 'MARKED_NOT_APPLIED',
+        consistency: consistency, errors: [],
+      };
     }
 
     // PARTIAL / CONFLICT / UNREADABLE: never guess. Require an explicit review.
@@ -894,9 +1223,17 @@ function reconcileOperation_(operationId, options) {
  *    the operation as not applied.
  *  - CONFLICT / UNREADABLE cannot establish record consistency; repair or
  *    complete the affected operation first.
- * Only a verified PARTIAL result (each record matches its before- or after-
- * state) or a FAILED_REVIEW (all records present, never a fabricated audit)
- * may be reconciled with owner-supplied evidence.
+ *  - PARTIAL is a split consistency group (some writes present, some not). Even
+ *    when every record matches one of its own recorded states, the records do
+ *    not agree with each other, so evidence alone is refused. Complete or undo
+ *    the remaining writes through the normal action first.
+ * Only a FAILED_REVIEW (all records present) may be reconciled with
+ * owner-supplied evidence, and only after cross-record and
+ * financial-invariant validation passes. For a FAILED_REVIEW the operation's
+ * recorded, missing business audits are completed first (deduplicated against
+ * existing audits) so a landed write never loses its Ledger event. The audit
+ * payload must have been embedded; otherwise the operation is refused rather
+ * than fabricating one. No business tab is rewritten.
  *
  * @param {string} operationId
  * @param {Object} options - { evidence_ref, reason, confirmed }
@@ -923,7 +1260,8 @@ function reconcileOperationByEvidence_(operationId, options) {
     };
   }
   return withLock_(function () {
-    var index = operationControlIndex_(operationSafeRows_('AuditLog'));
+    var auditRows = operationSafeRows_('AuditLog');
+    var index = operationControlIndex_(auditRows);
     var control = index[id];
     if (!control || !control.started) {
       return { success: false, operation_id: id, errors: ['Operation ' + id + ' was not found.'] };
@@ -958,7 +1296,17 @@ function reconcileOperationByEvidence_(operationId, options) {
           'mark the operation as not applied; no evidence reference is needed.'],
       };
     }
-    if (classified.status !== 'PARTIAL' && classified.status !== 'FAILED_REVIEW') {
+    if (classified.split) {
+      return {
+        success: false, operation_id: id, outcome: classified.status,
+        classification: classified,
+        errors: ['The operation is split between saved and unsaved records. An ' +
+          'acknowledgement or evidence note cannot prove the records agree. ' +
+          'Complete or undo the remaining writes through the normal action, then ' +
+          'use the safe reconcile; evidence alone cannot restore eligibility.'],
+      };
+    }
+    if (classified.status !== 'FAILED_REVIEW') {
       // CONFLICT/UNREADABLE: at least one affected record matches neither its
       // before- nor after-state, so record consistency cannot be established.
       // An arbitrary evidence note must never lift notification suppression.
@@ -970,9 +1318,46 @@ function reconcileOperationByEvidence_(operationId, options) {
           'recording evidence; an evidence note alone cannot restore eligibility.'],
       };
     }
+    var consistency = operationConsistencyReport_(operationIntentTabs_(
+      parseOperationIntent_(control.started.after_redacted)
+    ));
+    if (!consistency.ok) {
+      return {
+        success: false, operation_id: id, outcome: classified.status,
+        classification: classified, consistency: consistency,
+        errors: [operationConsistencyRefusal_(consistency)],
+      };
+    }
+    var intent = parseOperationIntent_(control.started.after_redacted) || {};
+    if (intent.audit_embedded === false) {
+      return {
+        success: false, operation_id: id, outcome: classified.status,
+        classification: classified, consistency: consistency,
+        errors: ['The business change is present, but its audit payload was not ' +
+          'recorded and cannot be reconstructed. Review the affected records; ' +
+          'no business audit is fabricated.'],
+      };
+    }
     var actor = currentActor_();
     var now = new Date().toISOString();
-    appendAuditEntriesUnderLock_([buildAuditEntry_(
+    var entries = [];
+    var planned = intent.audit || [];
+    var originalAt = operationTrim_(intent.at) || operationTrim_(control.started.at);
+    var auditsAdded = 0;
+    for (var a = 0; a < planned.length; a++) {
+      if (operationAuditAlreadyRecorded_(auditRows, planned[a])) {continue;}
+      var businessEntry = buildAuditEntry_(
+        planned[a].action, planned[a].entity_type, planned[a].entity_id,
+        planned[a].before, planned[a].after,
+        operationTrim_(planned[a].reason) + ' (recovered)', intent.actor
+      );
+      // Preserve the original operation time; only the reconciliation marker
+      // uses the review time. Recovery never falsifies when it happened.
+      if (originalAt) {businessEntry.at = originalAt;}
+      entries.push(businessEntry);
+      auditsAdded++;
+    }
+    entries.push(buildAuditEntry_(
       OPERATION_RECONCILED_, OPERATION_ENTITY_TYPE_, id, null,
       JSON.stringify({
         operation_id: id,
@@ -982,6 +1367,12 @@ function reconcileOperationByEvidence_(operationId, options) {
         writes: (classified.writes || []).map(function (write) {
           return { tab: write.tab, id: write.id, state: write.state };
         }),
+        consistency: {
+          checked: consistency.checked,
+          missing_tabs: consistency.missing_tabs,
+          issues: consistency.issues,
+        },
+        audits_added: auditsAdded,
         evidence_ref: operationRedactError_(evidenceRef).slice(0, 200),
         reason: operationRedactError_(reason).slice(0, 500),
         reconciled_by: actor,
@@ -989,10 +1380,12 @@ function reconcileOperationByEvidence_(operationId, options) {
       }),
       'Operation reconciled with owner-supplied evidence: ' + classified.status,
       actor
-    )]);
+    ));
+    appendAuditEntriesUnderLock_(entries);
     return {
       success: true, operation_id: id, outcome: 'RECONCILED_WITH_EVIDENCE',
-      classification: classified.status, errors: [],
+      classification: classified.status, audits_added: auditsAdded,
+      consistency: consistency, errors: [],
     };
   });
 }

@@ -345,7 +345,7 @@ The full lifecycle (eligibility → scheduling → amount → preview → messag
 | 5.4 Environment isolation | **Implemented at design level** | DEV/PROD projects + workbooks documented; no production resources exist; owner-only auth. |
 | 5.5 Email readiness | **Partially implemented** | Mode/kill-switch/quota/template gates implemented; LIVE account/quota/template approvals (PRE-06/09) open. |
 | 5.6 SMS readiness | **Partially implemented** | Adapter/planner/dispatcher/status/opt-out/STOP reconciliation implemented; transport scope absent; Twilio external approvals (PRE-07) open. |
-| 5.7 Real-data readiness | **Partially implemented** | Import/schema/validation exist; PRE-01 source mapping missing. |
+| 5.7 Real-data readiness | **Partially implemented** | Import/schema/validation exist; PRE-01 onboarding mapping is defined in `ONBOARDING-DATA-MAPPING.md`, but the completed landlord template is missing. |
 | 5.8 Rollback/recovery | **Implemented** | Kill switches, backup/restore, append-only financial history + audit. |
 
 These blockers remain in the backlog and are carried into Increment E (production hardening); they are not addressed by FR-01–FR-08 alone.
@@ -741,7 +741,7 @@ D3 (FR-02/INC-10) and D5 (§5.1/INC-13) do not affect INC-09's scope, schema, se
 
 **Recommended implementation sequence.** INC-09 (FR-01/04/08 core usability) → INC-10 (FR-02/03 financial + notification) → INC-11 (FR-06 timing + oracle) → INC-12 (FR-05/07 operational visibility) → INC-13 (production hardening). `financial-integrity-reviewer` is mandatory for INC-10.
 
-**Mandatory production blockers.** All §5.1–5.8 blockers remain open (tenant pauses missing; production scheduler/trigger not installed; missed-run recovery incomplete; email/SMS external approvals pending; PRE-01 source mapping missing). No live delivery or activation is authorized by this plan.
+**Mandatory production blockers.** All §5.1–5.8 blockers remain open (production scheduler/trigger not installed; missed-run and operation-recovery corrections implemented but not reviewed/re-accepted; email/SMS external approvals pending; PRE-01 onboarding template not completed). No live delivery or activation is authorized by this plan.
 
 **Financial and notification risks.** Tenant/Total Rent migration must not assume existing rent implies a verified tenant portion; the overdue formula must not invent payments or double-count fees; subsidized balances must not be misrepresented as personal debt; the three-month renewal change must not retroactively or repeatedly send.
 

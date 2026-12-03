@@ -1,9 +1,11 @@
 # Production Commissioning
 
-**Status:** STAGE 1 COMPLETE · **Effective:** 2026-12-03 · **Production:** **NO-GO**
-**Accepted engineering baseline:** `8c2e94a` · **Tag:** `inc-13-accepted` · **DEV:** v29, schema 1.3 · **Tests:** 964 (949 Node + 15 Python)
+**Status:** STAGE 1 COMPLETE · STAGE 2 IMPLEMENTED (REVIEW AND RE-ACCEPTANCE PENDING) · **Effective:** 2026-12-03 · **Production:** **NO-GO**
+**Accepted engineering baseline:** `8c2e94a` · **Tag:** `inc-13-accepted` (pushed) · **DEV:** v29, schema 1.3 · **Accepted tests:** 964 (949 Node + 15 Python)
 
 This document is the commissioning control record. It does not authorize deployment, cloud changes, provider activation, delivery, trigger installation or protected-fixture modification. Every production action remains subject to a new, named owner authorization in the task that performs it.
+
+Stage 2 is implemented on branch `fix/production-commissioning-safety` under the owner's 2026-12-03 Stage 2 authorization. The Stage 2 change is not merged, not deployed and not part of the accepted baseline until independent review, the full gates and owner re-acceptance are recorded. The Stage 1 findings in §5 remain the historical verification against `8c2e94a`; each has a correction-status note.
 
 ---
 
@@ -45,8 +47,8 @@ The feature freeze is **in effect from 2026-12-03** on the accepted baseline.
 | Stage | Scope | Status |
 |---|---|---|
 | 1 | Engineering acceptance record, annotated tag, feature freeze, commissioning register, verification of the two remaining safety requirements, PRE-01 requirements | **Complete (this document)** |
-| 2 | Owner-authorized correction of any insufficient safety requirement, with tests and re-acceptance | Blocked on owner decision (§5) |
-| 3 | PRE-01 source intake, mapping and dry-run migration into a disposable workbook | Blocked on owner source sample |
+| 2 | Owner-authorized correction of any insufficient safety requirement, with tests and re-acceptance | **Implemented** on `fix/production-commissioning-safety`; independent review, remote CI and owner re-acceptance pending |
+| 3 | PRE-01 template intake, mapping and dry-run migration into a disposable workbook | **Mapping defined** in `docs/ONBOARDING-DATA-MAPPING.md`; completed template still required |
 | 4 | PRE-02/03/04/05/08/09 owner approvals and production configuration | Pending |
 | 5 | PRE-06/07 account, registration and consent evidence | Pending external parties |
 | 6 | PRE-10 backup folder, production project preparation and controlled activation | Pending; requires a separate activation authorization |
@@ -57,7 +59,7 @@ Definitions are taken from `docs/READINESS-CHECKLIST.md` and are not redefined h
 
 | Gate | Required input/approval | Current evidence (2026-12-03) | Status | Exit evidence required |
 |---|---|---|---|---|
-| PRE-01 | Redacted current Sheet, columns, example rows | Validated synthetic schema and dictionary only; original layout still unavailable | **Partial / blocked** | Completed mapping worksheet and owner sign-off per `docs/PRE-01-DATA-MAPPING.md` |
+| PRE-01 | Completed `Rental_Information_Template_v4.xlsx` and signed mapping worksheet | Template reviewed; field mapping, transformations, validations, gaps and template corrections defined in `docs/ONBOARDING-DATA-MAPPING.md`; completed template not yet supplied | **Partial / blocked on owner data** | Completed template, signed worksheet, disposable-workbook validation and owner sign-off |
 | PRE-02 | Actual roster, units, contacts, permissions, active status | Synthetic roster only | **Pending** | Owner-supplied roster imported into a disposable workbook and reconciled |
 | PRE-03 | Signed lease dates, due days, monthly rent | Synthetic terms only | **Pending** | Owner-approved lease extract and reconciliation of every active lease |
 | PRE-04 | Lease/jurisdiction fee policy and approved wording | Fixed $150, due 1st, grace through the 5th, eligibility 6th (`America/New_York`) confirmed; per-lease authorization not verified | **Partial** | Per-lease authorized `late_fee_cents` and approved wording; `FEE_AUTO_POST_ENABLED` stays false |
@@ -72,7 +74,7 @@ No external prerequisite is claimed as satisfied. Full detail remains in `docs/R
 
 ## 5. Stage 1 safeguard verification
 
-Two safety requirements were examined against `8c2e94a`. **Both are insufficient for production as specified.** No implementation was started; each correction requires owner authorization. Production is NO-GO while either remains open.
+Two safety requirements were examined against `8c2e94a`. **Both were insufficient for production as specified.** The owner subsequently authorized the bounded Stage 2 correction; implementation and correction status are recorded after each finding. Production remains NO-GO until the corrections are reviewed, merged, re-accepted and the remaining PRE gates close.
 
 ### 5.1 Requirement: detect a missed first scheduled execution using an explicit activation boundary
 
@@ -106,6 +108,8 @@ Two safety requirements were examined against `8c2e94a`. **Both are insufficient
 7. Status and review remain read-only; no replay occurs.
 8. Reinstallation after removal establishes a new boundary while retaining the prior evidence.
 
+**Correction status (Stage 2, branch `fix/production-commissioning-safety`).** Implemented. The installer appends one `SCHEDULER_ACTIVATED` audit row on a successful install and one `SCHEDULER_DEACTIVATED` row when an open interval is closed; trigger creation/deletion and the audit append are compensated and retried safely. The read side resolves `ACTIVE`, `DEACTIVATED`, `NOT_ACTIVATED`, `ACTIVATION_UNKNOWN`, `EVIDENCE_MISMATCH`, `SCHEDULER_CONFLICT`, `INCONSISTENT` and `ACTIVATION_UNVERIFIABLE` from the trigger state and the explicit evidence. RunLog rows are completion evidence only. The owner status and missed-run review remain read-only, no replay path exists, and the live dispatch guard refuses LIVE email/SMS unless the state is `ACTIVE`. Tests cover activation/idempotence/date boundary, first-execution detection, preview non-completion, pre-activation exclusion, deactivation intervals, unknown/mismatched/duplicate evidence, install/removal failures and retry, reinstallation, and the live-dispatch block.
+
 ### 5.2 Requirement: require actual cross-record consistency before evidence-based reconciliation restores notification eligibility
 
 **Verdict: INSUFFICIENT for multi-record operations — defect confirmed.**
@@ -134,7 +138,7 @@ Acknowledgement is correctly non-trustworthy, and `CONFLICT`/`UNREADABLE` are co
 1. In `classifyTrackedOperation_`, classify writes into consistency groups (all writes of one operation by default; independent per-tenant rows may remain separate groups if the owner prefers to preserve bulk-row reconciliation). Mark a group `SPLIT` when it contains both `PRESENT` and `NOT_APPLIED`.
 2. In `reconcileOperationByEvidence_`, refuse when any group is `SPLIT`; instruct the owner to complete or undo the missing writes. Completing them produces `COMPLETE_AUDIT_PENDING`; undoing them produces `NOT_APPLIED`; both then use the existing safe reconcile path.
 3. Optionally strengthen with the existing relationship validators over the affected tabs before clearing, and record the result in the `OPERATION_RECONCILED` row.
-4. Keep `CONFLICT`, `UNREADABLE` and `COMPLETE_AUDIT_PENDING` behavior unchanged.
+4. Keep `CONFLICT` and `UNREADABLE` behavior unchanged. `COMPLETE_AUDIT_PENDING` still uses the safe reconcile, now gated by cross-record and financial-invariant validation before it clears suppression.
 
 **Required tests.**
 
@@ -146,30 +150,32 @@ Acknowledgement is correctly non-trustworthy, and `CONFLICT`/`UNREADABLE` are co
 6. Reconciliation never writes business tabs and records the verification detail.
 7. Existing `CONFLICT`/`UNREADABLE` refusals and the no-fabricated-audit rule stay green.
 
+**Correction status (Stage 2, branch `fix/production-commissioning-safety`).** Implemented. One operation is one consistency group; a group containing both `PRESENT` and `NOT_APPLIED` writes is `SPLIT`. Evidence-only reconciliation refuses a split operation, and every clearing path now requires a cross-record and financial-invariant report over the affected tabs (tenant→property, lease→tenant, charge→lease/tenant, payment→tenant, allocation→payment/charge, tenant agreement, charge capacity, `POSTED`/`ADJUSTMENT` rules and Tenant Rent ≤ Total Rent). The report is recorded with the recovery evidence. An acknowledgement remains review-only; a split operation can be completed or undone through the normal action and then closed by the existing safe path. A previously acknowledged operation is reclassified so completion/undo can still restore eligibility, and the UI exposes the safe reconcile control for it. On a `FAILED_REVIEW`, evidence reconciliation completes the operation's recorded missing business audits (deduplicated against existing audits) so a landed write does not lose its Ledger event; it refuses if the audit payload was not embedded. No business audit is fabricated, no business tab is rewritten, and an unresolved or inconsistent operation stays suppressed at preview and dispatch. Tests cover tenant/lease split, import split, bulk same-tab rows (explicitly one group), completion and undo recovery, acknowledged silent completion, header/schema mismatch, relationship failure, financial-invariant failure, suppression and no-fabricated-audit behavior.
+
 ### 5.3 Effect on production
 
-Either open defect is sufficient to keep production NO-GO. Stage 1 does not implement corrections. The owner must authorize a bounded safety increment (proposed Stage 2) before either requirement can be marked satisfied.
+Either defect was sufficient to keep production NO-GO. Stage 2 implements both corrections on an unmerged branch. They become part of the accepted baseline only after independent review, all local and remote gates, and owner re-acceptance. Until then, production remains NO-GO and delivery remains disabled.
 
 ## 6. PRE-01 data mapping
 
-PRE-01 remains blocked on the owner's redacted source sample. The intake checklist, canonical destination fields, mapping worksheet, validations and owner decisions are defined in `docs/PRE-01-DATA-MAPPING.md`. No source mapping is invented in this repository.
+PRE-01 now uses the landlord-facing `Rental_Information_Template_v4.xlsx` instead of a redacted source sample. The field-by-field mapping, deterministic transformations, required information, validation gates, remaining gaps and necessary template corrections are defined in `docs/ONBOARDING-DATA-MAPPING.md`; `docs/PRE-01-DATA-MAPPING.md` is the control record. The completed template and signed worksheet are still required; no mapping is claimed as migrated and no source layout is invented.
 
 ## 7. Readiness decision
 
 **Production: NO-GO.** Reasons, in order:
 
-1. The two Stage 1 safety requirements are insufficient (§5).
-2. PRE-01 through PRE-10 external evidence and owner decisions remain open (§4).
+1. The two Stage 1 safety corrections are implemented but not yet independently reviewed, merged or re-accepted (§5).
+2. PRE-01 through PRE-10 external evidence and owner decisions remain open (§4); the onboarding template has no completed landlord data yet.
 3. Delivery is disabled end-to-end; no trigger, deployment, provider registration, consent attestation or activation authorization exists.
-4. Feature freeze is in effect; behavior changes require a new authorization and re-acceptance.
+4. Feature freeze is in effect; the Stage 2 behavior change requires review and a new owner re-acceptance before it becomes the accepted baseline.
 
 ## 8. Exact next owner actions
 
 | # | Action | Owner decision/evidence | Blocks |
 |---|---|---|---|
-| 1 | Authorize or reject a bounded Stage 2 safety increment for §5.1 and §5.2, with the corrections and tests named there | Named authorization in the current task | Any safety correction |
-| 2 | Decide whether the local annotated tag `inc-13-accepted` should be pushed to the remote; do not push it before that decision | Tag publication decision | Remote acceptance marker |
-| 3 | Provide the PRE-01 redacted source sample and complete the mapping worksheet in `docs/PRE-01-DATA-MAPPING.md` | Signed mapping worksheet | PRE-01, PRE-02, PRE-03 |
+| 1 | Review and re-accept the Stage 2 safety corrections (scheduler activation boundary; split-operation reconciliation) after independent review and remote CI | Written re-acceptance and a new tag if the behavior is accepted | Accepted baseline, Stage 2 exit |
+| 2 | Confirm the pushed annotated tag `inc-13-accepted` remains the immutable Stage 1 reference; Stage 2 does not alter `8c2e94a` | Acceptance-marker confirmation | Baseline integrity |
+| 3 | Complete `Rental_Information_Template_v4.xlsx` and sign the mapping worksheet in `docs/ONBOARDING-DATA-MAPPING.md` | Signed mapping worksheet | PRE-01, PRE-02, PRE-03 |
 | 4 | Decide whether legacy ledger history (`Charges`, `Payments`, `Allocations`, `FeePolicies`, `Holds`, `Reconciliation`) is migrated or started fresh | Explicit Tier B decision | Migration scope |
 | 5 | Approve the reconciliation procedure and verifiable-state rule (PRE-05) | Written sign-off | PRE-05 |
 | 6 | Supply PRE-02/03/04/08/09 roster, lease, per-lease fee, timezone/window, production templates and retry policy | Owner-approved configuration | Production scheduling |
@@ -186,3 +192,7 @@ PRE-01 remains blocked on the owner's redacted source sample. The intake checkli
 | 2026-12-03 | Feature freeze effective | This document §2 |
 | 2026-12-03 | Stage 1 safeguard verification: both requirements insufficient | This document §5 |
 | 2026-12-03 | PRE-01 mapping requirements issued | `docs/PRE-01-DATA-MAPPING.md` |
+| 2026-12-03 | Stage 1 documentation committed (`8c4da32`) and annotated tag `inc-13-accepted` pushed (target `8c2e94a`) | Git remote |
+| 2026-12-03 | Owner authorized Stage 2 safety corrections on `fix/production-commissioning-safety` | Owner Stage 2 instruction |
+| 2026-12-03 | Scheduler activation boundary and split-operation reconciliation implemented with focused tests; independent review and re-acceptance pending | `docs/INC-14-STAGE2-REPORT.md` |
+| 2026-12-03 | PRE-01 intake replaced with `Rental_Information_Template_v4.xlsx`; field mapping and gaps recorded | `docs/ONBOARDING-DATA-MAPPING.md` |

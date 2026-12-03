@@ -1255,6 +1255,14 @@ function dailySmsDispatcher_() {
   if (mode !== SMS_MODE_LIVE_) {
     return smsDispatchResult_('MODE_NOT_LIVE', 'SMS_MODE_NOT_LIVE', { mode: mode });
   }
+  var dispatchGuard = schedulerLiveDispatchGuard_();
+  if (!dispatchGuard.allowed) {
+    return smsDispatchResult_('BLOCKED', dispatchGuard.error_code, {
+      mode: mode,
+      activation_state: dispatchGuard.state,
+      errors: [dispatchGuard.message],
+    });
+  }
   return runSmsDispatchForDate_('', 'SCHEDULED');
 }
 
@@ -1264,6 +1272,22 @@ function dailySmsDispatcher_() {
  */
 function dispatchScheduledChannels_() {
   requireScheduledOwner_();
+  // A live channel requires a verified ACTIVE activation boundary. Check once
+  // before either channel runs; each entry point re-checks independently too.
+  var dispatchGuard = schedulerLiveDispatchGuard_();
+  if (!dispatchGuard.allowed) {
+    var blockedModes = notificationChannelModes_();
+    return {
+      success: false,
+      activation_state: dispatchGuard.state,
+      email: schedulerBlockedDispatchResult_(dispatchGuard),
+      sms: smsDispatchResult_('BLOCKED', dispatchGuard.error_code, {
+        mode: blockedModes.sms,
+        activation_state: dispatchGuard.state,
+        errors: [dispatchGuard.message],
+      }),
+    };
+  }
   var emailResult;
   try {
     emailResult = dailyDispatcher_();

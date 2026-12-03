@@ -997,6 +997,12 @@ function createWorkbookRuntime(options = {}) {
       getEffectiveUser: () => ({ getEmail: () => options.effective || OWNER }),
       getScriptTimeZone: () => TZ,
     },
+    ...(options.triggers ? {
+      ScriptApp: {
+        EventType: { CLOCK: 'CLOCK' },
+        getProjectTriggers: () => options.triggers,
+      },
+    } : {}),
     Utilities: { sleep: () => {} },
     Logger: { log: () => {} },
     HtmlService: { createTemplateFromFile: () => ({ evaluate: () => ({}) }) },
@@ -1199,7 +1205,25 @@ test('SEC-03: the dry-run path touches no provider, trigger or URL API', () => {
 });
 
 test('getNotificationScheduleStatus reports due and missed evidence read-only', () => {
-  const { context, shared } = createWorkbookRuntime();
+  const tabs = JSON.parse(JSON.stringify(FIXTURE));
+  tabs.AuditLog = (tabs.AuditLog || []).concat([{
+    audit_id: 'AUD-90001', at: '2026-09-01T08:00:00-04:00',
+    actor: OWNER, action: 'SCHEDULER_ACTIVATED', entity_type: 'SCHEDULER',
+    entity_id: 'DAILY', reason: '', before_redacted: '',
+    after_redacted: JSON.stringify({
+      v: 1, event: 'ACTIVATED', handler: 'dispatchScheduledChannels_',
+      trigger_id: 'trigger-1', time_zone: TZ, hour: 9,
+      first_expected_date: '2026-09-01', activated_at: '2026-09-01T08:00:00-04:00',
+    }),
+  }]);
+  const { context, shared } = createWorkbookRuntime({
+    tabs,
+    triggers: [{
+      getHandlerFunction: () => 'dispatchScheduledChannels_',
+      getEventType: () => 'CLOCK',
+      getUniqueId: () => 'trigger-1',
+    }],
+  });
   shared.writes = 0;
   const status = context.getNotificationScheduleStatus('2026-12-06');
   assert.equal(status.success, true);
