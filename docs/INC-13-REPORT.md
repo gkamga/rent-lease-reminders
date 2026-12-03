@@ -8,10 +8,10 @@
 | Branch | `inc-13-production-hardening` |
 | Implementation commit | `b5102bf` |
 | Final PR HEAD | See the pull request (report/docs commits follow the implementation commit) |
-| Pull request | `<PR_URL>` |
+| Pull request | **#32** — https://github.com/gkamga/rent-lease-reminders/pull/32 → `main` |
 | Local gates | **PASS** — 946 Node + 15 Python = 961 tests, 0 failures; lint, data validation and security scan pass (164 files); protected fixtures unchanged; `npm audit --audit-level=high` 0 vulnerabilities |
 | Oracles | Notifications 300/300; aggregate runs 3/3; financial balances 194/194; protected fixtures 24/24 |
-| Remote CI | `<CI_RESULT>` |
+| Remote CI | Pending on the report/docs commit; see the PR checks |
 
 ---
 
@@ -261,3 +261,14 @@ Steps 1–6 are read-only preparation. Steps 7–10 change the DEV project and r
 10. **Synthetic fixtures are unchanged.** `T-007`/`T-016` are not pre-paused in the protected baseline; a fixture change would require the D4 independent review and separate owner authorization.
 11. **No automatic missed-run replay and no automatic retry of ambiguous provider outcomes.** Recovery is an explicit owner action.
 12. **The full scheduler installation/removal and production activation remain separately authorized.** INC-13 implements the safety, evidence and review interfaces; it does not activate delivery.
+
+## 12. Pull request record
+
+| Item | Value |
+|---|---|
+| Pull request | **#32** — https://github.com/gkamga/rent-lease-reminders/pull/32 → `main` |
+| Base | `main` @ `7f293c8` |
+| Implementation commit | `b5102bf` |
+| Report/docs commits | `fdaf0d4` and the follow-up report commits on the branch |
+| Remote CI | Pending on the report/docs commit; see the PR checks |
+| Merge / deployment | **Not performed** (not authorized by INC-13) |
