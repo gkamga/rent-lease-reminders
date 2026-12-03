@@ -294,23 +294,53 @@ function findScheduledRunRowByJobDate_(runRows, jobName, runDate) {
 }
 
 /**
- * Earliest recorded scheduled (non-preview) run for a notification workflow.
- * There is no persisted trigger-install timestamp, so this is the evidence
- * boundary: dates before it predate any recorded scheduled execution and are
- * not assessed as missed runs. An empty result means no scheduled execution
- * has ever been recorded, so no date is a missed scheduled run.
+ * Live dispatch requires a verified ACTIVE scheduler activation boundary. Dry
+ * runs and TEST dispatches are not blocked by activation state (they deliver
+ * nothing), but a LIVE email or SMS dispatch is refused whenever the explicit
+ * trigger/evidence state cannot prove that the scheduler is active.
+ *
+ * Read-only: it never installs, removes or repairs a trigger and never replays
+ * a missed run.
  */
-function schedulingActivationDate_(runRows) {
-  var earliest = '';
-  for (var i = 0; i < (runRows || []).length; i++) {
-    var row = runRows[i];
-    if (isPreviewRunRow_(row)) {continue;}
-    if (NOTICE_TYPES_.indexOf(String(row.job_name || '')) === -1) {continue;}
-    var day = normalizeDateOnlyValue_(row.scheduled_for);
-    if (!isValidDateOnly_(day)) {continue;}
-    if (!earliest || compareDateOnly_(day, earliest) < 0) {earliest = day;}
+function schedulerLiveDispatchGuard_() {
+  var modes = notificationChannelModes_();
+  var liveRequested = modes.email === 'LIVE' || modes.sms === 'LIVE';
+  // A mode that could not be resolved is not safe evidence that delivery is
+  // off. Evaluate activation state so a transient read failure cannot skip the
+  // live-dispatch boundary while the next mode read succeeds as LIVE.
+  var modeUnknown = modes.email === 'INVALID' || modes.sms === 'INVALID';
+  if (!liveRequested && !modeUnknown) {
+    return { allowed: true, required: false, state: 'NOT_REQUIRED', activation: null };
   }
-  return earliest;
+  var activation = schedulerActivationState_(
+    safeGetRows_('AuditLog'), schedulerInstallationState_()
+  );
+  if (activation.state === SCHEDULER_STATE_ACTIVE_) {
+    return { allowed: true, required: true, state: activation.state, activation: activation };
+  }
+  return {
+    allowed: false,
+    required: true,
+    state: activation.state,
+    activation: activation,
+    error_code: 'SCHEDULER_ACTIVATION_REVIEW_REQUIRED',
+    message: 'Live dispatch is blocked because the scheduler activation state is ' +
+      activation.state + '. Review the activation evidence before sending.',
+  };
+}
+
+/** Fail-closed scheduled-result shape used when the live dispatch guard blocks. */
+function schedulerBlockedDispatchResult_(guard) {
+  return {
+    success: false,
+    mode: 'BLOCKED',
+    error_code: guard.error_code || 'SCHEDULER_ACTIVATION_REVIEW_REQUIRED',
+    activation_state: guard.state,
+    errors: [guard.message || 'Live dispatch is blocked by the scheduler activation state.'],
+    warnings: [],
+    workflows: {},
+    due_types: [],
+  };
 }
 
 function nextForcedSequence_(runRows, runDate, noticeType) {
@@ -573,15 +603,18 @@ function getNotificationScheduleStatus(runDate) {
   var invalidModes = modes.email === 'INVALID' || modes.sms === 'INVALID';
   var deliveryExpectation = (modes.email === 'LIVE' || modes.sms === 'LIVE')
     ? 'LIVE' : (invalidModes ? 'UNKNOWN' : 'DISABLED');
-  // The assessment is bounded by evidence of scheduled execution, not only by
-  // the calendar: dates before the earliest recorded non-preview run predate
-  // scheduling activation, and a preview (recorded dry run) never proves a
-  // scheduled workflow completed.
-  var activationDate = schedulingActivationDate_(runRows);
-  if (activationDate) {
+  // The assessment is bounded by the explicit activation boundary persisted
+  // under the AuditLog, not by RunLog evidence: a missed first execution has no
+  // RunLog row, and a preview (recorded dry run) never proves a scheduled
+  // workflow completed. Dates before activation and dates inside an
+  // intentionally disabled interval are not assessed.
+  var scheduler = schedulerInstallationState_();
+  var activation = schedulerActivationState_(safeGetRows_('AuditLog'), scheduler);
+  var activationDate = activation.activation_date;
+  if (activation.assessment_available) {
     for (var back = 1; back <= MISSED_RUN_REVIEW_DAYS_; back++) {
       var day = addDaysToDateOnly_(resolved.date, -back);
-      if (!day || compareDateOnly_(day, activationDate) < 0) {continue;}
+      if (!day || !isDateInSchedulerActiveInterval_(activation.intervals, day)) {continue;}
       var dayTypes = determineDueNoticeTypes_(day, leases);
       for (var d = 0; d < dayTypes.length; d++) {
         var missedType = dayTypes[d];
@@ -603,8 +636,6 @@ function getNotificationScheduleStatus(runDate) {
     }
   }
 
-  var scheduler = schedulerInstallationState_();
-
   return {
     success: true,
     mode: 'DRY_RUN',
@@ -620,7 +651,15 @@ function getNotificationScheduleStatus(runDate) {
     missed: missed,
     missed_review_days: MISSED_RUN_REVIEW_DAYS_,
     scheduling_activation_date: activationDate,
-    missed_assessment_active: !!activationDate,
+    scheduling_activation_state: activation.state,
+    scheduling_activation_review_required: activation.review_required,
+    scheduling_dispatch_blocked: activation.dispatch_blocked,
+    scheduling_activation_issues: activation.issues,
+    scheduling_intervals: activation.intervals.map(function (interval) {
+      return { start: interval.start, end: interval.end, trigger_id: interval.trigger_id };
+    }),
+    scheduling_evidence_count: activation.evidence_count,
+    missed_assessment_active: activation.assessment_available,
     delivery_expectation: deliveryExpectation,
     channel_modes: modes,
     run_health: buildSchedulerRunHealth_(runRows),
@@ -628,9 +667,11 @@ function getNotificationScheduleStatus(runDate) {
     scheduler_compatible: scheduler.compatible,
     scheduler_conflict: scheduler.conflict,
     scheduler_handler: scheduler.handler,
-    scheduler_note: scheduler.installed
-      ? 'Daily dual-channel scheduler is installed.'
-      : 'Scheduler not installed; dry run only.',
+    scheduler_note: activation.review_required
+      ? 'Scheduler activation state requires review (' + activation.state + '); live dispatch is blocked.'
+      : (scheduler.installed
+        ? 'Daily dual-channel scheduler is installed.'
+        : 'Scheduler not installed; dry run only.'),
     errors: [],
   };
 }
@@ -666,6 +707,28 @@ function getMissedRunReview_(runDate, _options) {
   }
 
   var dueTypes = determineDueNoticeTypes_(resolved.date, data.Leases || []);
+  var runRows = safeGetRows_('RunLog');
+  var scheduler = schedulerInstallationState_();
+  var activation = schedulerActivationState_(safeGetRows_('AuditLog'), scheduler);
+  var activationDate = activation.activation_date;
+
+  // An unverifiable or inconsistent activation state cannot establish that a
+  // date was a missed scheduled run. It stays read-only and review-required;
+  // live dispatch is blocked until the trigger/evidence disagreement is fixed.
+  if (activation.review_required) {
+    return {
+      success: true, run_date: resolved.date, due_types: dueTypes,
+      missed_types: [], auto_replay: false, review_required: true,
+      reason: 'ACTIVATION_STATE_UNVERIFIED',
+      scheduling_activation_date: activationDate,
+      scheduling_activation_state: activation.state,
+      scheduling_activation_issues: activation.issues,
+      message: 'The scheduler activation state requires owner review (' +
+        activation.state + '); no missed-run conclusion is made and nothing is replayed.',
+      workflows: {}, errors: [],
+    };
+  }
+
   if (dueTypes.length === 0) {
     return {
       success: true, run_date: resolved.date, due_types: [],
@@ -675,18 +738,29 @@ function getMissedRunReview_(runDate, _options) {
     };
   }
 
-  // A date before the earliest recorded non-preview scheduled run predates
-  // scheduling activation (or no scheduled execution has ever been recorded),
-  // so it cannot be a missed scheduled run.
-  var runRows = safeGetRows_('RunLog');
-  var activationDate = schedulingActivationDate_(runRows);
-  if (!activationDate || compareDateOnly_(resolved.date, activationDate) < 0) {
+  // A date before the explicit activation boundary predates scheduling, so it
+  // cannot be a missed scheduled run. A date inside an intentionally disabled
+  // interval is an expected gap, never an outage.
+  if (!activation.intervals.length ||
+      compareDateOnly_(resolved.date, activation.intervals[0].start) < 0) {
     return {
       success: true, run_date: resolved.date, due_types: dueTypes,
       missed_types: [], auto_replay: false, review_required: false,
       reason: 'BEFORE_SCHEDULING_ACTIVATION',
       scheduling_activation_date: activationDate,
-      message: 'This date is before any recorded scheduled execution; it is not a missed run.',
+      scheduling_activation_state: activation.state,
+      message: 'This date is before the explicit scheduler activation boundary; it is not a missed run.',
+      workflows: {}, errors: [],
+    };
+  }
+  if (!isDateInSchedulerActiveInterval_(activation.intervals, resolved.date)) {
+    return {
+      success: true, run_date: resolved.date, due_types: dueTypes,
+      missed_types: [], auto_replay: false, review_required: false,
+      intentionally_disabled: true, reason: 'SCHEDULER_DEACTIVATED_INTERVAL',
+      scheduling_activation_date: activationDate,
+      scheduling_activation_state: activation.state,
+      message: 'The scheduler was intentionally disabled on this date; it is not a missed run.',
       workflows: {}, errors: [],
     };
   }
@@ -788,6 +862,7 @@ function getSchedulerHealth_() {
   var runRows = safeGetRows_('RunLog');
   var health = buildSchedulerRunHealth_(runRows);
   var modes = notificationChannelModes_();
+  var activation = schedulerActivationState_(safeGetRows_('AuditLog'), scheduler);
   return {
     success: true,
     scheduler_available: !!scheduler.available,
@@ -795,6 +870,11 @@ function getSchedulerHealth_() {
     scheduler_compatible: !!scheduler.compatible,
     scheduler_conflict: !!scheduler.conflict,
     scheduler_handler: scheduler.handler || 'dispatchScheduledChannels_',
+    scheduler_activation_state: activation.state,
+    scheduler_activation_review_required: activation.review_required,
+    scheduler_dispatch_blocked: activation.dispatch_blocked,
+    scheduler_activation_date: activation.activation_date,
+    scheduler_activation_issues: activation.issues,
     channel_modes: modes,
     run_health: health,
     errors: [],
@@ -889,6 +969,12 @@ function getRecentReminders_(limit) {
  */
 function dailyDispatcher_() {
   requireScheduledOwner_();
+  // Live delivery requires a verified ACTIVE scheduler activation boundary.
+  // Dry runs and TEST mode deliver nothing and keep their existing behavior.
+  var dispatchGuard = schedulerLiveDispatchGuard_();
+  if (!dispatchGuard.allowed) {
+    return schedulerBlockedDispatchResult_(dispatchGuard);
+  }
   // INC-07: LIVE is dispatched only from this scheduled entry point. TEST and
   // DISABLED keep the INC-06 dry-run behavior and never send automatically.
   if (resolveEmailMode_(readEmailScriptProperties_()) === EMAIL_MODE_LIVE_) {

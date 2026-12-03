@@ -414,6 +414,18 @@ test('email and SMS scheduled entries are independent', () => {
   assert.notEqual(result.email, undefined);
 });
 
+test('the LIVE SMS scheduled entry is blocked without activation evidence', () => {
+  const data = workbook('LIVE');
+  const rt = createEmailRuntime({ properties: liveProperties(), tabs: data, now: NOW });
+  const rowsBefore = smsRows(rt).length;
+
+  const result = rt.context.dailySmsDispatcher_();
+  assert.equal(result.status, 'BLOCKED');
+  assert.equal(result.reasonCode, 'SCHEDULER_ACTIVATION_REVIEW_REQUIRED');
+  assert.equal(result.counts.attempted, 0);
+  assert.equal(smsRows(rt).length, rowsBefore, 'no SMS row is written');
+});
+
 test('one channel throwing never suppresses the other scheduled channel', () => {
   const data = fixtureData();
   const rt = createEmailRuntime({ properties: {

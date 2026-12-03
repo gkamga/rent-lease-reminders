@@ -187,7 +187,10 @@ function createRuntime(options = {}) {
     MailApp: { sendEmail: () => {} },
     GmailApp: {},
     UrlFetchApp: { fetch: () => ({}) },
-    ScriptApp: { getProjectTriggers: () => [] },
+    ScriptApp: {
+      EventType: { CLOCK: 'CLOCK' },
+      getProjectTriggers: () => (options.triggers || []),
+    },
     Utilities: { sleep: () => {}, formatDate: () => '', computeDigest: () => [] },
     Logger: { log: () => {} },
     HtmlService: { createTemplateFromFile: () => ({ evaluate: () => ({}) }) },
@@ -215,6 +218,61 @@ function populateSheet(context, ss, tabName, rows) {
 
 function rowFor(cols, object) {
   return cols.map(c => (object[c] !== undefined ? object[c] : ''));
+}
+
+function resetSheetRows(ss, tabName) {
+  const sheet = ss.getSheetByName(tabName);
+  if (!sheet) { return; }
+  sheet.rows = [];
+  sheet.lastRow_ = 1;
+  sheet.lastCol_ = 0;
+  sheet.writeCount = 0;
+  sheet.failAt = 0;
+}
+
+function schedulerTrigger(id = 'trigger-active') {
+  return {
+    getHandlerFunction: () => 'dispatchScheduledChannels_',
+    getEventType: () => 'CLOCK',
+    getUniqueId: () => id,
+  };
+}
+
+function schedulerEvidence(action, payload, at = '2026-09-01T08:00:00-04:00') {
+  return {
+    audit_id: 'AUD-' + (action === 'SCHEDULER_ACTIVATED' ? '10001' : '10002'),
+    at,
+    actor: 'owner@foundation.test',
+    action,
+    entity_type: 'SCHEDULER',
+    entity_id: 'DAILY',
+    reason: '',
+    before_redacted: '',
+    after_redacted: JSON.stringify({
+      v: 1,
+      event: action === 'SCHEDULER_ACTIVATED' ? 'ACTIVATED' : 'DEACTIVATED',
+      handler: 'dispatchScheduledChannels_',
+      trigger_id: 'trigger-active',
+      time_zone: 'America/New_York',
+      hour: 9,
+      ...payload,
+    }),
+  };
+}
+
+function activationEvidence(firstExpected = '2026-09-01', at = '2026-09-01T08:00:00-04:00') {
+  return schedulerEvidence('SCHEDULER_ACTIVATED', {
+    first_expected_date: firstExpected,
+    activated_at: at,
+  }, at);
+}
+
+function deactivationEvidence(effectiveDate, at = '2026-11-20T08:00:00-05:00') {
+  return schedulerEvidence('SCHEDULER_DEACTIVATED', {
+    effective_date: effectiveDate,
+    deactivated_at: at,
+    removed_triggers: 1,
+  }, at);
 }
 
 // =====================================================================
@@ -788,50 +846,540 @@ test('trustworthy recovery outcomes stop suppression', () => {
   }
 });
 
-test('an acknowledged operation stays blocking until evidence establishes its records', () => {
-  const ss = new MockSpreadsheet('INC-13 acknowledged');
+function splitSaveSetup(label) {
+  const ss = new MockSpreadsheet(label);
   const rt = createRuntime({ ss });
-  populateSheet(rt.context, ss, 'Tenants', [
-    { tenant_id: 'T-001', name: 'One', property_id: 'PROP-1', active: 'True' },
-    { tenant_id: 'T-002', name: 'Two', property_id: 'PROP-1', active: 'True' },
-  ]);
-  const live = rt.context.getRows_('Tenants');
-  const digestOf = id => rt.context.operationRowDigest_(
-    'Tenants', live.find(row => row.tenant_id === id));
-  populateSheet(rt.context, ss, 'AuditLog', [
-    operationRow('OPERATION_STARTED', 'OP-00010', {
-      action: 'TENANT_SAVE',
-      // Every affected record is in a verifiable state: T-001 matches its
-      // after-state, T-002 still matches its before-state (PARTIAL).
-      writes: [
-        { tab: 'Tenants', key: 'tenant_id', id: 'T-001', after_digest: digestOf('T-001') },
-        { tab: 'Tenants', key: 'tenant_id', id: 'T-002', before_digest: digestOf('T-002') },
-      ],
-    }),
-    operationRow('OPERATION_RECOVERED', 'OP-00010', {
-      operation_id: 'OP-00010', outcome: 'ACKNOWLEDGED_PARTIAL',
-    }),
-  ]);
+  populateSheet(rt.context, ss, 'Properties', [{
+    property_id: 'PROP-WR-01', property_label: 'Demo', address_1: '1 Way', city: 'X',
+    state: 'GA', zip: '1', time_zone: 'America/New_York', owner_id: 'OWN-001',
+    location_is_fictional: 'True', unit: '', active: 'True', updated_at: 'x',
+  }]);
+  populateSheet(rt.context, ss, 'Tenants', [{
+    tenant_id: 'T-001', name: 'Tenant One', first_name: 'Tenant', last_name: 'One',
+    property: 'Demo', property_id: 'PROP-WR-01', unit: 'Unit-1',
+    email: 'tenant.one@rent-fixture.test', phone_e164: '+14785550101', city: '', state: '', zip: '',
+    active: 'True', email_allowed: 'True', sms_consent: 'False', sms_opt_out: 'False',
+    preferred_channel: 'BOTH', occupancy: 'OCCUPIED', reminders_paused: 'False',
+    reminders_paused_reason: '', reminders_paused_until: '', updated_at: 'old',
+  }]);
+  populateSheet(rt.context, ss, 'Leases', [{
+    lease_id: 'L-001', tenant_id: 'T-001', start_date: '2026-01-01',
+    end_date: '2027-12-31', rent_cents: '150000', tenant_rent_cents: '150000',
+    due_day: '1', status: 'ACTIVE', renewal_status: 'PENDING',
+    superseded_by_lease_id: '', late_fee_policy_id: '', late_fee_cents: '0',
+    updated_at: 'lease-old',
+  }]);
+  populateSheet(rt.context, ss, 'AuditLog', []);
+  const leaseSheet = ss.getSheetByName('Leases');
+  leaseSheet.writeCount = 0;
+  leaseSheet.failAt = 1; // Tenants lands, Leases does not
+
+  const payload = {
+    tenant_id: 'T-001', name: 'Tenant One', property_id: 'PROP-WR-01', unit: 'Unit-2',
+    email: 'tenant.one@rent-fixture.test', phone_e164: '+14785550101',
+    city: '', state: '', zip: '', active: 'True', email_allowed: 'True',
+    preferred_channel: 'BOTH', occupancy: 'OCCUPIED',
+    rent_cents: '180000', tenant_rent_cents: '45000',
+  };
+  const failed = rt.context.saveTenant_(payload);
+  assert.equal(failed.success, false);
+  assert.equal(failed.partial, true);
+  leaseSheet.writeCount = 0;
+  leaseSheet.failAt = 0;
+  return { ss, rt, payload, operationId: failed.operation_id };
+}
+
+test('a split operation stays blocking after acknowledgement; completing it enables safe recovery', () => {
+  const { rt, payload, operationId } = splitSaveSetup('INC-13 split recovery');
 
   const report = rt.context.getOperationRecoveryReport_();
-  assert.equal(report.unresolved_count, 0);
   assert.equal(report.blocking_count, 1);
-  assert.equal(report.blocking_operations[0].operation_id, 'OP-00010');
   assert.equal(report.blocking_operations[0].status, 'PARTIAL');
-  assert.equal(report.blocking_operations[0].acknowledged, true);
+  assert.equal(report.blocking_operations[0].split, true,
+    'the whole operation is one consistency group and it is split');
+  assert.equal(report.blocking_operations[0].consistency_groups[0].state, 'SPLIT');
 
-  const resolved = rt.context.reconcileOperationByEvidence_('OP-00010', {
+  const refused = rt.context.reconcileOperationByEvidence_(operationId, {
     confirmed: true, evidence_ref: 'verified workbook check', reason: 'reviewed partial save',
   });
+  assert.equal(refused.success, false);
+  assert.match(refused.errors.join(' '), /split between saved and unsaved records/);
+  assert.equal(rt.context.getOperationRecoveryReport_().blocking_count, 1,
+    'a refused evidence reconciliation leaves the operation suppressed');
+
+  const acknowledged = rt.context.reconcileOperation_(operationId, {
+    acknowledge: true, reason: 'owner reviewed the split save',
+  });
+  assert.equal(acknowledged.success, true);
+  assert.equal(acknowledged.outcome, 'ACKNOWLEDGED_PARTIAL');
+  assert.equal(rt.context.getOperationRecoveryReport_().blocking_count, 1,
+    'acknowledgement never restores eligibility');
+
+  // A refused reconciliation leaves the affected tenant's preview suppressed.
+  const started = rt.context.getRows_('AuditLog')
+    .find(row => row.action === 'OPERATION_STARTED' && row.entity_id === operationId);
+  const previewData = JSON.parse(JSON.stringify(FIXTURE));
+  previewData.AuditLog = (previewData.AuditLog || []).concat([started]);
+  const suppressed = plain(rt.context.buildNotificationPreview_(previewData, '2026-11-25', {
+    timeZone: 'America/New_York', nowIso: '2026-11-25T08:30:00-05:00',
+  }));
+  assert.ok(decisionsFor(suppressed, 'UPCOMING_RENT', 'T-001')
+    .every(d => d.reason_code === 'UNRESOLVED_FINANCIAL_OPERATION'));
+
+  // Complete the missing lease write through the normal action. The original
+  // failed marker makes the old operation FAILED_REVIEW, so the evidence path
+  // (which validates relationships and financial invariants) is the safe close.
+  const retry = rt.context.saveTenant_(payload);
+  assert.equal(retry.success, true, JSON.stringify(retry.errors));
+  const completedClass = rt.context.getOperationRecoveryReport_().blocking_operations[0];
+  assert.equal(completedClass.status, 'FAILED_REVIEW');
+  assert.equal(completedClass.split, false);
+
+  const resolved = rt.context.reconcileOperationByEvidence_(operationId, {
+    confirmed: true, evidence_ref: 'lease write completed', reason: 'verified completed save',
+  });
   assert.equal(resolved.success, true, JSON.stringify(resolved.errors));
-  assert.equal(resolved.classification, 'PARTIAL');
+  assert.equal(resolved.classification, 'FAILED_REVIEW');
+  assert.equal(resolved.audits_added, 1,
+    'the landed tenant write gets its missing business audit');
+  assert.ok(resolved.consistency.checked.indexOf('lease_tenant_refs') !== -1);
   assert.equal(rt.context.getOperationRecoveryReport_().blocking_count, 0);
+  const recoveredAudits = rt.context.getRows_('AuditLog');
+  assert.equal(recoveredAudits.filter(row => row.action === 'TENANT_UPDATED').length, 1,
+    'the tenant update is no longer a lost Ledger event');
+  assert.equal(recoveredAudits.filter(row => row.action === 'LEASE_UPDATED').length, 1,
+    'the retry audit is not duplicated');
+
   const reconciledRows = rt.context.getRows_('AuditLog')
-    .filter(r => r.action === 'OPERATION_RECONCILED');
+    .filter(row => row.action === 'OPERATION_RECONCILED');
   assert.equal(reconciledRows.length, 1);
-  assert.ok(reconciledRows[0].after_redacted.includes('"classification":"PARTIAL"'));
-  assert.ok(reconciledRows[0].after_redacted.includes('"state":"PRESENT"'),
-    'the verified per-write state is recorded as evidence');
+  assert.ok(reconciledRows[0].after_redacted.includes('"state":"PRESENT"'));
+  assert.ok(reconciledRows[0].after_redacted.includes('"consistency"'),
+    'the validation checks are recorded with the reconciliation evidence');
+});
+
+test('a silently interrupted split can be acknowledged, completed and safely reconciled', () => {
+  const { rt, payload, operationId } = splitSaveSetup('INC-13 silent acknowledgement');
+  // Simulate the process dying before the failure marker could be appended.
+  const withoutFailure = rt.context.getRows_('AuditLog')
+    .filter(row => row.action !== 'OPERATION_FAILED');
+  rt.context.setRows_('AuditLog', withoutFailure);
+  assert.equal(rt.context.getOperationRecoveryReport_().blocking_operations[0].status, 'PARTIAL');
+
+  const acknowledged = rt.context.reconcileOperation_(operationId, {
+    acknowledge: true, reason: 'owner reviewed the silent split',
+  });
+  assert.equal(acknowledged.success, true);
+  assert.equal(rt.context.getOperationRecoveryReport_().blocking_count, 1);
+
+  const retry = rt.context.saveTenant_(payload);
+  assert.equal(retry.success, true, JSON.stringify(retry.errors));
+  const classified = rt.context.getOperationRecoveryReport_().blocking_operations[0];
+  assert.equal(classified.status, 'COMPLETE_AUDIT_PENDING');
+  assert.equal(classified.split, false);
+
+  const resolved = rt.context.reconcileOperation_(operationId, {});
+  assert.equal(resolved.success, true, JSON.stringify(resolved.errors));
+  assert.equal(resolved.outcome, 'AUDIT_COMPLETED');
+  assert.equal(rt.context.getOperationRecoveryReport_().blocking_count, 0,
+    'the acknowledged operation can still be safely completed');
+});
+
+test('undoing a split operation through the normal action enables safe recovery', () => {
+  const { rt } = splitSaveSetup('INC-13 split undo');
+  const operationId = rt.context.getOperationRecoveryReport_().blocking_operations[0].operation_id;
+
+  const refused = rt.context.reconcileOperationByEvidence_(operationId, {
+    confirmed: true, evidence_ref: 'checked', reason: 'split',
+  });
+  assert.equal(refused.success, false);
+
+  // Restore the tenant row to its exact before-state through the normal action.
+  const undo = rt.context.saveTenant_({
+    tenant_id: 'T-001', name: 'Tenant One', property_id: 'PROP-WR-01', unit: 'Unit-1',
+    email: 'tenant.one@rent-fixture.test', phone_e164: '+14785550101',
+    city: '', state: '', zip: '', active: 'True', email_allowed: 'True',
+    preferred_channel: 'BOTH', occupancy: 'OCCUPIED',
+    rent_cents: '150000', tenant_rent_cents: '150000',
+  });
+  assert.equal(undo.success, true, JSON.stringify(undo.errors));
+
+  const classified = rt.context.getOperationRecoveryReport_().blocking_operations[0];
+  assert.equal(classified.status, 'NOT_APPLIED');
+  const resolved = rt.context.reconcileOperation_(operationId, {});
+  assert.equal(resolved.success, true, JSON.stringify(resolved.errors));
+  assert.equal(resolved.outcome, 'MARKED_NOT_APPLIED');
+  assert.equal(rt.context.getOperationRecoveryReport_().blocking_count, 0);
+  const pauseAudits = rt.context.getRows_('AuditLog')
+    .filter(row => ['TENANT_UPDATED', 'LEASE_UPDATED'].indexOf(row.action) !== -1);
+  assert.equal(pauseAudits.filter(row => row.reason.indexOf('[op ' + operationId + ']') !== -1).length, 0,
+    'recovery does not fabricate a business audit for the undone operation');
+});
+
+test('an import split across tabs refuses evidence until the missing replacement completes', () => {
+  const ss = new MockSpreadsheet('INC-13 import split');
+  const rt = createRuntime({ ss });
+  populateSheet(rt.context, ss, 'Properties', [{
+    property_id: 'PROP-01', property_label: 'Demo', address_1: '1 Way', city: 'X',
+    state: 'GA', zip: '1', time_zone: 'America/New_York', owner_id: 'OWN-001',
+    location_is_fictional: 'True', unit: '', active: 'True', updated_at: 'x',
+  }]);
+  populateSheet(rt.context, ss, 'Tenants', [{
+    tenant_id: 'T-001', name: 'One', first_name: 'One', last_name: '',
+    property: 'Demo', property_id: 'PROP-01', unit: '1',
+    email: 'one@rent-fixture.test', phone_e164: '', city: '', state: '', zip: '',
+    active: 'True', email_allowed: 'True', sms_consent: 'False', sms_opt_out: 'False',
+    preferred_channel: 'EMAIL', occupancy: 'OCCUPIED', reminders_paused: 'False',
+    reminders_paused_reason: '', reminders_paused_until: '', updated_at: 'old',
+  }]);
+  populateSheet(rt.context, ss, 'Leases', [{
+    lease_id: 'L-001', tenant_id: 'T-001', start_date: '2026-01-01', end_date: '2027-12-31',
+    rent_cents: '150000', tenant_rent_cents: '150000', due_day: '1', status: 'ACTIVE',
+    renewal_status: 'PENDING', superseded_by_lease_id: '', late_fee_policy_id: '',
+    late_fee_cents: '0', updated_at: 'old',
+  }]);
+
+  const currentTenants = rt.context.getRows_('Tenants');
+  const currentLeases = rt.context.getRows_('Leases');
+  const afterTenants = currentTenants.map(row => ({ ...row, name: 'One Updated' }));
+  const afterLeases = currentLeases.map(row => ({ ...row, rent_cents: '160000' }));
+  const intent = {
+    action: 'IMPORT_EXECUTE',
+    audit: [],
+    writes: [
+      {
+        tab: 'Tenants', kind: 'replace', count: afterTenants.length,
+        before_digest: rt.context.operationTabDigest_('Tenants', currentTenants),
+        after_digest: rt.context.operationTabWriteDigest_('Tenants', afterTenants),
+      },
+      {
+        tab: 'Leases', kind: 'replace', count: afterLeases.length,
+        before_digest: rt.context.operationTabDigest_('Leases', currentLeases),
+        after_digest: rt.context.operationTabWriteDigest_('Leases', afterLeases),
+      },
+    ],
+  };
+
+  // Tenants was replaced; Leases was not. This is a split operation.
+  populateSheet(rt.context, ss, 'Tenants', afterTenants);
+  populateSheet(rt.context, ss, 'AuditLog', []);
+  rt.context.appendAuditEntriesUnderLock_([operationRow(
+    'OPERATION_STARTED', 'OP-00020', intent
+  )]);
+
+  const report = rt.context.getOperationRecoveryReport_();
+  assert.equal(report.blocking_operations[0].split, true);
+  const refused = rt.context.reconcileOperationByEvidence_('OP-00020', {
+    confirmed: true, evidence_ref: 'tabs compared', reason: 'looks consistent',
+  });
+  assert.equal(refused.success, false);
+  assert.match(refused.errors.join(' '), /split between saved and unsaved records/);
+  assert.equal(rt.context.getOperationRecoveryReport_().blocking_count, 1);
+
+  // Complete the missing replacement through the normal import path (the same
+  // whole-tab replacement), then the safe reconcile can finish the audit.
+  populateSheet(rt.context, ss, 'Leases', afterLeases);
+  const classified = rt.context.getOperationRecoveryReport_().blocking_operations[0];
+  assert.equal(classified.status, 'COMPLETE_AUDIT_PENDING');
+  assert.equal(classified.split, false);
+  const resolved = rt.context.reconcileOperation_('OP-00020', {});
+  assert.equal(resolved.success, true, JSON.stringify(resolved.errors));
+  assert.equal(resolved.outcome, 'AUDIT_ALREADY_PRESENT');
+  assert.equal(rt.context.getOperationRecoveryReport_().blocking_count, 0);
+});
+
+test('independent same-tab rows are still one consistency group and must converge', () => {
+  const ss = new MockSpreadsheet('INC-13 bulk group');
+  const rt = createRuntime({ ss });
+  populateSheet(rt.context, ss, 'Properties', [{
+    property_id: 'PROP-01', property_label: 'Demo', address_1: '1 Way', city: 'X',
+    state: 'GA', zip: '1', time_zone: 'America/New_York', owner_id: 'OWN-001',
+    location_is_fictional: 'True', unit: '', active: 'True', updated_at: 'x',
+  }]);
+  const base = {
+    property: 'Demo', property_id: 'PROP-01', unit: '1',
+    email_allowed: 'True', sms_consent: 'False', sms_opt_out: 'False',
+    preferred_channel: 'EMAIL', occupancy: 'OCCUPIED', reminders_paused: 'False',
+    reminders_paused_reason: '', reminders_paused_until: '', updated_at: 'old',
+    email: '', phone_e164: '', city: '', state: '', zip: '', active: 'True',
+  };
+  populateSheet(rt.context, ss, 'Tenants', [
+    { ...base, tenant_id: 'T-001', name: 'One', first_name: 'One', last_name: '' },
+    { ...base, tenant_id: 'T-002', name: 'Two', first_name: 'Two', last_name: '' },
+  ]);
+  const before = rt.context.getRows_('Tenants');
+  const after = before.map(row => ({
+    ...row, name: row.name + ' Authorized',
+  }));
+
+  // T-001 landed; T-002 did not.
+  populateSheet(rt.context, ss, 'Tenants', [after[0], before[1]]);
+  populateSheet(rt.context, ss, 'AuditLog', []);
+  rt.context.appendAuditEntriesUnderLock_([operationRow(
+    'OPERATION_STARTED', 'OP-00021', {
+      action: 'TENANT_SMS_AUTHORIZE_BULK',
+      audit: [],
+      writes: [0, 1].map(index => ({
+        tab: 'Tenants', key: 'tenant_id', id: after[index].tenant_id, kind: 'update',
+        before_digest: rt.context.operationRowDigest_('Tenants', before[index]),
+        after_digest: rt.context.operationRowDigest_('Tenants', after[index]),
+      })),
+    }
+  )]);
+
+  const refused = rt.context.reconcileOperationByEvidence_('OP-00021', {
+    confirmed: true, evidence_ref: 'bulk reviewed', reason: 'per-row states verified',
+  });
+  assert.equal(refused.success, false);
+  assert.match(refused.errors.join(' '), /split between saved and unsaved records/,
+    'same-tab rows are not independent groups');
+
+  populateSheet(rt.context, ss, 'Tenants', after);
+  const resolved = rt.context.reconcileOperation_('OP-00021', {});
+  assert.equal(resolved.success, true, JSON.stringify(resolved.errors));
+  assert.equal(rt.context.getOperationRecoveryReport_().blocking_count, 0);
+});
+
+test('a dependency header mismatch fails consistency validation', () => {
+  const ss = new MockSpreadsheet('INC-13 header mismatch');
+  const rt = createRuntime({ ss });
+  populateSheet(rt.context, ss, 'Properties', [{
+    property_id: 'PROP-01', property_label: 'Demo', address_1: '1 Way', city: 'X',
+    state: 'GA', zip: '1', time_zone: 'America/New_York', owner_id: 'OWN-001',
+    location_is_fictional: 'True', unit: '', active: 'True', updated_at: 'x',
+  }]);
+  populateSheet(rt.context, ss, 'Tenants', [{
+    tenant_id: 'T-001', name: 'One', first_name: 'One', last_name: '',
+    property: 'Demo', property_id: 'PROP-01', unit: '1',
+    email: 'one@rent-fixture.test', phone_e164: '', city: '', state: '', zip: '',
+    active: 'True', email_allowed: 'True', sms_consent: 'False', sms_opt_out: 'False',
+    preferred_channel: 'EMAIL', occupancy: 'OCCUPIED', reminders_paused: 'False',
+    reminders_paused_reason: '', reminders_paused_until: '', updated_at: 'old',
+  }]);
+  const leases = ss.insertSheet('Leases');
+  leases.setValuesAt(1, 1, [['lease_id']]); // schema-incompatible header
+  const tenant = rt.context.getRows_('Tenants')[0];
+  populateSheet(rt.context, ss, 'AuditLog', []);
+  rt.context.appendAuditEntriesUnderLock_([operationRow(
+    'OPERATION_STARTED', 'OP-00026', {
+      action: 'TENANT_SAVE', audit: [],
+      writes: [{
+        tab: 'Tenants', key: 'tenant_id', id: 'T-001', kind: 'update',
+        after_digest: rt.context.operationRowDigest_('Tenants', tenant),
+      }],
+    }
+  )]);
+
+  const refused = rt.context.reconcileOperation_('OP-00026', {});
+  assert.equal(refused.success, false);
+  assert.match(refused.errors.join(' '), /Leases header does not match the current schema/);
+  assert.equal(rt.context.getOperationRecoveryReport_().blocking_count, 1);
+});
+
+test('a recorded NOT_APPLIED failure cannot override a live split state', () => {
+  const ss = new MockSpreadsheet('INC-13 failed not applied split');
+  const rt = createRuntime({ ss });
+  populateSheet(rt.context, ss, 'Properties', [{
+    property_id: 'PROP-01', property_label: 'Demo', address_1: '1 Way', city: 'X',
+    state: 'GA', zip: '1', time_zone: 'America/New_York', owner_id: 'OWN-001',
+    location_is_fictional: 'True', unit: '', active: 'True', updated_at: 'x',
+  }]);
+  const base = {
+    property: 'Demo', property_id: 'PROP-01', unit: '1',
+    email_allowed: 'True', sms_consent: 'False', sms_opt_out: 'False',
+    preferred_channel: 'EMAIL', occupancy: 'OCCUPIED', reminders_paused: 'False',
+    reminders_paused_reason: '', reminders_paused_until: '', updated_at: 'old',
+    email: '', phone_e164: '', city: '', state: '', zip: '', active: 'True',
+  };
+  populateSheet(rt.context, ss, 'Tenants', [
+    { ...base, tenant_id: 'T-001', name: 'One', first_name: 'One', last_name: '' },
+    { ...base, tenant_id: 'T-002', name: 'Two', first_name: 'Two', last_name: '' },
+  ]);
+  const before = rt.context.getRows_('Tenants');
+  const after = before.map(row => ({ ...row, name: row.name + ' Changed' }));
+
+  populateSheet(rt.context, ss, 'Tenants', [after[0], before[1]]);
+  populateSheet(rt.context, ss, 'AuditLog', []);
+  rt.context.appendAuditEntriesUnderLock_([
+    operationRow('OPERATION_STARTED', 'OP-00025', {
+      action: 'TENANT_SAVE', audit: [],
+      writes: [0, 1].map(index => ({
+        tab: 'Tenants', key: 'tenant_id', id: after[index].tenant_id, kind: 'update',
+        before_digest: rt.context.operationRowDigest_('Tenants', before[index]),
+        after_digest: rt.context.operationRowDigest_('Tenants', after[index]),
+      })),
+    }),
+    operationRow('OPERATION_FAILED', 'OP-00025', {
+      operation_id: 'OP-00025', classification: 'NOT_APPLIED',
+    }),
+  ]);
+
+  const refused = rt.context.reconcileOperation_('OP-00025', {});
+  assert.equal(refused.success, false);
+  assert.match(refused.errors.join(' '), /split between saved and unsaved states/);
+  assert.equal(rt.context.getOperationRecoveryReport_().blocking_count, 1);
+  assert.equal(rt.context.getRows_('AuditLog')
+    .filter(row => row.action === 'OPERATION_RECOVERED').length, 0);
+});
+
+test('relationship validation refuses reconciliation of a dangling reference', () => {
+  const ss = new MockSpreadsheet('INC-13 relationship refusal');
+  const rt = createRuntime({ ss });
+  populateSheet(rt.context, ss, 'Properties', [{
+    property_id: 'PROP-01', property_label: 'Demo', address_1: '1 Way', city: 'X',
+    state: 'GA', zip: '1', time_zone: 'America/New_York', owner_id: 'OWN-001',
+    location_is_fictional: 'True', unit: '', active: 'True', updated_at: 'x',
+  }]);
+  populateSheet(rt.context, ss, 'Tenants', [{
+    tenant_id: 'T-001', name: 'One', first_name: 'One', last_name: '',
+    property: 'Demo', property_id: 'PROP-01', unit: '1',
+    email: 'one@rent-fixture.test', phone_e164: '', city: '', state: '', zip: '',
+    active: 'True', email_allowed: 'True', sms_consent: 'False', sms_opt_out: 'False',
+    preferred_channel: 'EMAIL', occupancy: 'OCCUPIED', reminders_paused: 'False',
+    reminders_paused_reason: '', reminders_paused_until: '', updated_at: 'old',
+  }]);
+  const orphanLease = {
+    lease_id: 'L-999', tenant_id: 'T-999', start_date: '2026-01-01', end_date: '2027-12-31',
+    rent_cents: '100000', tenant_rent_cents: '100000', due_day: '1', status: 'ACTIVE',
+    renewal_status: 'PENDING', superseded_by_lease_id: '', late_fee_policy_id: '',
+    late_fee_cents: '0', updated_at: 'old',
+  };
+  populateSheet(rt.context, ss, 'Leases', [orphanLease]);
+  populateSheet(rt.context, ss, 'AuditLog', []);
+  rt.context.appendAuditEntriesUnderLock_([operationRow(
+    'OPERATION_STARTED', 'OP-00022', {
+      action: 'LEASE_SAVE', audit: [],
+      writes: [{
+        tab: 'Leases', key: 'lease_id', id: 'L-999', kind: 'create',
+        after_digest: rt.context.operationRowDigest_('Leases', orphanLease),
+      }],
+    }
+  )]);
+
+  const refused = rt.context.reconcileOperation_('OP-00022', {});
+  assert.equal(refused.success, false);
+  assert.match(refused.errors.join(' '), /unknown tenant: T-999/);
+  assert.equal(rt.context.getOperationRecoveryReport_().blocking_count, 1,
+    'the dangling reference keeps suppression');
+  assert.equal(rt.context.getRows_('AuditLog')
+    .filter(row => row.action === 'OPERATION_RECOVERED').length, 0,
+    'no recovery evidence is fabricated');
+});
+
+test('financial-invariant validation refuses an over-allocated charge', () => {
+  const ss = new MockSpreadsheet('INC-13 financial refusal');
+  const rt = createRuntime({ ss });
+  populateSheet(rt.context, ss, 'Properties', [{
+    property_id: 'PROP-01', property_label: 'Demo', address_1: '1 Way', city: 'X',
+    state: 'GA', zip: '1', time_zone: 'America/New_York', owner_id: 'OWN-001',
+    location_is_fictional: 'True', unit: '', active: 'True', updated_at: 'x',
+  }]);
+  populateSheet(rt.context, ss, 'Tenants', [{
+    tenant_id: 'T-001', name: 'One', first_name: 'One', last_name: '',
+    property: 'Demo', property_id: 'PROP-01', unit: '1',
+    email: 'one@rent-fixture.test', phone_e164: '', city: '', state: '', zip: '',
+    active: 'True', email_allowed: 'True', sms_consent: 'False', sms_opt_out: 'False',
+    preferred_channel: 'EMAIL', occupancy: 'OCCUPIED', reminders_paused: 'False',
+    reminders_paused_reason: '', reminders_paused_until: '', updated_at: 'old',
+  }]);
+  populateSheet(rt.context, ss, 'Leases', [{
+    lease_id: 'L-001', tenant_id: 'T-001', start_date: '2026-01-01', end_date: '2027-12-31',
+    rent_cents: '100000', tenant_rent_cents: '100000', due_day: '1', status: 'ACTIVE',
+    renewal_status: 'PENDING', superseded_by_lease_id: '', late_fee_policy_id: '',
+    late_fee_cents: '0', updated_at: 'old',
+  }]);
+  populateSheet(rt.context, ss, 'Payments', [{
+    payment_id: 'PMT-00001', tenant_id: 'T-001', received_date: '2026-11-01',
+    amount_cents: '10000', reference: 'REF', status: 'RECONCILED',
+    reconciled_at: '', reconciled_by: '', reverses_payment_id: '', created_at: 'now', note: '',
+  }]);
+  populateSheet(rt.context, ss, 'Charges', [{
+    charge_id: 'C-00001', lease_id: 'L-001', tenant_id: 'T-001', rent_period: '2026-11',
+    category: 'RENT', amount_cents: '5000', due_date: '2026-11-01', policy_id: '',
+    status: 'POSTED', created_at: 'now', created_by: 'owner@foundation.test',
+    unique_key: 'L-001|2026-11|RENT', note: '',
+  }]);
+  const allocation = {
+    allocation_id: 'AL-00001', payment_id: 'PMT-00001', charge_id: 'C-00001',
+    amount_cents: '9000', status: 'ACTIVE', created_at: 'now',
+  };
+  populateSheet(rt.context, ss, 'Allocations', [allocation]);
+  populateSheet(rt.context, ss, 'AuditLog', []);
+  rt.context.appendAuditEntriesUnderLock_([operationRow(
+    'OPERATION_STARTED', 'OP-00023', {
+      action: 'PAYMENT_RECONCILE', audit: [],
+      writes: [{
+        tab: 'Allocations', key: 'allocation_id', id: 'AL-00001', kind: 'create',
+        after_digest: rt.context.operationRowDigest_('Allocations', allocation),
+      }],
+    }
+  )]);
+
+  const refused = rt.context.reconcileOperation_('OP-00023', {});
+  assert.equal(refused.success, false);
+  assert.match(refused.errors.join(' '), /exceed its amount/);
+  assert.equal(rt.context.getOperationRecoveryReport_().blocking_count, 1);
+  assert.equal(rt.context.getRows_('AuditLog')
+    .filter(row => row.action === 'OPERATION_RECOVERED').length, 0);
+});
+
+test('an ADJUSTMENT credit is not treated as an allocation capacity bound', () => {
+  const ss = new MockSpreadsheet('INC-13 credit capacity');
+  const rt = createRuntime({ ss });
+  populateSheet(rt.context, ss, 'Properties', [{
+    property_id: 'PROP-01', property_label: 'Demo', address_1: '1 Way', city: 'X',
+    state: 'GA', zip: '1', time_zone: 'America/New_York', owner_id: 'OWN-001',
+    location_is_fictional: 'True', unit: '', active: 'True', updated_at: 'x',
+  }]);
+  populateSheet(rt.context, ss, 'Tenants', [{
+    tenant_id: 'T-001', name: 'One', first_name: 'One', last_name: '',
+    property: 'Demo', property_id: 'PROP-01', unit: '1',
+    email: 'one@rent-fixture.test', phone_e164: '', city: '', state: '', zip: '',
+    active: 'True', email_allowed: 'True', sms_consent: 'False', sms_opt_out: 'False',
+    preferred_channel: 'EMAIL', occupancy: 'OCCUPIED', reminders_paused: 'False',
+    reminders_paused_reason: '', reminders_paused_until: '', updated_at: 'old',
+  }]);
+  populateSheet(rt.context, ss, 'Leases', [{
+    lease_id: 'L-001', tenant_id: 'T-001', start_date: '2026-01-01', end_date: '2027-12-31',
+    rent_cents: '100000', tenant_rent_cents: '100000', due_day: '1', status: 'ACTIVE',
+    renewal_status: 'PENDING', superseded_by_lease_id: '', late_fee_policy_id: '',
+    late_fee_cents: '0', updated_at: 'old',
+  }]);
+  populateSheet(rt.context, ss, 'Payments', [{
+    payment_id: 'PMT-00001', tenant_id: 'T-001', received_date: '2026-11-01',
+    amount_cents: '10000', reference: 'REF', status: 'RECONCILED',
+    reconciled_at: '', reconciled_by: '', reverses_payment_id: '', created_at: 'now', note: '',
+  }]);
+  populateSheet(rt.context, ss, 'Charges', [{
+    charge_id: 'C-00001', lease_id: 'L-001', tenant_id: 'T-001', rent_period: '2026-11',
+    category: 'RENT', amount_cents: '5000', due_date: '2026-11-01', policy_id: '',
+    status: 'POSTED', created_at: 'now', created_by: 'owner@foundation.test',
+    unique_key: 'L-001|2026-11|RENT', note: '',
+  }, {
+    charge_id: 'C-00002', lease_id: 'L-001', tenant_id: 'T-001', rent_period: '2026-11',
+    category: 'ADJUSTMENT', amount_cents: '-2500', due_date: '2026-11-01', policy_id: '',
+    status: 'POSTED', created_at: 'now', created_by: 'owner@foundation.test',
+    unique_key: 'L-001|2026-11|ADJUSTMENT-1', note: 'Signed credit',
+  }]);
+  const allocation = {
+    allocation_id: 'AL-00001', payment_id: 'PMT-00001', charge_id: 'C-00001',
+    amount_cents: '5000', status: 'ACTIVE', created_at: 'now',
+  };
+  populateSheet(rt.context, ss, 'Allocations', [allocation]);
+  populateSheet(rt.context, ss, 'AuditLog', []);
+  rt.context.appendAuditEntriesUnderLock_([operationRow(
+    'OPERATION_STARTED', 'OP-00024', {
+      action: 'PAYMENT_RECONCILE', audit: [],
+      writes: [{
+        tab: 'Allocations', key: 'allocation_id', id: 'AL-00001', kind: 'create',
+        after_digest: rt.context.operationRowDigest_('Allocations', allocation),
+      }],
+    }
+  )]);
+
+  const resolved = rt.context.reconcileOperation_('OP-00024', {});
+  assert.equal(resolved.success, true, JSON.stringify(resolved.errors));
+  assert.equal(rt.context.getOperationRecoveryReport_().blocking_count, 0);
 });
 
 test('an arbitrary evidence note cannot clear a conflicting or unreadable operation', () => {
@@ -926,9 +1474,13 @@ const ACTIVATION_RUN = {
 
 test('missed runs while delivery is disabled are not a review fault', () => {
   const ss = new MockSpreadsheet('INC-13 missed');
-  const rt = createRuntime({ ss, properties: { EMAIL_SEND_MODE: 'DISABLED', SMS_SEND_MODE: 'DISABLED' } });
+  const rt = createRuntime({
+    ss, triggers: [schedulerTrigger()],
+    properties: { EMAIL_SEND_MODE: 'DISABLED', SMS_SEND_MODE: 'DISABLED' },
+  });
   populateSheet(rt.context, ss, 'Leases', FIXTURE.Leases);
   populateSheet(rt.context, ss, 'RunLog', [ACTIVATION_RUN]);
+  populateSheet(rt.context, ss, 'AuditLog', [activationEvidence()]);
   const status = plain(rt.context.getNotificationScheduleStatus('2026-12-06'));
   assert.equal(status.success, true, JSON.stringify(status.errors));
   assert.ok(status.missed.length > 0);
@@ -945,25 +1497,28 @@ const PROD_LIVE_EMAIL = {
 
 test('missed runs while delivery is live require owner review', () => {
   const ss = new MockSpreadsheet('INC-13 missed live');
-  const rt = createRuntime({ ss, properties: PROD_LIVE_EMAIL });
+  const rt = createRuntime({ ss, triggers: [schedulerTrigger()], properties: PROD_LIVE_EMAIL });
   populateSheet(rt.context, ss, 'Leases', FIXTURE.Leases);
   populateSheet(rt.context, ss, 'RunLog', [ACTIVATION_RUN]);
+  populateSheet(rt.context, ss, 'AuditLog', [activationEvidence()]);
   const status = plain(rt.context.getNotificationScheduleStatus('2026-12-06'));
   assert.ok(status.missed.length > 0);
   assert.ok(status.missed.every(e => e.review_required === true));
 });
 
-test('the missed assessment excludes dates before scheduling activation', () => {
+test('the missed assessment uses the explicit activation boundary, not RunLog', () => {
   const ss = new MockSpreadsheet('INC-13 activation');
   const rt = createRuntime({ ss });
   populateSheet(rt.context, ss, 'Leases', FIXTURE.Leases);
 
-  // No recorded scheduled execution: nothing is assessed as missed.
+  // No trigger and no activation evidence: nothing is assessed as missed.
   populateSheet(rt.context, ss, 'RunLog', []);
+  populateSheet(rt.context, ss, 'AuditLog', []);
   const none = plain(rt.context.getNotificationScheduleStatus('2026-12-06'));
   assert.equal(none.success, true, JSON.stringify(none.errors));
   assert.deepEqual(none.missed, []);
   assert.equal(none.scheduling_activation_date, '');
+  assert.equal(none.scheduling_activation_state, 'NOT_ACTIVATED');
   assert.equal(none.missed_assessment_active, false);
 
   // A preview row is never activation evidence.
@@ -975,22 +1530,216 @@ test('the missed assessment excludes dates before scheduling activation', () => 
   assert.deepEqual(previewOnly.missed, []);
   assert.equal(previewOnly.scheduling_activation_date, '');
 
-  // Activation after a scheduled date excludes that earlier date.
-  populateSheet(rt.context, ss, 'RunLog', [{
-    run_id: 'RUN-20261130-OVERDUE_RENT', job_name: 'OVERDUE_RENT',
-    scheduled_for: '2026-11-30', status: 'COMPLETE',
+  // An explicit activation boundary excludes earlier dates. A later RunLog row
+  // is completion evidence only and never moves the boundary.
+  const installed = createRuntime({ ss, triggers: [schedulerTrigger()] });
+  populateSheet(installed.context, ss, 'AuditLog', [
+    activationEvidence('2026-11-30', '2026-11-30T08:00:00-05:00'),
+  ]);
+  populateSheet(installed.context, ss, 'RunLog', [{
+    run_id: 'RUN-20261202-OVERDUE_RENT', job_name: 'OVERDUE_RENT',
+    scheduled_for: '2026-12-02', status: 'COMPLETE',
   }]);
-  const activated = plain(rt.context.getNotificationScheduleStatus('2026-12-06'));
+  const activated = plain(installed.context.getNotificationScheduleStatus('2026-12-06'));
+  assert.equal(activated.scheduling_activation_state, 'ACTIVE');
   assert.equal(activated.scheduling_activation_date, '2026-11-30');
   assert.ok(activated.missed.every(e => e.scheduled_for >= '2026-11-30'));
   assert.equal(activated.missed.some(e => e.scheduled_for === '2026-11-25'), false,
     'the 2026-11-25 upcoming-rent date predates activation');
+  assert.equal(activated.missed.some(e => e.scheduled_for === '2026-12-02'), false,
+    'a later recorded run is completion evidence for its date');
+});
+
+test('an installed trigger without activation evidence is review-required and blocks live dispatch', () => {
+  const ss = new MockSpreadsheet('INC-13 activation unknown');
+  const rt = createRuntime({ ss, triggers: [schedulerTrigger()], properties: PROD_LIVE_EMAIL });
+  populateSheet(rt.context, ss, 'Leases', FIXTURE.Leases);
+  populateSheet(rt.context, ss, 'RunLog', []);
+  populateSheet(rt.context, ss, 'AuditLog', []);
+
+  const status = plain(rt.context.getNotificationScheduleStatus('2026-12-06'));
+  assert.equal(status.success, true, JSON.stringify(status.errors));
+  assert.equal(status.scheduling_activation_state, 'ACTIVATION_UNKNOWN');
+  assert.equal(status.scheduling_activation_review_required, true);
+  assert.equal(status.scheduling_dispatch_blocked, true);
+  assert.deepEqual(status.missed, [], 'no boundary means no missed-run conclusion');
+  assert.equal(status.missed_assessment_active, false);
+
+  const review = plain(rt.context.getMissedRunReview_('2026-12-02'));
+  assert.equal(review.success, true, JSON.stringify(review.errors));
+  assert.equal(review.reason, 'ACTIVATION_STATE_UNVERIFIED');
+  assert.equal(review.review_required, true);
+  assert.equal(review.auto_replay, false);
+
+  const runBefore = rt.context.getRows_('RunLog').length;
+  const sendBefore = rt.context.safeGetRows_('SendLog').length;
+  const blocked = rt.context.dailyDispatcher_();
+  assert.equal(blocked.success, false);
+  assert.equal(blocked.error_code, 'SCHEDULER_ACTIVATION_REVIEW_REQUIRED');
+  assert.equal(rt.context.getRows_('RunLog').length, runBefore, 'no run evidence is written');
+  assert.equal(rt.context.safeGetRows_('SendLog').length, sendBefore, 'no send is recorded');
+});
+
+test('a missed first execution is reported from the explicit boundary with no RunLog', () => {
+  const ss = new MockSpreadsheet('INC-13 first execution');
+  const rt = createRuntime({ ss, triggers: [schedulerTrigger()] });
+  populateSheet(rt.context, ss, 'Leases', FIXTURE.Leases);
+  populateSheet(rt.context, ss, 'RunLog', []);
+  populateSheet(rt.context, ss, 'AuditLog', [
+    activationEvidence('2026-11-25', '2026-11-24T08:00:00-05:00'),
+  ]);
+
+  const status = plain(rt.context.getNotificationScheduleStatus('2026-12-06'));
+  assert.equal(status.success, true, JSON.stringify(status.errors));
+  assert.equal(status.scheduling_activation_state, 'ACTIVE');
+  assert.equal(status.scheduling_activation_date, '2026-11-25');
+  assert.ok(status.missed.some(entry => entry.notice_type === 'UPCOMING_RENT' &&
+    entry.scheduled_for === '2026-11-25'),
+    'the first expected scheduled execution is a missed run even though no RunLog exists');
+});
+
+test('a deactivated interval is excluded from missed-run assessment', () => {
+  const ss = new MockSpreadsheet('INC-13 deactivated interval');
+  const rt = createRuntime({ ss, triggers: [] });
+  populateSheet(rt.context, ss, 'Leases', FIXTURE.Leases);
+  populateSheet(rt.context, ss, 'RunLog', []);
+  populateSheet(rt.context, ss, 'AuditLog', [
+    activationEvidence('2026-11-01', '2026-10-31T08:00:00-04:00'),
+    deactivationEvidence('2026-11-25', '2026-11-24T08:00:00-05:00'),
+  ]);
+
+  const status = plain(rt.context.getNotificationScheduleStatus('2026-12-06'));
+  assert.equal(status.scheduling_activation_state, 'DEACTIVATED');
+  assert.equal(status.scheduling_activation_review_required, false);
+  assert.equal(status.missed.some(entry => entry.scheduled_for === '2026-11-25'), false,
+    'the disabled interval is not an operational fault');
+
+  const review = plain(rt.context.getMissedRunReview_('2026-11-25'));
+  assert.equal(review.success, true, JSON.stringify(review.errors));
+  assert.equal(review.reason, 'SCHEDULER_DEACTIVATED_INTERVAL');
+  assert.equal(review.review_required, false);
+  assert.equal(review.auto_replay, false);
+});
+
+test('duplicate activation and trigger/evidence mismatches stay review-required', () => {
+  const ss = new MockSpreadsheet('INC-13 activation inconsistency');
+  const rt = createRuntime({ ss, triggers: [schedulerTrigger()] });
+  populateSheet(rt.context, ss, 'Leases', FIXTURE.Leases);
+  populateSheet(rt.context, ss, 'AuditLog', [
+    activationEvidence('2026-11-01', '2026-10-31T08:00:00-04:00'),
+    activationEvidence('2026-11-10', '2026-11-09T08:00:00-05:00'),
+  ]);
+
+  const duplicate = plain(rt.context.getNotificationScheduleStatus('2026-12-06'));
+  assert.equal(duplicate.scheduling_activation_state, 'INCONSISTENT');
+  assert.equal(duplicate.scheduling_activation_review_required, true);
+  assert.equal(duplicate.scheduling_dispatch_blocked, true);
+  assert.ok(duplicate.scheduling_activation_issues.some(issue =>
+    issue.code === 'DUPLICATE_ACTIVATION'));
+
+  // A new activation that starts before the previous disabled interval ends is
+  // an overlapping-interval inconsistency, not a healthy reactivation.
+  resetSheetRows(ss, 'AuditLog');
+  populateSheet(rt.context, ss, 'AuditLog', [
+    activationEvidence('2026-11-01', '2026-10-31T08:00:00-04:00'),
+    deactivationEvidence('2026-11-10', '2026-11-04T08:00:00-05:00'),
+    activationEvidence('2026-11-05', '2026-11-05T08:00:00-05:00'),
+  ]);
+  const overlap = plain(rt.context.getNotificationScheduleStatus('2026-12-06'));
+  assert.equal(overlap.scheduling_activation_state, 'INCONSISTENT');
+  assert.ok(overlap.scheduling_activation_issues.some(issue =>
+    issue.code === 'OVERLAPPING_ACTIVATION_INTERVAL'));
+
+  // The trigger is installed but the evidence says it was deactivated.
+  resetSheetRows(ss, 'AuditLog');
+  populateSheet(rt.context, ss, 'AuditLog', [
+    activationEvidence('2026-11-01', '2026-10-31T08:00:00-04:00'),
+    deactivationEvidence('2026-11-20', '2026-11-19T08:00:00-05:00'),
+  ]);
+  const mismatch = plain(rt.context.getNotificationScheduleStatus('2026-12-06'));
+  assert.equal(mismatch.scheduling_activation_state, 'EVIDENCE_MISMATCH');
+  assert.equal(mismatch.scheduling_activation_review_required, true);
+
+  // No trigger but an open activation interval is also a mismatch.
+  const openSs = new MockSpreadsheet('INC-13 activation open only');
+  const openOnly = createRuntime({ ss: openSs, triggers: [] });
+  populateSheet(openOnly.context, openSs, 'Leases', FIXTURE.Leases);
+  populateSheet(openOnly.context, openSs, 'AuditLog', [
+    activationEvidence('2026-11-01', '2026-10-31T08:00:00-04:00'),
+  ]);
+  const open = plain(openOnly.context.getNotificationScheduleStatus('2026-12-06'));
+  assert.equal(open.scheduling_activation_state, 'EVIDENCE_MISMATCH');
+  assert.equal(open.scheduling_activation_review_required, true);
+});
+
+test('malformed activation evidence stays review-required and read-only', () => {
+  const ss = new MockSpreadsheet('INC-13 malformed activation');
+  const rt = createRuntime({ ss, triggers: [schedulerTrigger()] });
+  populateSheet(rt.context, ss, 'Leases', FIXTURE.Leases);
+  populateSheet(rt.context, ss, 'RunLog', []);
+  populateSheet(rt.context, ss, 'AuditLog', [{
+    audit_id: 'AUD-10009', at: '2026-11-01T08:00:00-05:00', actor: 'owner@foundation.test',
+    action: 'SCHEDULER_ACTIVATED', entity_type: 'SCHEDULER', entity_id: 'DAILY',
+    reason: '', before_redacted: '', after_redacted: 'not-json',
+  }]);
+  const auditBefore = rt.context.getRows_('AuditLog').length;
+  const runBefore = rt.context.getRows_('RunLog').length;
+
+  const status = plain(rt.context.getNotificationScheduleStatus('2026-12-06'));
+  assert.equal(status.scheduling_activation_state, 'INCONSISTENT');
+  assert.equal(status.scheduling_activation_review_required, true);
+  assert.ok(status.scheduling_activation_issues.some(issue =>
+    issue.code === 'MALFORMED_EVIDENCE'));
+  assert.deepEqual(status.missed, []);
+  assert.equal(rt.context.getRows_('AuditLog').length, auditBefore);
+  assert.equal(rt.context.getRows_('RunLog').length, runBefore);
+});
+
+test('unreadable trigger identity and malformed evidence timestamps fail closed', () => {
+  const ss = new MockSpreadsheet('INC-13 unreadable trigger id');
+  const rt = createRuntime({
+    ss,
+    triggers: [{
+      getHandlerFunction: () => 'dispatchScheduledChannels_',
+      getEventType: () => 'CLOCK',
+      getUniqueId: () => { throw new Error('id unavailable'); },
+    }],
+  });
+  populateSheet(rt.context, ss, 'Leases', FIXTURE.Leases);
+  populateSheet(rt.context, ss, 'AuditLog', [activationEvidence()]);
+  const idless = plain(rt.context.getNotificationScheduleStatus('2026-12-06'));
+  assert.equal(idless.scheduling_activation_state, 'EVIDENCE_MISMATCH');
+  assert.equal(idless.scheduling_activation_review_required, true);
+  assert.ok(idless.scheduling_activation_issues.some(issue =>
+    issue.code === 'UNREADABLE_TRIGGER_ID'));
+
+  const ss2 = new MockSpreadsheet('INC-13 malformed timestamp');
+  const rt2 = createRuntime({ ss: ss2, triggers: [schedulerTrigger()] });
+  populateSheet(rt2.context, ss2, 'Leases', FIXTURE.Leases);
+  const badEvent = activationEvidence();
+  badEvent.at = 'not-a-timestamp';
+  populateSheet(rt2.context, ss2, 'AuditLog', [badEvent]);
+  const badTime = plain(rt2.context.getNotificationScheduleStatus('2026-12-06'));
+  assert.equal(badTime.scheduling_activation_state, 'INCONSISTENT');
+  assert.equal(badTime.scheduling_activation_review_required, true);
+  assert.ok(badTime.scheduling_activation_issues.some(issue =>
+    issue.code === 'INVALID_EVIDENCE_TIMESTAMP'));
+});
+
+test('an unresolved channel mode cannot skip the live-dispatch guard', () => {
+  const ss = new MockSpreadsheet('INC-13 unknown mode');
+  const rt = createRuntime({ ss });
+  rt.context.notificationChannelModes_ = () => ({ email: 'INVALID', sms: 'DISABLED' });
+  const guard = rt.context.schedulerLiveDispatchGuard_();
+  assert.equal(guard.allowed, false);
+  assert.equal(guard.error_code, 'SCHEDULER_ACTIVATION_REVIEW_REQUIRED');
 });
 
 test('a preview run does not establish scheduled completion', () => {
   const ss = new MockSpreadsheet('INC-13 preview completion');
-  const rt = createRuntime({ ss });
+  const rt = createRuntime({ ss, triggers: [schedulerTrigger()] });
   for (const tab of FIXTURE_TABS) { populateSheet(rt.context, ss, tab, FIXTURE[tab]); }
+  populateSheet(rt.context, ss, 'AuditLog', [activationEvidence()]);
   populateSheet(rt.context, ss, 'RunLog', [ACTIVATION_RUN, {
     run_id: 'RUN-20261125-UPCOMING_RENT-DRY', job_name: 'UPCOMING_RENT',
     scheduled_for: '2026-11-25', status: 'DRY_RUN_COMPLETE',
@@ -1008,8 +1757,9 @@ test('a preview run does not establish scheduled completion', () => {
 
 test('missed-run review is read-only and never replays', () => {
   const ss = new MockSpreadsheet('INC-13 review');
-  const rt = createRuntime({ ss });
+  const rt = createRuntime({ ss, triggers: [schedulerTrigger()] });
   for (const tab of FIXTURE_TABS) { populateSheet(rt.context, ss, tab, FIXTURE[tab]); }
+  populateSheet(rt.context, ss, 'AuditLog', [activationEvidence()]);
   const runBefore = rt.context.getRows_('RunLog').length;
   const auditBefore = rt.context.getRows_('AuditLog').length;
 

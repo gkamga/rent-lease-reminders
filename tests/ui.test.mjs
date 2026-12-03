@@ -2292,3 +2292,64 @@ test('INC-09: property rows bind actions via data attributes, not inline handler
   assert.ok(row.innerHTML.includes('data-property-id="PROP-WR-01"'));
   assert.ok(row.innerHTML.includes('data-property-action="deactivate"'));
 });
+
+test('an acknowledged non-split operation exposes safe reconcile and evidence controls', () => {
+  const { context, document } = loadUi({
+    responses: {
+      getOperationRecoveryReport: {
+        success: true,
+        operations: [],
+        unresolved_count: 0,
+        blocking_operations: [{
+          operation_id: 'OP-00030',
+          action: 'TENANT_SAVE',
+          status: 'COMPLETE_AUDIT_PENDING',
+          split: false,
+          message: 'The business change was saved but its activity record was not finished.',
+          writes: [{ tab: 'Tenants', id: 'T-001', state: 'PRESENT' }],
+        }],
+        blocking_count: 1,
+        notification_blocking_count: 1,
+        notification_blocking_ids: ['OP-00030'],
+        truncated: false,
+        blocking_truncated: false,
+        errors: [],
+      },
+    },
+  });
+  context.loadLedgerRecovery();
+  const html = document.getElementById('ledger-recovery').innerHTML;
+  assert.ok(html.includes('data-recovery-id="OP-00030"'),
+    'the safe completion path is reachable from the UI');
+  assert.ok(html.includes('data-recovery-evidence="OP-00030"'));
+});
+
+test('an acknowledged split operation does not offer an evidence control', () => {
+  const { context, document } = loadUi({
+    responses: {
+      getOperationRecoveryReport: {
+        success: true,
+        operations: [],
+        unresolved_count: 0,
+        blocking_operations: [{
+          operation_id: 'OP-00031',
+          action: 'TENANT_SAVE',
+          status: 'PARTIAL',
+          split: true,
+          message: 'Only part of the operation was saved.',
+          writes: [{ tab: 'Tenants', id: 'T-001', state: 'PRESENT' }],
+        }],
+        blocking_count: 1,
+        notification_blocking_count: 1,
+        notification_blocking_ids: ['OP-00031'],
+        truncated: false,
+        blocking_truncated: false,
+        errors: [],
+      },
+    },
+  });
+  context.loadLedgerRecovery();
+  const html = document.getElementById('ledger-recovery').innerHTML;
+  assert.equal(html.includes('data-recovery-evidence="OP-00031"'), false);
+  assert.ok(html.includes('Evidence cannot clear a split operation'));
+});

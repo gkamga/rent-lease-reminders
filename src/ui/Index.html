@@ -3975,6 +3975,11 @@
             var reviewRequired = missed.filter(function (m) { return m.review_required; }).length;
             var disabledMissed = missed.filter(function (m) { return m.intentionally_disabled; }).length;
             var msg = 'Preview dates follow the reminder schedule.';
+            if (result.scheduling_activation_review_required) {
+              msg += ' The scheduler activation state requires review (' +
+                (result.scheduling_activation_state || 'UNKNOWN') +
+                '), so live dispatch is blocked and no missed-run conclusion is made.';
+            }
             if (missed.length > 0) {
               msg += ' ' + missed.length + ' missed schedule date(s) reported';
               msg += reviewRequired > 0
@@ -3997,6 +4002,7 @@
             document.getElementById('nt-scheduler-health').textContent =
               'Scheduler: ' + (result.scheduler_installed ? 'installed' : 'not installed') +
               (result.scheduler_conflict ? ' (conflict)' : '') +
+              ' · Activation: ' + (result.scheduling_activation_state || 'UNKNOWN') +
               ' · Run health: ' + (health.healthy ? 'healthy' : 'attention required') +
               (health.latest ? ' · Latest state: ' + health.latest.state : '') +
               (health.state_counts ? ' · Failed ' + (health.state_counts.FAILED || 0) +
@@ -4016,9 +4022,14 @@
        */
       function reviewLatestMissedRun() {
         var target = document.getElementById('nt-missed-review');
-        var missed = (state.notificationSchedule && state.notificationSchedule.missed) || [];
+        var schedule = state.notificationSchedule || {};
+        var missed = schedule.missed || [];
         if (missed.length === 0) {
-          target.textContent = 'No missed scheduled date is within the review window.';
+          target.textContent = schedule.scheduling_activation_review_required
+            ? 'The scheduler activation state requires review (' +
+              (schedule.scheduling_activation_state || 'UNKNOWN') +
+              '). No missed-run conclusion is made and nothing is replayed.'
+            : 'No missed scheduled date is within the review window.';
           return;
         }
         var entry = missed[0];
@@ -5115,9 +5126,17 @@
                 'eligibility; acknowledgement alone does not.';
               acknowledged.forEach(function (op) {
                 html += '<div style="margin-top:.5rem">' + escapeHtml(op.action || 'Operation') +
-                  ' — ' + escapeHtml(op.status) + '. ' +
-                  '<button class="btn btn-sm" data-recovery-evidence="' +
-                  escapeHtml(op.operation_id) + '">Record evidence</button></div>';
+                  ' — ' + escapeHtml(op.status) + '. ';
+                if (op.split) {
+                  html += 'Complete or undo the missing writes through the normal action, ' +
+                    'then reconcile again. Evidence cannot clear a split operation.';
+                } else {
+                  html += '<button class="btn btn-sm" data-recovery-id="' +
+                    escapeHtml(op.operation_id) + '">Reconcile</button> ' +
+                    '<button class="btn btn-sm" data-recovery-evidence="' +
+                    escapeHtml(op.operation_id) + '">Record evidence</button>';
+                }
+                html += '</div>';
               });
               html += '</div>';
             }
@@ -5162,6 +5181,11 @@
             }
             var message = (result && result.classification && result.classification.message) ||
               (result && result.errors && result.errors.join(' ')) || 'This operation needs manual review.';
+            if (result && result.classification && result.classification.split) {
+              window.alert(message + '\n\nComplete or undo the missing writes through the normal ' +
+                'action, then reconcile again. Evidence cannot clear a split operation.');
+              return;
+            }
             var useEvidence = window.confirm(message +
               '\n\nOK = record reconciliation EVIDENCE (restores notification eligibility for the affected records).' +
               '\nCancel = mark reviewed only (notifications stay suppressed).');
