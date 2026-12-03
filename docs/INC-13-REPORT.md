@@ -1,6 +1,6 @@
 # INC-13 Report — Production Hardening
 
-**Status: MERGED — DEV MANUAL ACCEPTANCE PENDING.** PR #32 merged with a normal merge commit (`d68353d`) on 2026-12-03. INC-13 owner authorization 2026-12-02; INC-12 formally **ACCEPTED** by the owner on 2026-12-02. This report is synthetic/local evidence. No DEV or PROD deployment, Script Property change, trigger installation, provider call, email, SMS or automatic fee posting occurred. Delivery remains `DISABLED` end-to-end. Production remains **NO-GO**.
+**Status: ACCEPTED — owner engineering acceptance 2026-12-03.** DEV deployment v29 confirmed, schema 1.3. Accepted baseline `8c2e94a`; annotated tag `inc-13-accepted`. PR #32 merged with a normal merge commit (`d68353d`) on 2026-12-03. INC-13 owner authorization 2026-12-02; INC-12 formally **ACCEPTED** by the owner on 2026-12-02. This report is synthetic/local evidence. No DEV or PROD deployment, Script Property change, trigger installation, provider call, email, SMS or automatic fee posting occurred. Delivery remains `DISABLED` end-to-end. Production commissioning Stage 1 is recorded in `docs/PRODUCTION-COMMISSIONING.md`; **production remains NO-GO**.
 
 | Item | Value |
 |---|---|
@@ -9,6 +9,8 @@
 | Implementation commit | `b5102bf` |
 | Final-verification correction commit | `e383b61` |
 | Merge commit | **`d68353d`** (PR #32 → `main`, normal merge commit, 2026-12-03) |
+| Owner acceptance | **2026-12-03**; DEV deployment versions 29 confirmed, schema 1.3; accepted baseline `8c2e94a` |
+| Annotated tag | **`inc-13-accepted`** at `8c2e94a` (created locally 2026-12-03; not pushed without authorization) |
 | Pull request | **#32** — https://github.com/gkamga/rent-lease-reminders/pull/32 → `main` (MERGED) |
 | Local gates (post-merge `main`) | **PASS** — 949 Node + 15 Python = 964 tests, 0 failures; lint, data validation and security scan pass (164 files); protected fixtures unchanged; `npm audit --audit-level=high` 0 vulnerabilities |
 | Oracles | Notifications 300/300; aggregate runs 3/3; financial balances 194/194; protected fixtures 24/24 |
@@ -324,3 +326,9 @@ Steps 1–6 are read-only preparation. Steps 7–10 change the DEV project and r
 | Merge | **`d68353d`** — normal merge commit, 2026-12-03 |
 | Post-merge CI | **Run 47183900807 — success** on `d68353d` |
 | Deployment | **Not performed** (not authorized by INC-13) |
+
+## 13. Owner acceptance (2026-12-03)
+
+The owner accepted INC-13 as an engineering baseline on 2026-12-03. The DEV project serves version 29 with schema 1.3, and the accepted commit is `8c2e94a` (949 Node + 15 Python = 964 tests). The annotated tag `inc-13-accepted` marks that commit. Acceptance is engineering acceptance only; it does not approve production, deployment, provider activation, delivery or migration.
+
+Production commissioning Stage 1 verified the two remaining safety requirements and found both insufficient as specified: the scheduler activation boundary is inferred from recorded runs rather than persisted explicitly, and evidence-based reconciliation can clear a mixed multi-record `PARTIAL` without proving cross-record consistency. Both findings, the smallest proposed corrections and the required tests are recorded in `docs/PRODUCTION-COMMISSIONING.md` §5. No correction was implemented. Production remains **NO-GO**.
