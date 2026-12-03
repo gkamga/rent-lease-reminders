@@ -1,6 +1,6 @@
 # INC-14 Stage 2 Report — Production Commissioning Safety Corrections
 
-**Status:** IMPLEMENTED ON BRANCH — INDEPENDENT REVIEW AND OWNER RE-ACCEPTANCE PENDING
+**Status:** MERGED — DEV ACCEPTANCE PENDING (PR #33, merge `33cf10a`)
 **Date:** 2026-12-03
 **Branch:** `fix/production-commissioning-safety`
 **Base:** `8c4da32` (Stage 1 documentation on `main`, after accepted baseline `8c2e94a`)
@@ -85,14 +85,16 @@ The reviewers also noted no new public RPC, webhook, anonymous path, OAuth scope
 
 | Item | Value |
 |---|---|
-| PR | **#33** — https://github.com/gkamga/rent-lease-reminders/pull/33 → `main` (OPEN; not merged) |
-| Implementation commit | **`0a63e96`** |
-| Remote CI | **PASS** — `validate` run 47222136189 (55s) and run 47222162889 (41s) both succeeded on `0a63e96` |
+| PR | **#33** — https://github.com/gkamga/rent-lease-reminders/pull/33 → `main` (**MERGED** as `33cf10a`) |
+| Implementation commit | **`0a63e96`**; final branch HEAD `f621455` |
+| Pre-merge remote CI | **PASS** — `validate` run 47222136189 (55s) and run 47222162889 (41s) both succeeded on `0a63e96`; both checks succeeded on `f621455` |
+| Post-merge CI | **PASS** — Foundation validation run 47226792400 succeeded on `main` at `33cf10a` |
+| Post-merge local gates | **PASS** — 990 tests (975 Node + 15 Python), 300/300 notification decisions, 3/3 aggregate runs, 194/194 balances, 24/24 protected fixtures, security scan 168 files, `npm audit --audit-level=high` 0 vulnerabilities |
 
 ## 8. Remaining blockers and owner actions
 
-1. Independent review findings must be resolved, then the full gates re-run.
-2. The branch must be merged and re-accepted by the owner; a new tag is required if Stage 2 becomes the accepted baseline. The Stage 1 tag `inc-13-accepted` remains the immutable `8c2e94a` reference.
+1. Independent review findings are resolved and the full local and remote gates re-ran on merged `main` at `33cf10a`.
+2. Stage 2 is merged; owner re-acceptance and DEV manual acceptance remain pending. A new tag is required if Stage 2 becomes the accepted baseline. The Stage 1 tag `inc-13-accepted` remains the immutable `8c2e94a` reference.
 3. PRE-01 remains blocked on the completed landlord template and signed mapping worksheet.
 4. PRE-02–PRE-10 external evidence and approvals remain open.
 5. Production activation requires a separate named authorization. No deployment, trigger installation, Script Property change, provider activation or delivery is authorized by Stage 2.

@@ -1,11 +1,11 @@
 # Production Commissioning
 
-**Status:** STAGE 1 COMPLETE · STAGE 2 IMPLEMENTED (REVIEW AND RE-ACCEPTANCE PENDING) · **Effective:** 2026-12-03 · **Production:** **NO-GO**
+**Status:** STAGE 1 COMPLETE · STAGE 2 MERGED — DEV ACCEPTANCE PENDING · **Effective:** 2026-12-03 · **Production:** **NO-GO**
 **Accepted engineering baseline:** `8c2e94a` · **Tag:** `inc-13-accepted` (pushed) · **DEV:** v29, schema 1.3 · **Accepted tests:** 964 (949 Node + 15 Python)
 
 This document is the commissioning control record. It does not authorize deployment, cloud changes, provider activation, delivery, trigger installation or protected-fixture modification. Every production action remains subject to a new, named owner authorization in the task that performs it.
 
-Stage 2 is implemented on branch `fix/production-commissioning-safety` under the owner's 2026-12-03 Stage 2 authorization. The Stage 2 change is not merged, not deployed and not part of the accepted baseline until independent review, the full gates and owner re-acceptance are recorded. The Stage 1 findings in §5 remain the historical verification against `8c2e94a`; each has a correction-status note.
+Stage 2 is merged on `main` at `33cf10a` (PR #33) under the owner's 2026-12-03 Stage 2 authorization. It is not deployed and does not replace the accepted baseline: `8c2e94a` and tag `inc-13-accepted` remain immutable until the owner re-accepts Stage 2 and a new tag is created. DEV manual acceptance and owner re-acceptance are pending. The Stage 1 findings in §5 remain the historical verification against `8c2e94a`; each has a correction-status note.
 
 ---
 
@@ -47,7 +47,7 @@ The feature freeze is **in effect from 2026-12-03** on the accepted baseline.
 | Stage | Scope | Status |
 |---|---|---|
 | 1 | Engineering acceptance record, annotated tag, feature freeze, commissioning register, verification of the two remaining safety requirements, PRE-01 requirements | **Complete (this document)** |
-| 2 | Owner-authorized correction of any insufficient safety requirement, with tests and re-acceptance | **Implemented** on `fix/production-commissioning-safety`; independent review, remote CI and owner re-acceptance pending |
+| 2 | Owner-authorized correction of any insufficient safety requirement, with tests and re-acceptance | **Merged** at `33cf10a` (PR #33); DEV acceptance and owner re-acceptance pending; accepted baseline remains `8c2e94a` |
 | 3 | PRE-01 template intake, mapping and dry-run migration into a disposable workbook | **Mapping defined** in `docs/ONBOARDING-DATA-MAPPING.md`; completed template still required |
 | 4 | PRE-02/03/04/05/08/09 owner approvals and production configuration | Pending |
 | 5 | PRE-06/07 account, registration and consent evidence | Pending external parties |
@@ -154,7 +154,7 @@ Acknowledgement is correctly non-trustworthy, and `CONFLICT`/`UNREADABLE` are co
 
 ### 5.3 Effect on production
 
-Either defect was sufficient to keep production NO-GO. Stage 2 implements both corrections on an unmerged branch. They become part of the accepted baseline only after independent review, all local and remote gates, and owner re-acceptance. Until then, production remains NO-GO and delivery remains disabled.
+Either defect was sufficient to keep production NO-GO. Stage 2 implements both corrections and is merged at `33cf10a`. They become part of the accepted baseline only after DEV manual acceptance and owner re-acceptance. Until then, production remains NO-GO and delivery remains disabled.
 
 ## 6. PRE-01 data mapping
 
@@ -164,16 +164,16 @@ PRE-01 now uses the landlord-facing `Rental_Information_Template_v4.xlsx` instea
 
 **Production: NO-GO.** Reasons, in order:
 
-1. The two Stage 1 safety corrections are implemented but not yet independently reviewed, merged or re-accepted (§5).
+1. The two Stage 1 safety corrections are merged at `33cf10a` but not yet DEV-accepted or re-accepted as the baseline (§5).
 2. PRE-01 through PRE-10 external evidence and owner decisions remain open (§4); the onboarding template has no completed landlord data yet.
 3. Delivery is disabled end-to-end; no trigger, deployment, provider registration, consent attestation or activation authorization exists.
-4. Feature freeze is in effect; the Stage 2 behavior change requires review and a new owner re-acceptance before it becomes the accepted baseline.
+4. Feature freeze is in effect; merged Stage 2 remains outside the accepted baseline until DEV acceptance and a new owner re-acceptance (with a new tag) occur.
 
 ## 8. Exact next owner actions
 
 | # | Action | Owner decision/evidence | Blocks |
 |---|---|---|---|
-| 1 | Review and re-accept the Stage 2 safety corrections (scheduler activation boundary; split-operation reconciliation) after independent review and remote CI | Written re-acceptance and a new tag if the behavior is accepted | Accepted baseline, Stage 2 exit |
+| 1 | Complete DEV manual acceptance and re-accept the merged Stage 2 safety corrections (`33cf10a`: scheduler activation boundary; split-operation reconciliation) | Written re-acceptance and a new tag if the behavior is accepted | Accepted baseline, Stage 2 exit |
 | 2 | Confirm the pushed annotated tag `inc-13-accepted` remains the immutable Stage 1 reference; Stage 2 does not alter `8c2e94a` | Acceptance-marker confirmation | Baseline integrity |
 | 3 | Complete `Rental_Information_Template_v4.xlsx` and sign the mapping worksheet in `docs/ONBOARDING-DATA-MAPPING.md` | Signed mapping worksheet | PRE-01, PRE-02, PRE-03 |
 | 4 | Decide whether legacy ledger history (`Charges`, `Payments`, `Allocations`, `FeePolicies`, `Holds`, `Reconciliation`) is migrated or started fresh | Explicit Tier B decision | Migration scope |
@@ -196,3 +196,6 @@ PRE-01 now uses the landlord-facing `Rental_Information_Template_v4.xlsx` instea
 | 2026-12-03 | Owner authorized Stage 2 safety corrections on `fix/production-commissioning-safety` | Owner Stage 2 instruction |
 | 2026-12-03 | Scheduler activation boundary and split-operation reconciliation implemented with focused tests; independent review findings resolved; PR #33 opened at `0a63e96`; remote CI passed | `docs/INC-14-STAGE2-REPORT.md` |
 | 2026-12-03 | PRE-01 intake replaced with `Rental_Information_Template_v4.xlsx`; field mapping and gaps recorded | `docs/ONBOARDING-DATA-MAPPING.md` |
+| 2026-12-03 | PR #33 merged with a normal merge commit as `33cf10a`; local `main` synchronized | Git remote |
+| 2026-12-03 | Post-merge gates: 990 tests (975 Node + 15 Python), 300/300 decisions, 3/3 runs, 194/194 balances, 24/24 fixtures, security scan 168 files, audit 0 vulnerabilities | Local run on `33cf10a` |
+| 2026-12-03 | Post-merge CI `Foundation validation` run 47226792400 succeeded on `33cf10a` | GitHub Actions |
