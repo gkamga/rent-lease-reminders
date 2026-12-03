@@ -70,6 +70,29 @@ INC-13 was authorized on 2026-12-02 with the requirement areas A–F below. Deli
 - No `doPost`, webhook, `UrlFetchApp`, provider call, new OAuth scope, dependency, trigger or delivery mode was added.
 - `getDataReadinessReport` is read-only and reports unrecorded/invalid Tenant Rent, invalid Late Fee Amount, orphan relationships, pause-record issues and unresolved operations, with the suppression scope (`NONE`/`AFFECTED_RECORDS`/`WHOLE_RUN`).
 
+### 2.6 Changed-file inventory (implementation commit `b5102bf`)
+
+| File | Purpose |
+|---|---|
+| `src/services/Schema.gs` | Schema `1.3`; three additive `Tenants` pause columns and typed columns. |
+| `src/services/TenantLease.gs` | Pause state/resolver, pause/resume services, automatic resumption, additive tenant migration, atomic tab rebuild, generic-save preservation. |
+| `src/notifications/Eligibility.gs` | Pause and unresolved-operation guards in all three workflows; operation-scope wiring. |
+| `src/notifications/Dispatcher.gs` | Run-state classification, scheduler health, bounded missed-run status/review, resume-evidence write hooks, INVALID mode handling. |
+| `src/notifications/EmailDispatcher.gs` / `SmsDispatcher.gs` | Dispatch-time pause and unresolved-operation revalidation; resume-evidence hook. |
+| `src/services/Operations.gs` | Pause fields in the Tenants digest, notification-blocking scope, evidence reconciliation, blocking-operation report. |
+| `src/services/Backup.gs` | `BACKUP_CREATED` persistence, verification/failure/missing-audit recovery, evidence-preserving restore, immutable capture timestamp, atomic header+row restore. |
+| `src/services/Reporting.gs` | Read-only data readiness; pause-action labels/descriptions. |
+| `src/services/Dashboard.gs` | `UNRESOLVED_OPERATION` attention item. |
+| `src/Code.gs` | Owner-gated pause/resume, evidence reconciliation, missed-run review, scheduler health, readiness, backup audit/restore RPCs. |
+| `src/ui/Index.html` | Pause UI, readiness panel, scheduler/missed-run review, evidence action, data-attribute delegation, Ledger attention routing. |
+| `eslint.config.mjs` | Global inventory for the new modules/helpers/RPCs. |
+| `tests/inc13.test.mjs` (new) | 48 focused pause, operation, scheduler, backup/restore, readiness and security tests. |
+| `tests/email-dispatcher.test.mjs`, `tests/sms-dispatcher.test.mjs` | Dispatch-time pause/operation guard cases. |
+| `tests/schema.test.mjs`, `tests/tenants.test.mjs` | Schema `1.3` and additive-migration expectations. |
+| `README.md`, `docs/01-PRD.md`, `docs/CONFIGURATION.md`, `docs/INC-12-REPORT.md`, `docs/PRE-PRODUCTION-ENHANCEMENTS-PLAN.md`, `docs/READINESS-CHECKLIST.md`, `docs/OPERATIONS.md` | Status, INC-12 acceptance, requirement clarification, operator procedures and readiness evidence. |
+
+No protected fixture, manifest, dependency, Script Property or deployment file changed. The branch commits are `b5102bf` (implementation), `fdaf0d4`, `6d0a438`, `20a312b` (report/CI records), and the commit that adds this inventory; the PR HEAD is the latest of these.
+
 ## 3. Schema, migration and rollback
 
 - `SCHEMA_VERSION_` moves from `1.2` to `1.3`.
