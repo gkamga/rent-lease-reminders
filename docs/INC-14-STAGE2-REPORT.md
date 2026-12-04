@@ -1,13 +1,14 @@
 # INC-14 Stage 2 Report — Production Commissioning Safety Corrections
 
-**Status:** MERGED — DEV ACCEPTANCE PENDING (PR #33, merge `33cf10a`)
+**Status:** ACCEPTED — owner acceptance 2026-12-03 (DEV deployment v30; 11/11 manual acceptance checks PASS); PR #33 merge `33cf10a`
 **Date:** 2026-12-03
 **Branch:** `fix/production-commissioning-safety`
-**Base:** `8c4da32` (Stage 1 documentation on `main`, after accepted baseline `8c2e94a`)
-**Accepted baseline unchanged:** `8c2e94a`, annotated tag `inc-13-accepted` (pushed)
+**Base:** `8c4da32` (Stage 1 documentation on `main`, after Stage 1 accepted baseline `8c2e94a`)
+**Accepted baseline:** `8914423` (source baseline), annotated tag `commissioning-safety-accepted`
+**Stage 1 reference:** `8c2e94a`, annotated tag `inc-13-accepted` (unchanged and immutable)
 **Production:** **NO-GO**; delivery, triggers, Script Properties and cloud resources remain unchanged
 
-This report records the Stage 2 safety corrections authorized by the owner on 2026-12-03. It is synthetic/local evidence. No DEV or PROD deployment, Script Property change, trigger installation, provider call, email, SMS, workbook change or automatic fee posting occurred.
+This report records the Stage 2 safety corrections authorized by the owner on 2026-12-03 and the owner's formal acceptance on the same date. The implementation evidence is synthetic/local. The owner performed the DEV deployment (version 30) and all eleven read-only manual acceptance checks outside this repository task; no cloud, Script Property, trigger, provider, email, SMS, workbook or automatic-fee change was made here.
 
 ## 1. Scope
 
@@ -81,7 +82,7 @@ The reviewers also noted no new public RPC, webhook, anonymous path, OAuth scope
 
 **Residual risk (not a defect):** `operationConsistencyTabs_` does not load the `Reconciliation` tab because readiness is recomputed from live blockers at eligibility time. A stale stored readiness row is therefore not repaired by reconciliation; the effective overdue gate and data-readiness check remain the controls.
 
-## 7. Remote CI, PR and final commit
+## 7. Remote CI, PR, acceptance and final commit
 
 | Item | Value |
 |---|---|
@@ -90,13 +91,18 @@ The reviewers also noted no new public RPC, webhook, anonymous path, OAuth scope
 | Pre-merge remote CI | **PASS** — `validate` run 47222136189 (55s) and run 47222162889 (41s) both succeeded on `0a63e96`; both checks succeeded on `f621455` |
 | Post-merge CI | **PASS** — Foundation validation run 47226792400 succeeded on `main` at `33cf10a` |
 | Post-merge local gates | **PASS** — 990 tests (975 Node + 15 Python), 300/300 notification decisions, 3/3 aggregate runs, 194/194 balances, 24/24 protected fixtures, security scan 168 files, `npm audit --audit-level=high` 0 vulnerabilities |
+| Owner Stage 2 acceptance | **ACCEPTED 2026-12-03** — 11/11 DEV manual acceptance checks passed; DEV deployment **v30**; schema 1.3 unchanged |
+| Accepted source baseline | **`8914423`** — annotated tag `commissioning-safety-accepted` (pushed; retargetable only by owner decision) |
+| Stage 1 reference preserved | **`8c2e94a`** — annotated tag `inc-13-accepted` unchanged and immutable |
 
-## 8. Remaining blockers and owner actions
+## 8. Defect resolution and remaining blockers
 
-1. Independent review findings are resolved and the full local and remote gates re-ran on merged `main` at `33cf10a`.
-2. Stage 2 is merged; owner re-acceptance and DEV manual acceptance remain pending. A new tag is required if Stage 2 becomes the accepted baseline. The Stage 1 tag `inc-13-accepted` remains the immutable `8c2e94a` reference.
+1. Both Stage 1 residual safety defects are **RESOLVED and ACCEPTED**:
+   - **Scheduler activation boundary** — explicit `SCHEDULER_ACTIVATED`/`SCHEDULER_DEACTIVATED` evidence, fail-closed state resolution, preview non-completion and live-dispatch blocking. Resolved, reviewed, tested, merged, DEV-verified (v30, checks 3–5) and owner-accepted.
+   - **Cross-record reconciliation consistency** — one operation is one consistency group, split operations are refused, and cross-record/financial-invariant validation gates every clearing path. Resolved, reviewed, tested, merged, DEV-verified (v30, check 6, with checks 7 and 10 confirming no business writes) and owner-accepted.
+2. Stage 2 is the accepted baseline at `8914423` with annotated tag `commissioning-safety-accepted`. The Stage 1 tag `inc-13-accepted` remains the immutable `8c2e94a` reference and was not moved.
 3. PRE-01 remains blocked on the completed landlord template and signed mapping worksheet.
 4. PRE-02–PRE-10 external evidence and approvals remain open.
-5. Production activation requires a separate named authorization. No deployment, trigger installation, Script Property change, provider activation or delivery is authorized by Stage 2.
+5. Production activation requires a separate named authorization. No deployment, trigger installation, Script Property change, provider activation or delivery is authorized by Stage 2 acceptance.
 
 Production remains **NO-GO**.

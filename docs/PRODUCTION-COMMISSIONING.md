@@ -1,11 +1,12 @@
 # Production Commissioning
 
-**Status:** STAGE 1 COMPLETE · STAGE 2 MERGED — DEV ACCEPTANCE PENDING · **Effective:** 2026-12-03 · **Production:** **NO-GO**
-**Accepted engineering baseline:** `8c2e94a` · **Tag:** `inc-13-accepted` (pushed) · **DEV:** v29, schema 1.3 · **Accepted tests:** 964 (949 Node + 15 Python)
+**Status:** STAGE 1 COMPLETE · STAGE 2 ACCEPTED 2026-12-03 · **Effective:** 2026-12-03 · **Production:** **NO-GO**
+**Accepted engineering baseline:** `8914423` · **Tag:** `commissioning-safety-accepted` (pushed) · **DEV:** v30, schema 1.3 · **Accepted tests:** 990 (975 Node + 15 Python)
+**Stage 1 reference:** `8c2e94a` · **Tag:** `inc-13-accepted` (pushed, immutable) · **DEV:** v29
 
 This document is the commissioning control record. It does not authorize deployment, cloud changes, provider activation, delivery, trigger installation or protected-fixture modification. Every production action remains subject to a new, named owner authorization in the task that performs it.
 
-Stage 2 is merged on `main` at `33cf10a` (PR #33) under the owner's 2026-12-03 Stage 2 authorization. It is not deployed and does not replace the accepted baseline: `8c2e94a` and tag `inc-13-accepted` remain immutable until the owner re-accepts Stage 2 and a new tag is created. DEV manual acceptance and owner re-acceptance are pending. The Stage 1 findings in §5 remain the historical verification against `8c2e94a`; each has a correction-status note.
+Stage 2 is merged on `main` at `33cf10a` (PR #33) and was accepted by the owner on 2026-12-03 after DEV deployment v30 passed **11/11** read-only manual acceptance checks. Its accepted source baseline is `8914423`, annotated tag `commissioning-safety-accepted`. The Stage 1 reference `8c2e94a` and tag `inc-13-accepted` remain immutable and were not moved. The Stage 1 findings in §5 remain the historical verification against `8c2e94a`; both are now resolved and accepted against Stage 2.
 
 ---
 
@@ -13,13 +14,16 @@ Stage 2 is merged on `main` at `33cf10a` (PR #33) under the owner's 2026-12-03 S
 
 | Item | Value | Evidence |
 |---|---|---|
-| Engineering acceptance | INC-13 accepted by the owner on 2026-12-03 | Owner commissioning instruction, Stage 1 |
-| Accepted commit | `8c2e94a` (`main`) | `git log` |
-| Annotated tag | `inc-13-accepted` (created 2026-12-03) | Local tag; not pushed without authorization |
-| DEV deployment | Version 29 | Owner-confirmed |
-| Workbook schema | 1.3 (three additive `Tenants` pause columns) | `src/services/Schema.gs`; `docs/INC-13-REPORT.md` §3 |
-| Local gate result at acceptance | 949 Node + 15 Python = 964 passing | `docs/INC-13-REPORT.md` §4.1 |
-| Oracles | Notifications 300/300; aggregate runs 3/3; balances 194/194; protected fixtures 24/24 | `docs/INC-13-REPORT.md` §4.1 |
+| Stage 1 acceptance | INC-13 accepted by the owner on 2026-12-03 | Owner commissioning instruction, Stage 1 |
+| Stage 1 commit and tag | `8c2e94a`, annotated `inc-13-accepted` (immutable) | `git log`; remote tag → `8c2e94a` |
+| Stage 1 DEV deployment | Version 29 | Owner-confirmed |
+| Stage 2 acceptance | INC-14 accepted by the owner on 2026-12-03; **11/11** DEV manual acceptance checks passed | Owner Stage 2 acceptance instruction |
+| Accepted commit | `8914423` (`main`) | `git log` |
+| Annotated tag | `commissioning-safety-accepted` (created 2026-12-03) | Pushed; remote tag → `8914423` |
+| DEV deployment | Version 30 | Owner-confirmed |
+| Workbook schema | 1.3 (unchanged by Stage 2) | `src/services/Schema.gs`; `docs/INC-14-STAGE2-REPORT.md` §1 |
+| Local gate result at acceptance | 975 Node + 15 Python = 990 passing | `docs/INC-14-STAGE2-REPORT.md` §5 |
+| Oracles | Notifications 300/300; aggregate runs 3/3; balances 194/194; protected fixtures 24/24 | `docs/INC-14-STAGE2-REPORT.md` §5 |
 | Delivery state | Email and SMS `DISABLED`; kill switches safe; no production trigger or deployment | `README.md`; `docs/CONFIGURATION.md` |
 
 Acceptance is engineering acceptance only. It is not production approval, a provider approval, a legal/consent approval or a migration approval.
@@ -36,7 +40,7 @@ The feature freeze is **in effect from 2026-12-03** on the accepted baseline.
 | Delivery configuration | Email/SMS modes, kill switches, live flags and `FEE_AUTO_POST_ENABLED` remain in their disabled state. |
 | Dependencies and tooling | No new dependency, test framework, MCP server, plugin or duplicate test infrastructure. |
 | Protected fixtures | `test-data/` and pinned hashes remain unchanged. A baseline change requires the D4 review and separate authorization. |
-| Accepted artifacts | `8c2e94a` and tag `inc-13-accepted` are immutable reference points. Later commits do not silently become the accepted baseline. |
+| Accepted artifacts | `8914423` and tag `commissioning-safety-accepted` are the current accepted reference points. `8c2e94a` and tag `inc-13-accepted` remain the immutable Stage 1 reference. Later commits do not silently become the accepted baseline. |
 
 **Permitted during the freeze:** documentation and evidence records; read-only verification; and explicitly authorized safety corrections that are bounded, separately reviewed, fully gated and re-accepted. A behavior change invalidates the accepted baseline until the owner re-accepts it and a new tag is created.
 
@@ -47,7 +51,7 @@ The feature freeze is **in effect from 2026-12-03** on the accepted baseline.
 | Stage | Scope | Status |
 |---|---|---|
 | 1 | Engineering acceptance record, annotated tag, feature freeze, commissioning register, verification of the two remaining safety requirements, PRE-01 requirements | **Complete (this document)** |
-| 2 | Owner-authorized correction of any insufficient safety requirement, with tests and re-acceptance | **Merged** at `33cf10a` (PR #33); DEV acceptance and owner re-acceptance pending; accepted baseline remains `8c2e94a` |
+| 2 | Owner-authorized correction of any insufficient safety requirement, with tests and re-acceptance | **Confirmed and accepted 2026-12-03** — merged at `33cf10a` (PR #33); DEV v30 passed 11/11 manual checks; accepted source baseline `8914423`, tag `commissioning-safety-accepted` |
 | 3 | PRE-01 template intake, mapping and dry-run migration into a disposable workbook | **Mapping defined** in `docs/ONBOARDING-DATA-MAPPING.md`; completed template still required |
 | 4 | PRE-02/03/04/05/08/09 owner approvals and production configuration | Pending |
 | 5 | PRE-06/07 account, registration and consent evidence | Pending external parties |
@@ -74,13 +78,13 @@ No external prerequisite is claimed as satisfied. Full detail remains in `docs/R
 
 ## 5. Stage 1 safeguard verification
 
-Two safety requirements were examined against `8c2e94a`. **Both were insufficient for production as specified.** The owner subsequently authorized the bounded Stage 2 correction; implementation and correction status are recorded after each finding. Production remains NO-GO until the corrections are reviewed, merged, re-accepted and the remaining PRE gates close.
+Two safety requirements were examined against `8c2e94a`. **Both were insufficient for production as specified.** The owner subsequently authorized the bounded Stage 2 correction. Both residual safety defects are now **RESOLVED and ACCEPTED** (2026-12-03; DEV v30; 11/11 manual acceptance checks). The historical finding and the final correction status are recorded after each finding. Production remains NO-GO until the remaining PRE gates close.
 
 ### 5.1 Requirement: detect a missed first scheduled execution using an explicit activation boundary
 
-**Verdict: INSUFFICIENT — defect confirmed.**
+**Stage 1 verdict: INSUFFICIENT — defect confirmed. Final status: RESOLVED and ACCEPTED (2026-12-03).**
 
-**Current behavior.** The activation boundary is inferred from run evidence, not persisted when scheduling is activated:
+**Current behavior (Stage 1, `8c2e94a`).** The activation boundary is inferred from run evidence, not persisted when scheduling is activated:
 
 - `schedulingActivationDate_` (`src/notifications/Dispatcher.gs:303`) returns the earliest recorded **non-preview** `RunLog` date, or an empty string when no scheduled run exists.
 - `getNotificationScheduleStatus` only assesses missed dates when that inferred date exists (`src/notifications/Dispatcher.gs:580-604`).
@@ -108,13 +112,13 @@ Two safety requirements were examined against `8c2e94a`. **Both were insufficien
 7. Status and review remain read-only; no replay occurs.
 8. Reinstallation after removal establishes a new boundary while retaining the prior evidence.
 
-**Correction status (Stage 2, branch `fix/production-commissioning-safety`).** Implemented. The installer appends one `SCHEDULER_ACTIVATED` audit row on a successful install and one `SCHEDULER_DEACTIVATED` row when an open interval is closed; trigger creation/deletion and the audit append are compensated and retried safely. The read side resolves `ACTIVE`, `DEACTIVATED`, `NOT_ACTIVATED`, `ACTIVATION_UNKNOWN`, `EVIDENCE_MISMATCH`, `SCHEDULER_CONFLICT`, `INCONSISTENT` and `ACTIVATION_UNVERIFIABLE` from the trigger state and the explicit evidence. RunLog rows are completion evidence only. The owner status and missed-run review remain read-only, no replay path exists, and the live dispatch guard refuses LIVE email/SMS unless the state is `ACTIVE`. Tests cover activation/idempotence/date boundary, first-execution detection, preview non-completion, pre-activation exclusion, deactivation intervals, unknown/mismatched/duplicate evidence, install/removal failures and retry, reinstallation, and the live-dispatch block.
+**Correction status — RESOLVED and ACCEPTED (2026-12-03; DEV v30; PR #33 `33cf10a`; accepted source baseline `8914423`; tag `commissioning-safety-accepted`).** Implemented. The installer appends one `SCHEDULER_ACTIVATED` audit row on a successful install and one `SCHEDULER_DEACTIVATED` row when an open interval is closed; trigger creation/deletion and the audit append are compensated and retried safely. The read side resolves `ACTIVE`, `DEACTIVATED`, `NOT_ACTIVATED`, `ACTIVATION_UNKNOWN`, `EVIDENCE_MISMATCH`, `SCHEDULER_CONFLICT`, `INCONSISTENT` and `ACTIVATION_UNVERIFIABLE` from the trigger state and the explicit evidence. RunLog rows are completion evidence only. The owner status and missed-run review remain read-only, no replay path exists, and the live dispatch guard refuses LIVE email/SMS unless the state is `ACTIVE`. Tests cover activation/idempotence/date boundary, first-execution detection, preview non-completion, pre-activation exclusion, deactivation intervals, unknown/mismatched/duplicate evidence, install/removal failures and retry, reinstallation, and the live-dispatch block.
 
 ### 5.2 Requirement: require actual cross-record consistency before evidence-based reconciliation restores notification eligibility
 
-**Verdict: INSUFFICIENT for multi-record operations — defect confirmed.**
+**Stage 1 verdict: INSUFFICIENT for multi-record operations — defect confirmed. Final status: RESOLVED and ACCEPTED (2026-12-03).**
 
-**Current behavior.** The recovery classifier verifies each recorded write independently:
+**Current behavior (Stage 1, `8c2e94a`).** The recovery classifier verifies each recorded write independently:
 
 - `classifyTrackedOperation_` compares each write's live digest with its own before- or after-state, then labels a mixture of `PRESENT` and `NOT_APPLIED` as `PARTIAL` (`src/services/Operations.gs:349-455`).
 - `reconcileOperationByEvidence_` accepts `PARTIAL` (and `FAILED_REVIEW`) with an owner-supplied note and clears suppression (`src/services/Operations.gs:904-997`). For `PARTIAL` it performs no consistency check across the operation's records.
@@ -150,11 +154,11 @@ Acknowledgement is correctly non-trustworthy, and `CONFLICT`/`UNREADABLE` are co
 6. Reconciliation never writes business tabs and records the verification detail.
 7. Existing `CONFLICT`/`UNREADABLE` refusals and the no-fabricated-audit rule stay green.
 
-**Correction status (Stage 2, branch `fix/production-commissioning-safety`).** Implemented. One operation is one consistency group; a group containing both `PRESENT` and `NOT_APPLIED` writes is `SPLIT`. Evidence-only reconciliation refuses a split operation, and every clearing path now requires a cross-record and financial-invariant report over the affected tabs (tenant→property, lease→tenant, charge→lease/tenant, payment→tenant, allocation→payment/charge, tenant agreement, charge capacity, `POSTED`/`ADJUSTMENT` rules and Tenant Rent ≤ Total Rent). The report is recorded with the recovery evidence. An acknowledgement remains review-only; a split operation can be completed or undone through the normal action and then closed by the existing safe path. A previously acknowledged operation is reclassified so completion/undo can still restore eligibility, and the UI exposes the safe reconcile control for it. On a `FAILED_REVIEW`, evidence reconciliation completes the operation's recorded missing business audits (deduplicated against existing audits) so a landed write does not lose its Ledger event; it refuses if the audit payload was not embedded. No business audit is fabricated, no business tab is rewritten, and an unresolved or inconsistent operation stays suppressed at preview and dispatch. Tests cover tenant/lease split, import split, bulk same-tab rows (explicitly one group), completion and undo recovery, acknowledged silent completion, header/schema mismatch, relationship failure, financial-invariant failure, suppression and no-fabricated-audit behavior.
+**Correction status — RESOLVED and ACCEPTED (2026-12-03; DEV v30; PR #33 `33cf10a`; accepted source baseline `8914423`; tag `commissioning-safety-accepted`).** Implemented. One operation is one consistency group; a group containing both `PRESENT` and `NOT_APPLIED` writes is `SPLIT`. Evidence-only reconciliation refuses a split operation, and every clearing path now requires a cross-record and financial-invariant report over the affected tabs (tenant→property, lease→tenant, charge→lease/tenant, payment→tenant, allocation→payment/charge, tenant agreement, charge capacity, `POSTED`/`ADJUSTMENT` rules and Tenant Rent ≤ Total Rent). The report is recorded with the recovery evidence. An acknowledgement remains review-only; a split operation can be completed or undone through the normal action and then closed by the existing safe path. A previously acknowledged operation is reclassified so completion/undo can still restore eligibility, and the UI exposes the safe reconcile control for it. On a `FAILED_REVIEW`, evidence reconciliation completes the operation's recorded missing business audits (deduplicated against existing audits) so a landed write does not lose its Ledger event; it refuses if the audit payload was not embedded. No business audit is fabricated, no business tab is rewritten, and an unresolved or inconsistent operation stays suppressed at preview and dispatch. Tests cover tenant/lease split, import split, bulk same-tab rows (explicitly one group), completion and undo recovery, acknowledged silent completion, header/schema mismatch, relationship failure, financial-invariant failure, suppression and no-fabricated-audit behavior.
 
 ### 5.3 Effect on production
 
-Either defect was sufficient to keep production NO-GO. Stage 2 implements both corrections and is merged at `33cf10a`. They become part of the accepted baseline only after DEV manual acceptance and owner re-acceptance. Until then, production remains NO-GO and delivery remains disabled.
+Either defect was sufficient to keep production NO-GO. Both corrections are implemented, merged at `33cf10a`, DEV-verified at v30 (11/11 manual checks) and owner-accepted on 2026-12-03 as the accepted baseline `8914423` / tag `commissioning-safety-accepted`. **Both residual safety defects are therefore resolved and accepted and no longer block production.** Production remains NO-GO on the remaining PRE gates and disabled delivery (§4, §7).
 
 ## 6. PRE-01 data mapping
 
@@ -164,24 +168,24 @@ PRE-01 now uses the landlord-facing `Rental_Information_Template_v4.xlsx` instea
 
 **Production: NO-GO.** Reasons, in order:
 
-1. The two Stage 1 safety corrections are merged at `33cf10a` but not yet DEV-accepted or re-accepted as the baseline (§5).
+1. The two Stage 1 safety corrections are accepted (§5) and no longer block production.
 2. PRE-01 through PRE-10 external evidence and owner decisions remain open (§4); the onboarding template has no completed landlord data yet.
 3. Delivery is disabled end-to-end; no trigger, deployment, provider registration, consent attestation or activation authorization exists.
-4. Feature freeze is in effect; merged Stage 2 remains outside the accepted baseline until DEV acceptance and a new owner re-acceptance (with a new tag) occur.
+4. Feature freeze is in effect on the accepted baseline `8914423`; no production activation authorization exists.
 
 ## 8. Exact next owner actions
 
 | # | Action | Owner decision/evidence | Blocks |
 |---|---|---|---|
-| 1 | Complete DEV manual acceptance and re-accept the merged Stage 2 safety corrections (`33cf10a`: scheduler activation boundary; split-operation reconciliation) | Written re-acceptance and a new tag if the behavior is accepted | Accepted baseline, Stage 2 exit |
-| 2 | Confirm the pushed annotated tag `inc-13-accepted` remains the immutable Stage 1 reference; Stage 2 does not alter `8c2e94a` | Acceptance-marker confirmation | Baseline integrity |
-| 3 | Complete `Rental_Information_Template_v4.xlsx` and sign the mapping worksheet in `docs/ONBOARDING-DATA-MAPPING.md` | Signed mapping worksheet | PRE-01, PRE-02, PRE-03 |
-| 4 | Decide whether legacy ledger history (`Charges`, `Payments`, `Allocations`, `FeePolicies`, `Holds`, `Reconciliation`) is migrated or started fresh | Explicit Tier B decision | Migration scope |
-| 5 | Approve the reconciliation procedure and verifiable-state rule (PRE-05) | Written sign-off | PRE-05 |
-| 6 | Supply PRE-02/03/04/08/09 roster, lease, per-lease fee, timezone/window, production templates and retry policy | Owner-approved configuration | Production scheduling |
-| 7 | Supply PRE-06 LIVE email and PRE-07 Twilio account, registration, consent and balance evidence | Account/provider evidence | LIVE delivery |
-| 8 | Supply the PRE-10 restricted backup folder ID and retention decision | Private folder ID (never committed) | Automated/manual backup in PROD |
-| 9 | After §5 corrections are accepted and all PRE gates close, authorize a separate production activation increment | New named authorization | Any deployment or delivery |
+| 1 | Complete `Rental_Information_Template_v4.xlsx` and sign the mapping worksheet in `docs/ONBOARDING-DATA-MAPPING.md` | Signed mapping worksheet | PRE-01, PRE-02, PRE-03 |
+| 2 | Decide whether legacy ledger history (`Charges`, `Payments`, `Allocations`, `FeePolicies`, `Holds`, `Reconciliation`) is migrated or started fresh | Explicit Tier B decision | Migration scope |
+| 3 | Approve the reconciliation procedure and verifiable-state rule (PRE-05) | Written sign-off | PRE-05 |
+| 4 | Supply PRE-02/03/04/08/09 roster, lease, per-lease fee, timezone/window, production templates and retry policy | Owner-approved configuration | Production scheduling |
+| 5 | Supply PRE-06 LIVE email and PRE-07 Twilio account, registration, consent and balance evidence | Account/provider evidence | LIVE delivery |
+| 6 | Supply the PRE-10 restricted backup folder ID and retention decision | Private folder ID (never committed) | Automated/manual backup in PROD |
+| 7 | After all PRE gates close, authorize a separate production activation increment | New named authorization | Any deployment or delivery |
+
+Stage 2 acceptance and the tag are complete; they are no longer owner actions. The DEV v30 deployment and the 11 Stage 2 manual checks are recorded in §1 and §5, and the Stage 1 reference tag remains intact.
 
 ## 9. Evidence log
 
@@ -199,3 +203,6 @@ PRE-01 now uses the landlord-facing `Rental_Information_Template_v4.xlsx` instea
 | 2026-12-03 | PR #33 merged with a normal merge commit as `33cf10a`; local `main` synchronized | Git remote |
 | 2026-12-03 | Post-merge gates: 990 tests (975 Node + 15 Python), 300/300 decisions, 3/3 runs, 194/194 balances, 24/24 fixtures, security scan 168 files, audit 0 vulnerabilities | Local run on `33cf10a` |
 | 2026-12-03 | Post-merge CI `Foundation validation` run 47226792400 succeeded on `33cf10a` | GitHub Actions |
+| 2026-12-03 | Stage 2 owner acceptance: 11/11 DEV manual checks passed on DEV v30; 990 tests; schema 1.3 unchanged; both residual safety defects resolved and accepted | Owner Stage 2 acceptance instruction; `docs/INC-14-STAGE2-REPORT.md` §7–§8 |
+| 2026-12-03 | Annotated tag `commissioning-safety-accepted` created and pushed at `8914423`; `inc-13-accepted` remains unchanged at `8c2e94a` | Git remote |
+| 2026-12-03 | Stage 2 acceptance documentation finalized (README, this record, readiness checklist, INC-14 report) | Git remote |
